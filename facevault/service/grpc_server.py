@@ -226,6 +226,68 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
         finally:
             session.close()
 
+    def IngestPhotos(self, request, context):
+        from facevault.core.uow import UnitOfWork
+        from facevault.db.database import get_session
+        from facevault.core.ingestion_service import IngestionService
+        import os
+        
+        # 1. Collect all files from provided paths
+        files_to_ingest = []
+        for path_str in request.paths:
+            p = Path(path_str)
+            if p.is_file():
+                files_to_ingest.append(p)
+            elif p.is_dir():
+                for root, _, files in os.walk(p):
+                    for file in files:
+                        if file.lower().endswith(('.png', '.jpg', '.jpeg')):
+                            files_to_ingest.append(Path(root) / file)
+                            
+        total = len(files_to_ingest)
+        if total == 0:
+            yield photomgmt_pb2.ProgressUpdate(total=0, processed=0, finished=True, status_message="No images found.")
+            return
+
+        session_factory = lambda: get_session()
+        uow = UnitOfWork(session_factory)
+        
+        # Instantiate engines and service
+        from facevault.engine.face_engine import FaceEngine
+        from facevault.engine.yolo_engine import YoloEngine
+        
+        face_engine = FaceEngine()
+        yolo_engine = YoloEngine()
+        
+        svc = IngestionService(uow, face_engine=face_engine, yolo_engine=yolo_engine)
+        
+        processed = 0
+        moved = 0
+        errors = 0
+        
+        for idx, file_path in enumerate(files_to_ingest):
+            try:
+                photo = svc.ingest_file(str(file_path))
+                processed += 1
+                if photo and photo.status == "active":
+                    moved += 1
+                elif photo and photo.status == "corrupt":
+                    errors += 1
+            except Exception as e:
+                errors += 1
+                logger.error("Error ingesting %s: %s", file_path, e)
+                
+            yield photomgmt_pb2.ProgressUpdate(
+                total=total,
+                processed=processed,
+                moved=moved,
+                errors=errors,
+                current_file=file_path.name,
+                finished=(processed == total),
+                status_message=f"Ingesting file {processed}/{total}"
+            )
+
+
 
 
 def serve(address=PORT):
