@@ -16,23 +16,23 @@
         </Grid.RowDefinitions>
 
         <!-- Header -->
-        <TextBlock Grid.Row="0" Text="Event Log History" Style="{ThemeResource TitleTextBlockStyle}" Foreground="#F9FAFB" Margin="0,0,0,16"/>
+        <TextBlock Grid.Row="0" Text="Event Log History" Style="{ThemeResource TitleTextBlockStyle}" Foreground="{ThemeResource AccentLightPurpleBrush}" Margin="0,0,0,16"/>
 
         <!-- Toolbar (Filters) -->
         <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="16" Margin="0,0,0,16">
-            <ComboBox x:Name="ActorFilterComboBox" SelectionChanged="ActorFilterComboBox_SelectionChanged" Width="180" Background="#111827" Foreground="White" BorderBrush="#1F2937">
+            <ComboBox x:Name="ActorFilterComboBox" SelectionChanged="ActorFilterComboBox_SelectionChanged" Width="180" Background="#1A1A2E" Foreground="White" BorderBrush="{ThemeResource BorderBrush}">
                 <ComboBoxItem Content="All Actors" Tag="all" IsSelected="True"/>
                 <ComboBoxItem Content="System Only" Tag="system"/>
                 <ComboBoxItem Content="User Only" Tag="user"/>
             </ComboBox>
             <TextBox x:Name="TargetTypeFilterBox" PlaceholderText="Filter by target type..." Width="220" 
-                     TextChanged="TargetTypeFilterBox_TextChanged" Background="#111827" Foreground="White" BorderBrush="#1F2937"/>
-            <Button x:Name="RefreshButton" Content="Refresh" Click="RefreshButton_Click" Background="#1F2937" Foreground="White"/>
-            <TextBlock x:Name="StatusText" VerticalAlignment="Center" Foreground="#9CA3AF"/>
+                      TextChanged="TargetTypeFilterBox_TextChanged" Background="#1A1A2E" Foreground="White" BorderBrush="{ThemeResource BorderBrush}"/>
+            <Button x:Name="RefreshButton" Content="Refresh" Click="RefreshButton_Click" Background="{ThemeResource NavActiveBrush}" Foreground="{ThemeResource AccentLightPurpleBrush}" BorderBrush="{ThemeResource BorderBrush}"/>
+            <TextBlock x:Name="StatusText" VerticalAlignment="Center" Foreground="{ThemeResource TextSecondaryBrush}"/>
         </StackPanel>
 
         <!-- Header Row for List -->
-        <Grid Grid.Row="2" VerticalAlignment="Top" Height="40" Background="#1E293B" Padding="16,8" Margin="0,0,0,8">
+        <Grid Grid.Row="2" VerticalAlignment="Top" Height="40" Background="{ThemeResource NavActiveBrush}" Padding="16,8" Margin="0,0,0,8">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="80"/>
                 <ColumnDefinition Width="150"/>
@@ -41,16 +41,27 @@
                 <ColumnDefinition Width="150"/>
                 <ColumnDefinition Width="*"/>
             </Grid.ColumnDefinitions>
-            <TextBlock Grid.Column="0" Text="Event ID" FontWeight="Bold" Foreground="#E2E8F0"/>
-            <TextBlock Grid.Column="1" Text="Timestamp" FontWeight="Bold" Foreground="#E2E8F0"/>
-            <TextBlock Grid.Column="2" Text="Event Type" FontWeight="Bold" Foreground="#E2E8F0"/>
-            <TextBlock Grid.Column="3" Text="Actor" FontWeight="Bold" Foreground="#E2E8F0"/>
-            <TextBlock Grid.Column="4" Text="Target Type" FontWeight="Bold" Foreground="#E2E8F0"/>
-            <TextBlock Grid.Column="5" Text="Trigger Reason" FontWeight="Bold" Foreground="#E2E8F0"/>
+            <TextBlock Grid.Column="0" Text="Event ID" FontWeight="Bold" Foreground="{ThemeResource AccentLightPurpleBrush}"/>
+            <TextBlock Grid.Column="1" Text="Timestamp" FontWeight="Bold" Foreground="{ThemeResource AccentLightPurpleBrush}"/>
+            <TextBlock Grid.Column="2" Text="Event Type" FontWeight="Bold" Foreground="{ThemeResource AccentLightPurpleBrush}"/>
+            <TextBlock Grid.Column="3" Text="Actor" FontWeight="Bold" Foreground="{ThemeResource AccentLightPurpleBrush}"/>
+            <TextBlock Grid.Column="4" Text="Target Type" FontWeight="Bold" Foreground="{ThemeResource AccentLightPurpleBrush}"/>
+            <TextBlock Grid.Column="5" Text="Trigger Reason" FontWeight="Bold" Foreground="{ThemeResource AccentLightPurpleBrush}"/>
         </Grid>
 
         <!-- Events List -->
-        <ListView Grid.Row="2" x:Name="HistoryListView" Margin="0,48,0,0" SelectionMode="None" Background="#0F172A">
+        <ListView Grid.Row="2" x:Name="HistoryListView" Margin="0,48,0,0" SelectionMode="Single" Background="Transparent">
+            <ListView.Resources>
+                <ResourceDictionary>
+                    <SolidColorBrush x:Key="ListViewItemBackgroundSelected" Color="#2D1B6B" />
+                    <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPointerOver" Color="#2D1B6B" />
+                    <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPressed" Color="#2D1B6B" />
+                    <SolidColorBrush x:Key="ListViewItemForegroundSelected" Color="#E9D5FF" />
+                    <SolidColorBrush x:Key="ListViewItemForegroundSelectedPointerOver" Color="#E9D5FF" />
+                    <SolidColorBrush x:Key="ListViewItemForegroundSelectedPressed" Color="#E9D5FF" />
+                    <SolidColorBrush x:Key="ListViewItemBackgroundPointerOver" Color="#1E1E30" />
+                </ResourceDictionary>
+            </ListView.Resources>
             <ListView.ItemContainerStyle>
                 <Style TargetType="ListViewItem">
                     <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
@@ -60,7 +71,7 @@
             </ListView.ItemContainerStyle>
             <ListView.ItemTemplate>
                 <DataTemplate x:DataType="proto:EventLogEntry">
-                    <Border Background="#111827" BorderBrush="#1F2937" BorderThickness="1" CornerRadius="4" Padding="16,10">
+                    <Border Background="{ThemeResource PanelBackgroundBrush}" BorderBrush="{ThemeResource BorderBrush}" BorderThickness="1" CornerRadius="4" Padding="16,10">
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="80"/>
@@ -70,12 +81,12 @@
                                 <ColumnDefinition Width="150"/>
                                 <ColumnDefinition Width="*"/>
                             </Grid.ColumnDefinitions>
-                            <TextBlock Grid.Column="0" Text="{x:Bind EventId}" Foreground="#9CA3AF" VerticalAlignment="Center"/>
-                            <TextBlock Grid.Column="1" Text="{x:Bind Timestamp}" Foreground="#9CA3AF" VerticalAlignment="Center"/>
-                            <TextBlock Grid.Column="2" Text="{x:Bind EventType}" Foreground="#F3F4F6" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                            <TextBlock Grid.Column="3" Text="{x:Bind Actor}" Foreground="#F59E0B" VerticalAlignment="Center"/>
+                            <TextBlock Grid.Column="0" Text="{x:Bind EventId}" Foreground="{ThemeResource TextSecondaryBrush}" VerticalAlignment="Center"/>
+                            <TextBlock Grid.Column="1" Text="{x:Bind Timestamp}" Foreground="{ThemeResource TextSecondaryBrush}" VerticalAlignment="Center"/>
+                            <TextBlock Grid.Column="2" Text="{x:Bind EventType}" Foreground="{ThemeResource TextPrimaryBrush}" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                            <TextBlock Grid.Column="3" Text="{x:Bind Actor}" Foreground="{ThemeResource AccentLightPurpleBrush}" VerticalAlignment="Center"/>
                             <TextBlock Grid.Column="4" Text="{x:Bind TargetType}" Foreground="#10B981" VerticalAlignment="Center"/>
-                            <TextBlock Grid.Column="5" Text="{x:Bind TriggerReason}" Foreground="#D1D5DB" TextWrapping="WrapWholeWords" VerticalAlignment="Center"/>
+                            <TextBlock Grid.Column="5" Text="{x:Bind TriggerReason}" Foreground="{ThemeResource TextPrimaryBrush}" TextWrapping="WrapWholeWords" VerticalAlignment="Center"/>
                         </Grid>
                     </Border>
                 </DataTemplate>

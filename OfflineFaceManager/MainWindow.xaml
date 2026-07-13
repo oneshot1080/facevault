@@ -5,8 +5,28 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     Title="FaceVault Offline Manager">
 
-    <Grid Background="#0B0F19">
-        <NavigationView x:Name="NavView" PaneDisplayMode="Left" SelectedItem="{x:Bind NavView.MenuItems[0]}">
+    <Grid Background="{ThemeResource AppBackgroundBrush}">
+        <NavigationView x:Name="NavView" PaneDisplayMode="Left" SelectedItem="{x:Bind NavView.MenuItems[0]}" Background="{ThemeResource AppBackgroundBrush}">
+            <NavigationView.Resources>
+                <ResourceDictionary>
+                    <SolidColorBrush x:Key="NavigationViewDefaultPaneBackground" Color="#12121C" />
+                    <SolidColorBrush x:Key="NavigationViewExpandedPaneBackground" Color="#12121C" />
+                    <SolidColorBrush x:Key="NavigationViewPaneBorderBrush" Color="#2D2D44" />
+                    
+                    <!-- Selected State -->
+                    <SolidColorBrush x:Key="NavigationViewItemBackgroundSelected" Color="#1E1B4B" />
+                    <SolidColorBrush x:Key="NavigationViewItemBackgroundSelectedPointerOver" Color="#1E1B4B" />
+                    <SolidColorBrush x:Key="NavigationViewItemBackgroundSelectedPressed" Color="#1E1B4B" />
+                    <SolidColorBrush x:Key="NavigationViewItemForegroundSelected" Color="#A78BFA" />
+                    <SolidColorBrush x:Key="NavigationViewItemForegroundSelectedPointerOver" Color="#A78BFA" />
+                    <SolidColorBrush x:Key="NavigationViewItemForegroundSelectedPressed" Color="#A78BFA" />
+                    
+                    <!-- Idle/Hover state of non-selected items -->
+                    <SolidColorBrush x:Key="NavigationViewItemForeground" Color="#94A3B8" />
+                    <SolidColorBrush x:Key="NavigationViewItemBackgroundPointerOver" Color="#1E1E30" />
+                    <SolidColorBrush x:Key="NavigationViewItemForegroundPointerOver" Color="#C4B5FD" />
+                </ResourceDictionary>
+            </NavigationView.Resources>
             <NavigationView.MenuItems>
                 <NavigationViewItem Content="Dashboard" Tag="Dashboard" Icon="Home" />
                 <NavigationViewItem Content="Staging Area" Tag="Staging" Icon="People" />

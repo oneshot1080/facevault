@@ -10,25 +10,33 @@
 
     <Grid Margin="24">
         <Grid.RowDefinitions>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/> <!-- Row 0: Page Header -->
+            <RowDefinition Height="Auto"/> <!-- Row 1: Search Box (Left) | Details Header (Right) -->
+            <RowDefinition Height="Auto"/> <!-- Row 2: Merge Button (Left) | Details Content (Right) -->
+            <RowDefinition Height="*"/>    <!-- Row 3: ListView (Left) -->
         </Grid.RowDefinitions>
+        
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="320"/>
+            <ColumnDefinition Width="*"/>
+        </Grid.ColumnDefinitions>
 
         <!-- Header -->
-        <TextBlock Grid.Row="0" Text="Identity Manager" Style="{ThemeResource TitleTextBlockStyle}" Foreground="#F9FAFB" Margin="0,0,0,16"/>
+        <TextBlock Grid.Row="0" Grid.Column="0" Grid.ColumnSpan="2" Text="Identity Manager" Style="{ThemeResource TitleTextBlockStyle}" Foreground="{ThemeResource AccentLightPurpleBrush}" Margin="0,0,0,16"/>
 
-        <!-- Toolbar -->
-        <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="16" Margin="0,0,0,16">
-            <TextBox x:Name="SearchBox" PlaceholderText="Search by name..." Width="250" 
-                     TextChanged="SearchBox_TextChanged" Background="#111827" Foreground="White" BorderBrush="#1F2937"/>
+        <!-- Left: Search Box -->
+        <TextBox x:Name="SearchBox" Grid.Row="1" Grid.Column="0" PlaceholderText="Search by name..." Margin="0,0,16,12"
+                 TextChanged="SearchBox_TextChanged" Background="#1A1A2E" Foreground="White" BorderBrush="{ThemeResource BorderBrush}"/>
+
+        <!-- Left: Merge Controls -->
+        <StackPanel Grid.Row="2" Grid.Column="0" Spacing="8" Margin="0,0,16,12">
             <Button x:Name="MergeButton" Content="Merge Selected" Click="MergeButton_Click" 
-                    IsEnabled="False" Background="#8B5CF6" Foreground="White" BorderBrush="Transparent"/>
-            <TextBlock x:Name="StatusText" VerticalAlignment="Center" Foreground="#10B981" FontWeight="SemiBold"/>
+                    IsEnabled="False" Background="{ThemeResource AccentPurpleBrush}" Foreground="White" BorderBrush="Transparent" HorizontalAlignment="Stretch"/>
+            <TextBlock x:Name="StatusText" VerticalAlignment="Center" Foreground="#10B981" FontWeight="SemiBold" TextWrapping="Wrap"/>
         </StackPanel>
 
-        <!-- Persons List -->
-        <ListView Grid.Row="2" x:Name="PersonsListView" SelectionMode="None" Background="#0F172A">
+        <!-- Left: Persons List -->
+        <ListView x:Name="PersonsListView" Grid.Row="3" Grid.Column="0" SelectionMode="Single" Background="Transparent" Margin="0,0,16,0" BorderBrush="{ThemeResource BorderBrush}" BorderThickness="0,0,1,0" Padding="0,0,16,0">
             <ListView.ItemContainerStyle>
                 <Style TargetType="ListViewItem">
                     <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
@@ -38,7 +46,7 @@
             </ListView.ItemContainerStyle>
             <ListView.ItemTemplate>
                 <DataTemplate x:DataType="local:PersonViewModel">
-                    <Border Background="#111827" BorderBrush="#1F2937" BorderThickness="1" CornerRadius="8" Padding="16">
+                    <Border Background="#1A1A2E" BorderBrush="{ThemeResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="16">
                         <Grid ColumnSpacing="16">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto"/>
@@ -49,8 +57,8 @@
                             <CheckBox Grid.Column="0" VerticalAlignment="Center" IsChecked="{x:Bind IsSelected, Mode=TwoWay}" Checked="MergeCheckBox_Changed" Unchecked="MergeCheckBox_Changed"/>
 
                             <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="8">
-                                <TextBox Text="{x:Bind Name, Mode=TwoWay}" LostFocus="RenameTextBox_LostFocus" KeyDown="RenameTextBox_KeyDown" Width="250" Background="#1F2937" Foreground="White" BorderThickness="1" BorderBrush="#374151" CornerRadius="4"/>
-                                <TextBlock Text="{x:Bind DisplayText}" Foreground="#9CA3AF" FontSize="12"/>
+                                <TextBox Text="{x:Bind Name, Mode=TwoWay}" LostFocus="RenameTextBox_LostFocus" KeyDown="RenameTextBox_KeyDown" Width="250" Background="#12121C" Foreground="White" BorderThickness="1" BorderBrush="{ThemeResource BorderBrush}" CornerRadius="4"/>
+                                <TextBlock Text="{x:Bind DisplayText}" Foreground="{ThemeResource TextSecondaryBrush}" FontSize="12"/>
                             </StackPanel>
 
                             <TextBlock Grid.Column="2" VerticalAlignment="Center" HorizontalAlignment="Right" Text="Active" Foreground="#10B981" FontSize="12" FontWeight="SemiBold"/>
@@ -59,5 +67,43 @@
                 </DataTemplate>
             </ListView.ItemTemplate>
         </ListView>
+
+        <!-- Right: Person Details Header -->
+        <TextBlock Grid.Row="1" Grid.Column="1" Text="Identity Details" Style="{ThemeResource SubtitleTextBlockStyle}" Foreground="{ThemeResource AccentLightPurpleBrush}" Margin="24,0,0,12"/>
+
+        <!-- Right: Person Details Content -->
+        <Border Grid.Row="2" Grid.RowSpan="2" Grid.Column="1" Background="{ThemeResource AppBackgroundBrush}" Padding="24,0,0,0" DataContext="{Binding SelectedItem, ElementName=PersonsListView}">
+            <ScrollViewer>
+                <Border Background="{ThemeResource PanelBackgroundBrush}" BorderBrush="{ThemeResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="20">
+                    <StackPanel Spacing="12">
+                        <TextBlock Text="Name" Foreground="{ThemeResource TextSecondaryBrush}" FontSize="12"/>
+                        <TextBlock Text="{Binding Name}" Foreground="{ThemeResource TextPrimaryBrush}" FontSize="20" FontWeight="Bold"/>
+                        
+                        <Border BorderBrush="{ThemeResource BorderBrush}" BorderThickness="0,1,0,0" Margin="0,8"/>
+                        
+                        <Grid RowSpacing="12" ColumnSpacing="12">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                            </Grid.RowDefinitions>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            
+                            <TextBlock Grid.Row="0" Grid.Column="0" Text="Database ID:" Foreground="{ThemeResource TextSecondaryBrush}"/>
+                            <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding Id}" Foreground="{ThemeResource TextPrimaryBrush}" FontWeight="SemiBold"/>
+                            
+                            <TextBlock Grid.Row="1" Grid.Column="0" Text="Sample Count:" Foreground="{ThemeResource TextSecondaryBrush}"/>
+                            <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding SampleCount}" Foreground="{ThemeResource TextPrimaryBrush}" FontWeight="SemiBold"/>
+                            
+                            <TextBlock Grid.Row="2" Grid.Column="0" Text="Dynamic Threshold:" Foreground="{ThemeResource TextSecondaryBrush}"/>
+                            <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding DynamicThreshold}" Foreground="{ThemeResource TextPrimaryBrush}" FontWeight="SemiBold"/>
+                        </Grid>
+                    </StackPanel>
+                </Border>
+            </ScrollViewer>
+        </Border>
     </Grid>
 </Page>

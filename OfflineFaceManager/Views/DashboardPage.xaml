@@ -4,25 +4,32 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
+    <Page.Resources>
+        <ResourceDictionary>
+            <SolidColorBrush x:Key="CardBackground" Color="#1A1A2E" />
+            <SolidColorBrush x:Key="StatValueColor" Color="#A78BFA" />
+        </ResourceDictionary>
+    </Page.Resources>
+
     <StackPanel Spacing="20" Margin="24">
-        <TextBlock Text="Dashboard Overview" Style="{ThemeResource TitleTextBlockStyle}" Foreground="#F9FAFB"/>
+        <TextBlock Text="Dashboard Overview" Style="{ThemeResource TitleTextBlockStyle}" Foreground="{StaticResource StatValueColor}"/>
         <Grid ColumnSpacing="20">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="*"/>
             </Grid.ColumnDefinitions>
             
-            <Border Grid.Column="0" Background="#111827" BorderBrush="#1F2937" BorderThickness="1" CornerRadius="8" Padding="20">
+            <Border Grid.Column="0" Background="{StaticResource CardBackground}" BorderBrush="{ThemeResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="20">
                 <StackPanel>
-                    <TextBlock Text="Total Photos" Foreground="#9CA3AF"/>
-                    <TextBlock Text="14,204" Style="{ThemeResource HeaderTextBlockStyle}" Foreground="#06B6D4" FontWeight="Bold"/>
+                    <TextBlock Text="Total Photos" Foreground="{ThemeResource TextSecondaryBrush}"/>
+                    <TextBlock Text="14,204" Style="{ThemeResource HeaderTextBlockStyle}" Foreground="{StaticResource StatValueColor}" FontWeight="Bold"/>
                 </StackPanel>
             </Border>
 
-            <Border Grid.Column="1" Background="#111827" BorderBrush="#1F2937" BorderThickness="1" CornerRadius="8" Padding="20">
+            <Border Grid.Column="1" Background="{StaticResource CardBackground}" BorderBrush="{ThemeResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="20">
                 <StackPanel>
-                    <TextBlock Text="Identities Created" Foreground="#9CA3AF"/>
-                    <TextBlock Text="214" Style="{ThemeResource HeaderTextBlockStyle}" Foreground="#8B5CF6" FontWeight="Bold"/>
+                    <TextBlock Text="Identities Created" Foreground="{ThemeResource TextSecondaryBrush}"/>
+                    <TextBlock Text="214" Style="{ThemeResource HeaderTextBlockStyle}" Foreground="{StaticResource StatValueColor}" FontWeight="Bold"/>
                 </StackPanel>
             </Border>
         </Grid>

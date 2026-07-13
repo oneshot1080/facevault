@@ -15,74 +15,70 @@
         </Grid.RowDefinitions>
 
         <!-- Header -->
-        <TextBlock Grid.Row="0" Text="System Settings" Style="{ThemeResource TitleTextBlockStyle}" Foreground="#F9FAFB" Margin="0,0,0,24"/>
+        <TextBlock Grid.Row="0" Text="System Settings" Style="{ThemeResource TitleTextBlockStyle}" Foreground="{ThemeResource AccentLightPurpleBrush}" Margin="0,0,0,24"/>
 
         <!-- Form ScrollViewer -->
         <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
-            <StackPanel Spacing="24" MaxWidth="600" HorizontalAlignment="Left">
+            <StackPanel Spacing="16" MaxWidth="600" HorizontalAlignment="Left">
 
                 <!-- Ingestion & Folders -->
-                <StackPanel Spacing="8">
-                    <TextBlock Text="Output Directory" Style="{ThemeResource SubtitleTextBlockStyle}" Foreground="#E2E8F0" FontWeight="SemiBold"/>
-                    <TextBlock Text="The base directory where sorted photos are organized." Style="{ThemeResource CaptionTextBlockStyle}" Foreground="#9CA3AF"/>
-                    <TextBox x:Name="OutputDirTextBox" Background="#111827" Foreground="White" BorderBrush="#1F2937"/>
-                </StackPanel>
+                <Border Background="{ThemeResource PanelBackgroundBrush}" BorderBrush="{ThemeResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="16">
+                    <StackPanel Spacing="8">
+                        <TextBlock Text="Output Directory" Style="{ThemeResource SubtitleTextBlockStyle}" Foreground="{ThemeResource AccentLightPurpleBrush}" FontWeight="SemiBold"/>
+                        <TextBlock Text="The base directory where sorted photos are organized." Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextSecondaryBrush}"/>
+                        <TextBox x:Name="OutputDirTextBox" Background="#1A1A2E" Foreground="White" BorderBrush="{ThemeResource BorderBrush}"/>
+                    </StackPanel>
+                </Border>
 
-                <MenuFlyoutSeparator Background="#1F2937"/>
-
-                <!-- Thresholds -->
-                <StackPanel Spacing="16">
-                    <TextBlock Text="Recognition Thresholds" Style="{ThemeResource SubtitleTextBlockStyle}" Foreground="#E2E8F0" FontWeight="SemiBold"/>
-
-                    <!-- k Factor Slider -->
+                <!-- Recognition Thresholds - k Factor -->
+                <Border Background="{ThemeResource PanelBackgroundBrush}" BorderBrush="{ThemeResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="16">
                     <StackPanel Spacing="4">
                         <Grid>
-                            <TextBlock Text="k Factor" Style="{ThemeResource BodyTextBlockStyle}" Foreground="#F3F4F6"/>
-                            <TextBlock x:Name="KFactorValueText" HorizontalAlignment="Right" Foreground="#06B6D4" FontWeight="Bold"/>
+                            <TextBlock Text="k Factor" Style="{ThemeResource BodyTextBlockStyle}" Foreground="{ThemeResource TextPrimaryBrush}"/>
+                            <TextBlock x:Name="KFactorValueText" HorizontalAlignment="Right" Foreground="{ThemeResource AccentLightPurpleBrush}" FontWeight="Bold"/>
                         </Grid>
-                        <TextBlock Text="Multiplier for intra-cluster standard deviation (stricter matching)." Style="{ThemeResource CaptionTextBlockStyle}" Foreground="#9CA3AF"/>
+                        <TextBlock Text="Multiplier for intra-cluster standard deviation (stricter matching)." Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextSecondaryBrush}"/>
                         <Slider x:Name="KFactorSlider" Minimum="0.5" Maximum="5.0" StepFrequency="0.1" Value="1.5" ValueChanged="Slider_ValueChanged"/>
                     </StackPanel>
+                </Border>
 
-                    <!-- Review Margin Slider -->
+                <!-- Recognition Thresholds - Review Margin -->
+                <Border Background="{ThemeResource PanelBackgroundBrush}" BorderBrush="{ThemeResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="16">
                     <StackPanel Spacing="4">
                         <Grid>
-                            <TextBlock Text="Review Margin" Style="{ThemeResource BodyTextBlockStyle}" Foreground="#F3F4F6"/>
-                            <TextBlock x:Name="ReviewMarginValueText" HorizontalAlignment="Right" Foreground="#06B6D4" FontWeight="Bold"/>
+                            <TextBlock Text="Review Margin" Style="{ThemeResource BodyTextBlockStyle}" Foreground="{ThemeResource TextPrimaryBrush}"/>
+                            <TextBlock x:Name="ReviewMarginValueText" HorizontalAlignment="Right" Foreground="{ThemeResource AccentLightPurpleBrush}" FontWeight="Bold"/>
                         </Grid>
-                        <TextBlock Text="Distance margin within which faces are flagged for manual review." Style="{ThemeResource CaptionTextBlockStyle}" Foreground="#9CA3AF"/>
+                        <TextBlock Text="Distance margin within which faces are flagged for manual review." Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextSecondaryBrush}"/>
                         <Slider x:Name="ReviewMarginSlider" Minimum="0.0" Maximum="0.5" StepFrequency="0.01" Value="0.08" ValueChanged="Slider_ValueChanged"/>
                     </StackPanel>
-                </StackPanel>
-
-                <MenuFlyoutSeparator Background="#1F2937"/>
+                </Border>
 
                 <!-- GPU Execution -->
-                <StackPanel Spacing="8">
-                    <TextBlock Text="Hardware Acceleration" Style="{ThemeResource SubtitleTextBlockStyle}" Foreground="#E2E8F0" FontWeight="SemiBold"/>
+                <Border Background="{ThemeResource PanelBackgroundBrush}" BorderBrush="{ThemeResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="16">
                     <Grid>
                         <StackPanel Spacing="4" Margin="0,0,100,0">
-                            <TextBlock Text="Use GPU Execution" Style="{ThemeResource BodyTextBlockStyle}" Foreground="#F3F4F6"/>
-                            <TextBlock Text="Enables DirectML/GPU backend instead of CPU for inference." Style="{ThemeResource CaptionTextBlockStyle}" Foreground="#9CA3AF"/>
+                            <TextBlock Text="Hardware Acceleration" Style="{ThemeResource SubtitleTextBlockStyle}" Foreground="{ThemeResource AccentLightPurpleBrush}" FontWeight="SemiBold"/>
+                            <TextBlock Text="Enables DirectML/GPU backend instead of CPU for inference." Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextSecondaryBrush}"/>
                         </StackPanel>
                         <ToggleSwitch x:Name="GpuExecutionToggle" HorizontalAlignment="Right" VerticalAlignment="Center"/>
                     </Grid>
-                </StackPanel>
-
-                <MenuFlyoutSeparator Background="#1F2937"/>
+                </Border>
 
                 <!-- Other Settings -->
-                <StackPanel Spacing="8">
-                    <TextBlock Text="Max Undo History" Style="{ThemeResource SubtitleTextBlockStyle}" Foreground="#E2E8F0" FontWeight="SemiBold"/>
-                    <TextBox x:Name="MaxHistoryTextBox" Width="150" HorizontalAlignment="Left" Background="#111827" Foreground="White" BorderBrush="#1F2937"/>
-                </StackPanel>
+                <Border Background="{ThemeResource PanelBackgroundBrush}" BorderBrush="{ThemeResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="16">
+                    <StackPanel Spacing="8">
+                        <TextBlock Text="Max Undo History" Style="{ThemeResource SubtitleTextBlockStyle}" Foreground="{ThemeResource AccentLightPurpleBrush}" FontWeight="SemiBold"/>
+                        <TextBox x:Name="MaxHistoryTextBox" Width="150" HorizontalAlignment="Left" Background="#1A1A2E" Foreground="White" BorderBrush="{ThemeResource BorderBrush}"/>
+                    </StackPanel>
+                </Border>
 
             </StackPanel>
         </ScrollViewer>
 
         <!-- Save/Status Bar -->
         <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="16" Margin="0,16,0,0">
-            <Button x:Name="SaveButton" Content="Save Settings" Click="SaveButton_Click" Background="#8B5CF6" Foreground="White" BorderBrush="Transparent" Padding="24,8"/>
+            <Button x:Name="SaveButton" Content="Save Settings" Click="SaveButton_Click" Background="{ThemeResource AccentPurpleBrush}" Foreground="White" BorderBrush="Transparent" Padding="24,8"/>
             <TextBlock x:Name="StatusText" VerticalAlignment="Center" Foreground="#10B981" FontWeight="SemiBold"/>
         </StackPanel>
     </Grid>

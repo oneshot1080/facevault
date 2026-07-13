@@ -8,6 +8,15 @@
             <ResourceDictionary.MergedDictionaries>
                 <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
             </ResourceDictionary.MergedDictionaries>
+
+            <SolidColorBrush x:Key="AppBackgroundBrush" Color="#0F0F14" />
+            <SolidColorBrush x:Key="PanelBackgroundBrush" Color="#12121C" />
+            <SolidColorBrush x:Key="BorderBrush" Color="#2D2D44" />
+            <SolidColorBrush x:Key="AccentPurpleBrush" Color="#7C3AED" />
+            <SolidColorBrush x:Key="AccentLightPurpleBrush" Color="#C4B5FD" />
+            <SolidColorBrush x:Key="NavActiveBrush" Color="#1E1B4B" />
+            <SolidColorBrush x:Key="TextPrimaryBrush" Color="#E2E8F0" />
+            <SolidColorBrush x:Key="TextSecondaryBrush" Color="#64748B" />
         </ResourceDictionary>
     </Application.Resources>
 </Application>
