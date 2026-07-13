@@ -40,6 +40,7 @@ if hasattr(sys.stdout, "buffer") and sys.stdout.encoding.lower() != "utf-8":
 # ─────────────────────────────────────────────
 PROJECT_ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
+sys.path.insert(0, str(PROJECT_ROOT / "backend"))
 
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
