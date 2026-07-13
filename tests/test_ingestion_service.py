@@ -186,10 +186,58 @@ def test_ingest_image_extracts_faces_and_bodies(session_factory, tmp_path):
     assert bodies_db[1].linked_face_id == f2.face_id
 
     # Verify Event log record
-    events = session.query(EventLog).all()
+    events = session.query(EventLog).filter_by(event_type="photo_ingested").all()
     assert len(events) == 1
     assert events[0].event_type == "photo_ingested"
     assert events[0].target_type == "photo"
     assert events[0].target_id == photo_db.photo_id
     
     session.close()
+
+
+from facevault.db.models import Subcluster, Person, SubclusterMember
+
+def test_ingest_triggers_online_assignment(session_factory, tmp_path):
+    # Setup mock image
+    test_file = tmp_path / "test_ingest_assign.jpg"
+    img = np.zeros((200, 200, 3), dtype=np.uint8)
+    cv2.imwrite(str(test_file), img)
+
+    # Face embedding
+    face_emb = np.zeros((512,), dtype=np.float32)
+    face_emb[0] = 1.0
+
+    # Face that is high quality
+    hq_face = MockFace(
+        bbox=(50, 50, 100, 100),
+        det_score=0.99,
+        pose=(0.0, 0.0, 0.0),
+        embedding=face_emb
+    )
+
+    face_engine = MockFaceEngine([hq_face])
+    yolo_engine = MockYoloEngine([])
+
+    uow = UnitOfWork(session_factory)
+    svc = IngestionService(uow, face_engine=face_engine, yolo_engine=yolo_engine)
+
+    # Run ingestion
+    photo = svc.ingest_file(str(test_file))
+    assert photo is not None
+
+    # Verify that assignment has automatically created a Subcluster and Person
+    session = session_factory()
+    subs = session.query(Subcluster).all()
+    assert len(subs) == 1
+    assert subs[0].member_count == 1
+
+    persons = session.query(Person).all()
+    assert len(persons) == 1
+    exemplar_ids = json.loads(subs[0].exemplar_face_ids)
+    assert persons[0].display_name == f"Person_{exemplar_ids[0]}" # Based on format 'Person_{face_id}'
+
+    # Check member linkage
+    members = session.query(SubclusterMember).all()
+    assert len(members) == 1
+    session.close()
+

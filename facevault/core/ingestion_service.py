@@ -11,6 +11,8 @@ from facevault.engine.face_engine import FaceEngine
 from facevault.engine.yolo_engine import YoloEngine
 from facevault.core.quality import calculate_quality_score
 from facevault.core.linker import link_faces_to_bodies
+from facevault.core.loader import load_active_subclusters_with_exemplars
+from facevault.core.assignment import assign_face_to_subclusters
 
 class IngestionService:
     def __init__(
@@ -197,6 +199,19 @@ class IngestionService:
                     for br in body_records:
                         if br.body_id == body_id:
                             br.linked_face_id = face_id
+
+            # Load active subclusters and exemplar vectors
+            active_subs = load_active_subclusters_with_exemplars(self.uow.session)
+
+            # Loop through face records to assign high-quality faces
+            for face_record, f in zip(face_records, detected_faces):
+                if face_record.embedding_id is not None:
+                    assign_face_to_subclusters(
+                        self.uow,
+                        face_id=face_record.face_id,
+                        embedding=f.embedding.astype(np.float32),
+                        subclusters_with_exemplars=active_subs
+                    )
 
             # Log events into event_log
             self.uow.event_log.add_log(
