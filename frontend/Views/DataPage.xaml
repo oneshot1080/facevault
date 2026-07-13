@@ -48,11 +48,12 @@
                 </Grid>
             </Border>
 
-            <!-- 3D Visualizer Trigger Card -->
+            <!-- Scripts Card -->
             <Border Grid.Column="1" Background="{ThemeResource PanelBackgroundBrush}" BorderBrush="{ThemeResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="16" Width="280">
                 <StackPanel Spacing="8">
-                    <TextBlock Text="3D Cluster Visualizer" Style="{ThemeResource BodyTextBlockStyle}" Foreground="{ThemeResource AccentLightPurpleBrush}" FontWeight="SemiBold"/>
-                    <Button x:Name="LaunchVisualizerButton" Content="🌐 Launch 3D Sphere View" Click="LaunchVisualizerButton_Click" Background="{ThemeResource AccentPurpleBrush}" Foreground="White" BorderBrush="Transparent" HorizontalAlignment="Stretch"/>
+                    <TextBlock Text="Scripts" Style="{ThemeResource BodyTextBlockStyle}" Foreground="{ThemeResource AccentLightPurpleBrush}" FontWeight="SemiBold"/>
+                    <ComboBox x:Name="ScriptsComboBox" PlaceholderText="Select a script" HorizontalAlignment="Stretch" Background="#1A1A2E" Foreground="White" BorderBrush="{ThemeResource BorderBrush}"/>
+                    <Button x:Name="RunScriptButton" Content="🚀 Run Script" Click="RunScriptButton_Click" Background="{ThemeResource AccentPurpleBrush}" Foreground="White" BorderBrush="Transparent" HorizontalAlignment="Stretch"/>
                 </StackPanel>
             </Border>
         </Grid>
