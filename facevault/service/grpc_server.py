@@ -120,6 +120,113 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
         finally:
             session.close()
 
+    def GetPersons(self, request, context):
+        session = get_session()
+        try:
+            persons = session.query(Person).filter(Person.status == "active").all()
+            items = []
+            for p in persons:
+                items.append(photomgmt_pb2.PersonItem(
+                    id=p.person_id,
+                    name=p.display_name or "",
+                    sample_count=0, # Computed as needed
+                    average_similarity=0.0
+                ))
+            return photomgmt_pb2.PersonsList(items=items)
+        finally:
+            session.close()
+
+    def RenamePerson(self, request, context):
+        session = get_session()
+        try:
+            p = session.get(Person, request.person_id)
+            if not p:
+                return photomgmt_pb2.ActionResponse(success=False, message="Person not found")
+            
+            before = {"display_name": p.display_name}
+            p.display_name = request.new_name
+            
+            from facevault.db.models import EventLog
+            log_entry = EventLog(
+                event_type="user_correction",
+                actor="user",
+                target_type="person",
+                target_id=p.person_id,
+                before_state=json.dumps(before),
+                after_state=json.dumps({"display_name": request.new_name}),
+                trigger_reason=json.dumps({"action": "rename"})
+            )
+            session.add(log_entry)
+            session.commit()
+            return photomgmt_pb2.ActionResponse(success=True, message="Renamed person successfully")
+        except Exception as e:
+            session.rollback()
+            return photomgmt_pb2.ActionResponse(success=False, message=str(e))
+        finally:
+            session.close()
+
+    def MergePersons(self, request, context):
+        session = get_session()
+        try:
+            from facevault.db.models import Subcluster
+            src = session.get(Person, request.source_person_id)
+            tgt = session.get(Person, request.target_person_id)
+            if not src or not tgt:
+                return photomgmt_pb2.ActionResponse(success=False, message="One or both persons not found")
+            
+            # Transfer all subclusters
+            subclusters = session.query(Subcluster).filter_by(person_id=src.person_id).all()
+            for sub in subclusters:
+                sub.person_id = tgt.person_id
+            
+            before = {"person_id": src.person_id, "status": src.status}
+            src.status = "merged"
+            
+            from facevault.db.models import EventLog
+            log_entry = EventLog(
+                event_type="person_merge_confirmed",
+                actor="user",
+                target_type="person",
+                target_id=src.person_id,
+                before_state=json.dumps(before),
+                after_state=json.dumps({"person_id": src.person_id, "status": "merged"}),
+                trigger_reason=json.dumps({"merged_into": tgt.person_id})
+            )
+            session.add(log_entry)
+            session.commit()
+            return photomgmt_pb2.ActionResponse(success=True, message="Merged persons successfully")
+        except Exception as e:
+            session.rollback()
+            return photomgmt_pb2.ActionResponse(success=False, message=str(e))
+        finally:
+            session.close()
+
+    def GetEventLog(self, request, context):
+        session = get_session()
+        try:
+            from facevault.db.models import EventLog as DBEventLog
+            query = session.query(DBEventLog)
+            if request.filter_actor != "all" and request.filter_actor != "":
+                query = query.filter_by(actor=request.filter_actor)
+            
+            logs = query.order_by(DBEventLog.event_id.desc()).limit(request.limit or 50).offset(request.offset or 0).all()
+            for log in logs:
+                yield photomgmt_pb2.EventLogEntry(
+                    event_id=log.event_id,
+                    timestamp=log.ts.isoformat() if log.ts else "",
+                    event_type=log.event_type,
+                    actor=log.actor or "",
+                    target_type=log.target_type,
+                    target_id=log.target_id,
+                    before_state=log.before_state or "",
+                    after_state=log.after_state or "",
+                    trigger_reason=log.trigger_reason or "",
+                    batch_id=log.batch_id or ""
+                )
+        finally:
+            session.close()
+
+
 
 def serve(address=PORT):
     """Starts the gRPC Server."""
