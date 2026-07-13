@@ -55,9 +55,9 @@
             <ListView.ItemTemplate>
                 <DataTemplate x:DataType="local:PersonViewModel">
                     <Border Background="#1A1A2E" BorderBrush="{ThemeResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="16">
-                        <Grid ColumnSpacing="16">
+                        <Grid ColumnSpacing="8">
                             <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="32"/>
                                 <ColumnDefinition Width="*"/>
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
