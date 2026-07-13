@@ -34,6 +34,7 @@ except Exception:
 
 PROJECT_ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
+sys.path.insert(0, str(PROJECT_ROOT / "backend"))
 
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker

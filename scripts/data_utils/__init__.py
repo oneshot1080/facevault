@@ -1,6 +1,6 @@
 """
-data_utils.py
-═════════════
+data_utils package
+══════════════════
 Utility functions to expose database queries, data retrieval, 
 and processing helpers for analytics and utility scripts.
 """
@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 # Ensure project root is in sys.path
-PROJECT_ROOT = Path(__file__).parent.parent
+PROJECT_ROOT = Path(__file__).parent.parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
@@ -28,7 +28,7 @@ def get_db_session() -> Session:
     return _get_session()
 
 def get_all_persons(session: Session) -> list[Person]:
-    """Retrieves all active persons from the database."""
+    """Retrieves all active persons from the database, excluding system reserve folders."""
     return session.query(Person).filter(
         Person.status != 'deleted',
         ~Person.display_name.in_(["DoNot_Scan", "Others", "donot_scan", "others"])
