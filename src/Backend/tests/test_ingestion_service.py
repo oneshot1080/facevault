@@ -1,0 +1,243 @@
+import pytest
+import os
+import json
+import cv2
+import numpy as np
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
+from facevault.db.models import Base, Photo, Face, Body, Embedding, StagingItem, ModelVersion, EventLog
+from facevault.core.uow import UnitOfWork
+from facevault.core.ingestion_service import IngestionService
+
+@pytest.fixture
+def session_factory():
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    yield sessionmaker(bind=engine)
+    engine.dispose()
+
+def test_ingest_duplicate_file_is_skipped(session_factory, tmp_path):
+    uow = UnitOfWork(session_factory)
+    svc = IngestionService(uow)
+    
+    test_file = tmp_path / "test.jpg"
+    img = np.zeros((100, 100, 3), dtype=np.uint8)
+    cv2.imwrite(str(test_file), img)
+    
+    # Ingest first time
+    photo1 = svc.ingest_file(str(test_file))
+    assert photo1 is not None
+    
+    # Ingest second time (same file content)
+    photo2 = svc.ingest_file(str(test_file))
+    assert photo2 is None # Skipped due to deduplication
+
+class MockFace:
+    def __init__(self, bbox, det_score, pose, embedding):
+        self.bbox = bbox
+        self.det_score = det_score
+        self.pose = np.array(pose)
+        self.embedding = np.array(embedding)
+
+class MockFaceEngine:
+    def __init__(self, faces):
+        self._app = None
+        self.faces = faces
+        self.initialized = False
+
+    def initialize(self):
+        self.initialized = True
+        self._app = self
+
+    def get(self, rgb):
+        return self.faces
+
+class MockYoloEngine:
+    def __init__(self, bodies):
+        self.model = None
+        self.bodies = bodies
+        self.initialized = False
+
+    def initialize(self):
+        self.initialized = True
+        self.model = self
+
+    def detect_bodies(self, image):
+        return self.bodies
+
+def test_ingest_image_extracts_faces_and_bodies(session_factory, tmp_path):
+    # Create a 200x200 black image
+    test_file = tmp_path / "test_image.jpg"
+    img = np.zeros((200, 200, 3), dtype=np.uint8)
+    cv2.imwrite(str(test_file), img)
+
+    # 1. High-quality face (large bbox, pose at 0)
+    # scale score: (50*50)/(200*200) * 10 = 0.625 -> scale score = 0.625
+    # pose score: 1.0 (pose = (0, 0))
+    # quality score: 0.2 * 0.625 + 0.3 * 1.0 = 0.425 >= 0.3
+    hq_face = MockFace(
+        bbox=(50, 50, 100, 100),
+        det_score=0.95,
+        pose=(0.0, 0.0, 0.0),
+        embedding=np.ones((512,), dtype=np.float32) * 0.5
+    )
+
+    # 2. Low-quality face (tiny bbox, extreme pose)
+    # scale score: (1*1)/(200*200) * 10 = 0.00025
+    # pose score: 0.0 (pose = (45, 0))
+    # quality score: 0.2 * 0.00025 + 0.3 * 0.0 = 0.00005 < 0.3
+    lq_face = MockFace(
+        bbox=(10, 10, 11, 11),
+        det_score=0.45,
+        pose=(45.0, 0.0, 0.0),
+        embedding=np.ones((512,), dtype=np.float32) * 0.1
+    )
+
+    # 3. Two bodies.
+    # Body 1 overlaps with hq_face (IoU ~ 0.69 > 0.3)
+    # Body 2 overlaps with lq_face (IoU = 1.0 > 0.3)
+    bodies = [
+        (45, 45, 105, 105, 0.88),
+        (10, 10, 11, 11, 0.50)
+    ]
+
+    face_engine = MockFaceEngine([hq_face, lq_face])
+    yolo_engine = MockYoloEngine(bodies)
+
+    uow = UnitOfWork(session_factory)
+    svc = IngestionService(uow, face_engine=face_engine, yolo_engine=yolo_engine)
+
+    # Verify that initialization was called on engines
+    assert face_engine.initialized is True
+    assert yolo_engine.initialized is True
+
+    # Ingest photo
+    photo = svc.ingest_file(str(test_file))
+    assert photo is not None
+
+    # Verify records in database inside a session
+    session = session_factory()
+    
+    photo_db = session.query(Photo).first()
+    assert photo_db is not None
+    assert photo_db.width == 200
+    assert photo_db.height == 200
+    assert photo_db.status == "active"
+
+    # Verify model version was created
+    model_ver = session.query(ModelVersion).first()
+    assert model_ver is not None
+    assert model_ver.model_name == "buffalo_l"
+    assert model_ver.version_tag == "latest"
+
+    # Verify faces
+    faces = session.query(Face).order_by(Face.face_id).all()
+    assert len(faces) == 2
+
+    # First face (hq_face)
+    f1 = faces[0]
+    assert f1.photo_id == photo_db.photo_id
+    assert f1.bbox_x == 50.0
+    assert f1.bbox_y == 50.0
+    assert f1.bbox_w == 50.0
+    assert f1.bbox_h == 50.0
+    assert f1.detection_confidence == 0.95
+    assert f1.quality_score >= 0.3
+    assert f1.embedding_id is not None
+    assert f1.model_version_id == model_ver.model_version_id
+
+    # Verify embedding of f1
+    emb1 = session.query(Embedding).filter_by(embedding_id=f1.embedding_id).first()
+    assert emb1 is not None
+    vector_data = np.frombuffer(emb1.vector, dtype=np.float32)
+    assert np.allclose(vector_data, np.ones((512,), dtype=np.float32) * 0.5)
+
+    # Second face (lq_face)
+    f2 = faces[1]
+    assert f2.photo_id == photo_db.photo_id
+    assert f2.bbox_x == 10.0
+    assert f2.bbox_y == 10.0
+    assert f2.bbox_w == 1.0
+    assert f2.bbox_h == 1.0
+    assert f2.quality_score < 0.3
+    assert f2.embedding_id is None
+
+    # Verify staging item for lq_face
+    staging_items = session.query(StagingItem).all()
+    assert len(staging_items) == 1
+    st = staging_items[0]
+    assert st.item_type == "uncertain_face"
+    payload = json.loads(st.payload_json)
+    assert payload["face_id"] == f2.face_id
+    assert payload["photo_id"] == photo_db.photo_id
+    assert payload["bbox"] == [10.0, 10.0, 11.0, 11.0]
+
+    # Verify bodies and linking
+    bodies_db = session.query(Body).order_by(Body.body_id).all()
+    assert len(bodies_db) == 2
+    
+    # Body 1 should be linked to Face 1
+    assert bodies_db[0].photo_id == photo_db.photo_id
+    assert bodies_db[0].linked_face_id == f1.face_id
+
+    # Body 2 should be linked to Face 2
+    assert bodies_db[1].photo_id == photo_db.photo_id
+    assert bodies_db[1].linked_face_id == f2.face_id
+
+    # Verify Event log record
+    events = session.query(EventLog).filter_by(event_type="photo_ingested").all()
+    assert len(events) == 1
+    assert events[0].event_type == "photo_ingested"
+    assert events[0].target_type == "photo"
+    assert events[0].target_id == photo_db.photo_id
+    
+    session.close()
+
+
+from facevault.db.models import Subcluster, Person, SubclusterMember
+
+def test_ingest_triggers_online_assignment(session_factory, tmp_path):
+    # Setup mock image
+    test_file = tmp_path / "test_ingest_assign.jpg"
+    img = np.zeros((200, 200, 3), dtype=np.uint8)
+    cv2.imwrite(str(test_file), img)
+
+    # Face embedding
+    face_emb = np.zeros((512,), dtype=np.float32)
+    face_emb[0] = 1.0
+
+    # Face that is high quality
+    hq_face = MockFace(
+        bbox=(50, 50, 100, 100),
+        det_score=0.99,
+        pose=(0.0, 0.0, 0.0),
+        embedding=face_emb
+    )
+
+    face_engine = MockFaceEngine([hq_face])
+    yolo_engine = MockYoloEngine([])
+
+    uow = UnitOfWork(session_factory)
+    svc = IngestionService(uow, face_engine=face_engine, yolo_engine=yolo_engine)
+
+    # Run ingestion
+    photo = svc.ingest_file(str(test_file))
+    assert photo is not None
+
+    # Verify that assignment has automatically created a Subcluster and Person
+    session = session_factory()
+    subs = session.query(Subcluster).all()
+    assert len(subs) == 1
+    assert subs[0].member_count == 1
+
+    persons = session.query(Person).all()
+    assert len(persons) == 1
+    exemplar_ids = json.loads(subs[0].exemplar_face_ids)
+    assert persons[0].display_name == f"Person_{exemplar_ids[0]}" # Based on format 'Person_{face_id}'
+
+    # Check member linkage
+    members = session.query(SubclusterMember).all()
+    assert len(members) == 1
+    session.close()
+

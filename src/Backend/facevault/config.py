@@ -1,0 +1,131 @@
+"""Application configuration management."""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+from typing import Any
+
+from sqlalchemy.orm import Session
+
+
+# ---------------------------------------------------------------------------
+# Constants
+# ---------------------------------------------------------------------------
+
+DEFAULT_OUTPUT_DIR: str = str(Path.home() / "Downloads" / "TONG_HOP_ANH")
+
+THRESHOLD_PRESETS: dict[str, float] = {
+    "strict": 0.65,
+    "normal": 0.50,
+    "loose":  0.40,
+}
+
+GPU_BACKENDS: list[str] = ["directml", "openvino", "cpu"]
+
+IMAGE_EXTENSIONS: set[str] = {
+    ".jpg", ".jpeg", ".png", ".bmp",
+    ".webp", ".tiff", ".tif",
+    ".heic", ".heif",
+}
+
+VIDEO_EXTENSIONS: set[str] = {
+    ".mp4", ".avi", ".mov", ".mkv", ".flv",
+}
+
+DEFAULTS: dict[str, str] = {
+    "output_dir":         DEFAULT_OUTPUT_DIR,
+    "threshold_preset":   "normal",
+    "gpu_backend":        "directml",
+    "gpu_device_id":      "0",
+    "max_history":        "50",
+    "scan_delay_secs":    "2",
+    "watch_enabled":      "false",
+    "unknown_subdir":     "Unknown",
+    "new_faces_subdir":   "New_Faces",
+    "no_face_subdir":     "No_Face",
+    "scan_depth":         "0",
+}
+
+
+# ---------------------------------------------------------------------------
+# Config helpers
+# ---------------------------------------------------------------------------
+
+class Config:
+    """Thin wrapper around the AppConfig DB table."""
+
+    def __init__(self, session: Session) -> None:
+        self._session = session
+
+    # ------------------------------------------------------------------
+    def get(self, key: str, default: str | None = None) -> str | None:
+        from facevault.db.models import AppConfig
+        row = self._session.get(AppConfig, key)
+        if row is None:
+            return DEFAULTS.get(key, default)
+        return row.value
+
+    def set(self, key: str, value: Any) -> None:
+        from facevault.db.models import AppConfig
+        row = self._session.get(AppConfig, key)
+        if row is None:
+            row = AppConfig(key=key, value=str(value))
+            self._session.add(row)
+        else:
+            row.value = str(value)
+        self._session.commit()
+
+    # ------------------------------------------------------------------
+    # Typed helpers
+    # ------------------------------------------------------------------
+    @property
+    def output_dir(self) -> Path:
+        return Path(self.get("output_dir") or DEFAULT_OUTPUT_DIR)
+
+    @property
+    def threshold(self) -> float:
+        preset = self.get("threshold_preset", "normal")
+        return THRESHOLD_PRESETS.get(preset or "normal", 0.50)
+
+    @property
+    def threshold_preset(self) -> str:
+        return self.get("threshold_preset", "normal") or "normal"
+
+    @property
+    def gpu_backend(self) -> str:
+        return self.get("gpu_backend", "directml") or "directml"
+
+    @property
+    def gpu_device_id(self) -> int:
+        return int(self.get("gpu_device_id", "0") or 0)
+
+    @property
+    def max_history(self) -> int:
+        return int(self.get("max_history", "50") or 50)
+
+    @property
+    def scan_delay(self) -> float:
+        return float(self.get("scan_delay_secs", "2") or 2)
+
+    @property
+    def unknown_subdir(self) -> str:
+        return self.get("unknown_subdir", "Unknown") or "Unknown"
+
+    @property
+    def new_faces_subdir(self) -> str:
+        return self.get("new_faces_subdir", "New_Faces") or "New_Faces"
+
+    @property
+    def no_face_subdir(self) -> str:
+        return self.get("no_face_subdir", "No_Face") or "No_Face"
+
+    @property
+    def scan_depth(self) -> str:
+        return self.get("scan_depth", "0") or "0"
+
+    def ensure_output_dirs(self) -> None:
+        """Create all output sub-directories."""
+        base = self.output_dir
+        for sub in [self.no_face_subdir, "Others"]:
+            (base / sub).mkdir(parents=True, exist_ok=True)

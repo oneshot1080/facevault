@@ -1,0 +1,72 @@
+<!-- OfflineFaceManager/Views/GpuTestPage.xaml -->
+<Page
+    x:Class="OfflineFaceManager.Views.GpuTestPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d">
+
+    <Grid Margin="24">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- Header -->
+        <TextBlock Grid.Row="0" Text="GPU Hardware &amp; Benchmark" Style="{ThemeResource TitleTextBlockStyle}" Foreground="{ThemeResource AccentLightPurpleBrush}" Margin="0,0,0,24"/>
+
+        <!-- Hardware Detection Info -->
+        <Grid Grid.Row="1" ColumnSpacing="16" Margin="0,0,0,20">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+
+            <Border Grid.Column="0" Background="{ThemeResource PanelBackgroundBrush}" BorderBrush="{ThemeResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="16">
+                <StackPanel Spacing="6">
+                    <TextBlock Text="Detected Graphics Device" Foreground="{ThemeResource TextSecondaryBrush}"/>
+                    <TextBlock x:Name="GpuNameText" Text="Intel Arc A370M Graphics" Style="{ThemeResource SubtitleTextBlockStyle}" Foreground="{ThemeResource AccentLightPurpleBrush}" FontWeight="Bold"/>
+                </StackPanel>
+            </Border>
+
+            <Border Grid.Column="1" Background="{ThemeResource PanelBackgroundBrush}" BorderBrush="{ThemeResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="16">
+                <StackPanel Spacing="6">
+                    <TextBlock Text="Active Execution Backend" Foreground="{ThemeResource TextSecondaryBrush}"/>
+                    <TextBlock x:Name="BackendText" Text="DirectML (ONNX Runtime)" Style="{ThemeResource SubtitleTextBlockStyle}" Foreground="#10B981" FontWeight="Bold"/>
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <!-- Benchmark Section -->
+        <Border Grid.Row="2" Background="{ThemeResource PanelBackgroundBrush}" BorderBrush="{ThemeResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="16">
+            <Grid RowSpacing="12">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
+
+                <TextBlock Grid.Row="0" Text="ONNX Inference Benchmark (10 Iterations)" Style="{ThemeResource SubtitleTextBlockStyle}" Foreground="{ThemeResource AccentLightPurpleBrush}" FontWeight="SemiBold"/>
+                <TextBlock Grid.Row="1" Text="Run performance validation on face identification pipelines using Arc GPU optimizations." Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextSecondaryBrush}"/>
+
+                <Button Grid.Row="2" x:Name="RunBenchmarkButton" Content="🚀 Run Performance Benchmark" Click="RunBenchmarkButton_Click" Background="{ThemeResource AccentPurpleBrush}" Foreground="White" BorderBrush="Transparent" Padding="20,10"/>
+
+                <!-- Result report -->
+                <Border Grid.Row="3" Background="#0C0C12" BorderBrush="{ThemeResource BorderBrush}" BorderThickness="1" CornerRadius="4" Padding="16" Margin="0,8,0,0">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <TextBlock x:Name="BenchmarkResultText" Text="Click button above to start the benchmark run..." FontFamily="Consolas" Foreground="#94A3B8" TextWrapping="Wrap"/>
+                    </ScrollViewer>
+                </Border>
+            </Grid>
+        </Border>
+
+        <!-- Status -->
+        <Grid Grid.Row="3" Margin="0,16,0,0">
+            <TextBlock x:Name="StatusText" Text="Ready" Foreground="{ThemeResource TextSecondaryBrush}"/>
+        </Grid>
+    </Grid>
+</Page>

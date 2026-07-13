@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=61.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "facevault"
+version = "1.0.0"
+description = "TUI photo organizer with face recognition for Intel Arc A370M"
+requires-python = ">=3.10"
+
+[project.scripts]
+facevault = "facevault.main:cli"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["facevault*"]

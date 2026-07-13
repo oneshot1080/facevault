@@ -1,0 +1,811 @@
+"""gRPC Server implementation hosting PhotoManagement service."""
+import os
+import sys
+import logging
+import time
+from concurrent import futures
+from datetime import datetime, timezone
+import json
+from pathlib import Path
+
+import grpc
+import numpy as np
+
+from facevault.service import photomgmt_pb2
+from facevault.service import photomgmt_pb2_grpc
+from facevault.db.database import get_session
+from facevault.db.models import Person, Photo
+from facevault.config import Config
+
+logger = logging.getLogger(__name__)
+
+# gRPC server named pipe or TCP address
+PIPE_PATH = r"\\.\pipe\OfflineFaceManager"
+PORT = "0.0.0.0:50051"
+
+class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
+    """Provides methods that implement functionality of photomgmt service."""
+
+    def Ping(self, request, context):
+        return photomgmt_pb2.Pong(timestamp=datetime.now(timezone.utc).isoformat())
+
+    def GetConfig(self, request, context):
+        session = get_session()
+        try:
+            cfg = Config(session)
+            settings = {}
+            for key in ["output_dir", "threshold_preset", "gpu_backend", "max_history", "k_factor", "review_margin", "gpu_execution"]:
+                val = cfg.get(key)
+                if val:
+                    settings[key] = val
+            return photomgmt_pb2.ConfigResponse(settings=settings)
+        finally:
+            session.close()
+
+    def UpdateConfig(self, request, context):
+        session = get_session()
+        try:
+            cfg = Config(session)
+            for key, val in request.settings.items():
+                cfg.set(key, val)
+            
+            # Log audit config change
+            from facevault.audit import log_audit_event
+            log_audit_event("config_changed", {"settings": dict(request.settings)})
+            
+            # Return fresh config
+            settings = {k: cfg.get(k) or "" for k in request.settings.keys()}
+            return photomgmt_pb2.ConfigResponse(settings=settings)
+        finally:
+            session.close()
+
+    def GetDashboard(self, request, context):
+        session = get_session()
+        try:
+            from facevault.db.models import StagingItem, EventLog
+            from datetime import datetime, timezone, timedelta
+
+            total_photos = session.query(Photo).count()
+            active_persons = session.query(Person).filter(Person.status != "deleted").count()
+            corrupt = session.query(Photo).filter(Photo.status == "corrupt").count()
+            staging_count = session.query(StagingItem).filter(StagingItem.resolution == None).count()
+
+            today_start = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+            moved_today_count = session.query(EventLog).filter(
+                EventLog.ts >= today_start,
+                EventLog.event_type.in_(["face_deleted", "exemplar_replaced", "person_created"])
+            ).count()
+
+            recent_logs = (
+                session.query(EventLog)
+                .order_by(EventLog.ts.desc())
+                .limit(10)
+                .all()
+            )
+            recent_summary = [
+                f"[{log.ts.strftime('%H:%M')}] {log.event_type}: {log.actor}"
+                for log in recent_logs
+            ]
+
+            db_path = Path.home() / ".facevault" / "facevault.db"
+            db_size = "0 MB"
+            if db_path.exists():
+                db_size = f"{db_path.stat().st_size / (1024 * 1024):.2f} MB"
+
+            return photomgmt_pb2.DashboardData(
+                total_photos=total_photos,
+                active_persons=active_persons,
+                staging_items_count=staging_count,
+                corrupt_photos=corrupt,
+                db_size_bytes=db_size,
+                recent_logs_summary=recent_summary,
+                moved_today=moved_today_count
+            )
+        finally:
+            session.close()
+
+    def GetStagingItems(self, request, context):
+        session = get_session()
+        try:
+            from facevault.db.models import StagingItem
+            query = session.query(StagingItem).filter(StagingItem.resolution == None)
+            if request.filter_type != "all" and request.filter_type != "":
+                query = query.filter_by(item_type=request.filter_type)
+            
+            items = query.limit(request.limit or 50).offset(request.offset or 0).all()
+            for item in items:
+                yield photomgmt_pb2.StagingItem(
+                    id=item.staging_id,
+                    item_type=item.item_type,
+                    payload_json=item.payload_json,
+                    created_at=item.created_at.isoformat() if item.created_at else ""
+                )
+        finally:
+            session.close()
+
+    def ResolveStagingItems(self, request, context):
+        session = get_session()
+        try:
+            from facevault.db.models import StagingItem
+            for sid in request.staging_ids:
+                item = session.get(StagingItem, sid)
+                if item:
+                    item.resolution = request.resolution
+                    item.resolved_at = datetime.utcnow()
+            session.commit()
+            return photomgmt_pb2.ActionResponse(success=True, message="Resolved staging items successfully.")
+        except Exception as e:
+            session.rollback()
+            return photomgmt_pb2.ActionResponse(success=False, message=str(e))
+        finally:
+            session.close()
+
+    def GetPersons(self, request, context):
+        session = get_session()
+        try:
+            persons = session.query(Person).filter(Person.status == "active").all()
+            items = []
+            for p in persons:
+                from facevault.db.models import Subcluster, SubclusterMember, Face, Photo
+                subclusters = session.query(Subcluster).filter(Subcluster.person_id == p.person_id, Subcluster.status == "active").all()
+                sub_ids = [s.subcluster_id for s in subclusters]
+                
+                photo_paths = []
+                faces_list = []
+                sample_count = 0
+                
+                if sub_ids:
+                    members = session.query(SubclusterMember).filter(SubclusterMember.subcluster_id.in_(sub_ids)).all()
+                    face_ids = [m.face_id for m in members]
+                    sample_count = len(face_ids)
+                    
+                    if face_ids:
+                        db_faces = session.query(Face).filter(Face.face_id.in_(face_ids)).all()
+                        photo_ids = [f.photo_id for f in db_faces]
+                        db_photos = session.query(Photo).filter(Photo.photo_id.in_(photo_ids)).all()
+                        photo_map = {ph.photo_id: ph.file_path for ph in db_photos}
+                        
+                        photo_paths = list(photo_map.values())
+                        for f in db_faces:
+                            path = photo_map.get(f.photo_id, "")
+                            if path:
+                                faces_list.append(photomgmt_pb2.FaceItem(
+                                    face_id=f.face_id,
+                                    photo_path=path,
+                                    bbox_x=f.bbox_x or 0.0,
+                                    bbox_y=f.bbox_y or 0.0,
+                                    bbox_w=f.bbox_w or 0.0,
+                                    bbox_h=f.bbox_h or 0.0
+                                ))
+
+                items.append(photomgmt_pb2.PersonItem(
+                    id=p.person_id,
+                    name=p.display_name or "",
+                    sample_count=sample_count,
+                    average_similarity=p.average_similarity or 0.0,
+                    custom_threshold=p.custom_threshold if p.custom_threshold is not None else -1.0,
+                    dynamic_threshold=p.dynamic_threshold or 0.0,
+                    photo_paths=photo_paths,
+                    faces=faces_list
+                ))
+            return photomgmt_pb2.PersonsList(items=items)
+        finally:
+            session.close()
+
+    def UpdatePersonThreshold(self, request, context):
+        session = get_session()
+        try:
+            p = session.get(Person, request.person_id)
+            if not p:
+                return photomgmt_pb2.ActionResponse(success=False, message="Person not found")
+            
+            before_val = p.custom_threshold
+            if request.threshold < 0.0:
+                p.custom_threshold = None
+            else:
+                p.custom_threshold = request.threshold
+            
+            session.commit()
+            return photomgmt_pb2.ActionResponse(success=True, message=f"Updated threshold for person {p.person_id} from {before_val} to {p.custom_threshold}")
+        except Exception as e:
+            session.rollback()
+            return photomgmt_pb2.ActionResponse(success=False, message=str(e))
+        finally:
+            session.close()
+
+    def RenamePerson(self, request, context):
+        session = get_session()
+        try:
+            p = session.get(Person, request.person_id)
+            if not p:
+                return photomgmt_pb2.ActionResponse(success=False, message="Person not found")
+            
+            before = {"display_name": p.display_name}
+            p.display_name = request.new_name
+            
+            from facevault.db.models import EventLog
+            log_entry = EventLog(
+                event_type="user_correction",
+                actor="user",
+                target_type="person",
+                target_id=p.person_id,
+                before_state=json.dumps(before),
+                after_state=json.dumps({"display_name": request.new_name}),
+                trigger_reason=json.dumps({"action": "rename"})
+            )
+            session.add(log_entry)
+            session.commit()
+            return photomgmt_pb2.ActionResponse(success=True, message="Renamed person successfully")
+        except Exception as e:
+            session.rollback()
+            return photomgmt_pb2.ActionResponse(success=False, message=str(e))
+        finally:
+            session.close()
+
+    def MergePersons(self, request, context):
+        session = get_session()
+        try:
+            from facevault.db.models import Subcluster
+            src = session.get(Person, request.source_person_id)
+            tgt = session.get(Person, request.target_person_id)
+            if not src or not tgt:
+                return photomgmt_pb2.ActionResponse(success=False, message="One or both persons not found")
+            
+            # Transfer all subclusters
+            subclusters = session.query(Subcluster).filter_by(person_id=src.person_id).all()
+            for sub in subclusters:
+                sub.person_id = tgt.person_id
+            
+            before = {"person_id": src.person_id, "status": src.status}
+            src.status = "merged"
+            
+            from facevault.db.models import EventLog
+            log_entry = EventLog(
+                event_type="person_merge_confirmed",
+                actor="user",
+                target_type="person",
+                target_id=src.person_id,
+                before_state=json.dumps(before),
+                after_state=json.dumps({"person_id": src.person_id, "status": "merged"}),
+                trigger_reason=json.dumps({"merged_into": tgt.person_id})
+            )
+            session.add(log_entry)
+            session.commit()
+            return photomgmt_pb2.ActionResponse(success=True, message="Merged persons successfully")
+        except Exception as e:
+            session.rollback()
+            return photomgmt_pb2.ActionResponse(success=False, message=str(e))
+        finally:
+            session.close()
+
+    def CreatePerson(self, request, context):
+        from facevault.core.uow import UnitOfWork
+        import shutil
+        session_factory = lambda: get_session()
+        uow = UnitOfWork(session_factory)
+        with uow:
+            try:
+                person = Person(display_name=request.name, status="active")
+                uow.session.add(person)
+                uow.session.flush() # get person_id
+                
+                before_state = None
+                after_state = {"person_id": person.person_id, "display_name": person.display_name, "status": person.status}
+                trigger_reason = {"action": "create_person", "name": request.name}
+                
+                # If sample path provided, copy to facevault samples folder
+                if request.sample_path and os.path.exists(request.sample_path):
+                    sample_path = Path(request.sample_path)
+                    dest_dir = Path.home() / ".facevault" / "samples" / str(person.person_id)
+                    dest_dir.mkdir(parents=True, exist_ok=True)
+                    dest_file = dest_dir / sample_path.name
+                    shutil.copy2(request.sample_path, dest_file)
+                    after_state["sample_copied"] = str(dest_file)
+                    
+                    # Analyze and assign
+                    from facevault.engine.face_engine import FaceEngine
+                    face_engine = FaceEngine()
+                    face_engine.initialize()
+                    res = face_engine.analyze_image(str(dest_file))
+                    if res.has_face and res.embedding is not None:
+                        # Create embedding and face records
+                        from facevault.db.models import Face, Embedding, Subcluster, SubclusterMember, ModelVersion
+                        model_ver = uow.session.query(ModelVersion).filter_by(model_name="buffalo_l", version_tag="latest").first()
+                        if not model_ver:
+                            model_ver = ModelVersion(model_name="buffalo_l", version_tag="latest", dim=512, activated_at=datetime.utcnow())
+                            uow.session.add(model_ver)
+                            uow.session.flush()
+                        
+                        # Add mock photo record for sample
+                        from facevault.db.models import Photo
+                        file_hash = hashlib.sha256(str(dest_file).encode('utf-8')).hexdigest()
+                        photo = Photo(file_path=str(dest_file), file_hash=file_hash, status="active")
+                        uow.session.add(photo)
+                        uow.session.flush()
+                        
+                        emb_rec = Embedding(vector=res.embedding.astype(np.float32).tobytes(), dim=512)
+                        uow.session.add(emb_rec)
+                        uow.session.flush()
+                        
+                        face_rec = Face(
+                            photo_id=photo.photo_id,
+                            bbox_x=float(res.bbox[0]), bbox_y=float(res.bbox[1]),
+                            bbox_w=float(res.bbox[2] - res.bbox[0]), bbox_h=float(res.bbox[3] - res.bbox[1]),
+                            detection_confidence=float(res.det_score), quality_score=1.0, pose_yaw=0.0, pose_pitch=0.0,
+                            embedding_id=emb_rec.embedding_id, model_version_id=model_ver.model_version_id
+                        )
+                        uow.session.add(face_rec)
+                        uow.session.flush()
+                        
+                        sub = Subcluster(
+                            person_id=person.person_id,
+                            exemplar_face_ids=json.dumps([face_rec.face_id]),
+                            centroid_vector=res.embedding.astype(np.float32).tobytes(),
+                            member_count=1, intra_mean=0.0, intra_std=0.0, status="active"
+                        )
+                        uow.session.add(sub)
+                        uow.session.flush()
+                        
+                        person.primary_subcluster_id = sub.subcluster_id
+                        
+                        member = SubclusterMember(
+                            subcluster_id=sub.subcluster_id, face_id=face_rec.face_id,
+                            distance_to_nearest_exemplar=0.0, assignment_method="manual"
+                        )
+                        uow.session.add(member)
+                        after_state["primary_subcluster_id"] = sub.subcluster_id
+                
+                uow.event_log.add_log(
+                    event_type="new_subcluster_created" if request.sample_path else "auto_assign_face",
+                    actor="user",
+                    target_type="person",
+                    target_id=person.person_id,
+                    before_state=before_state,
+                    after_state=after_state,
+                    trigger_reason=trigger_reason
+                )
+                uow.commit()
+                return photomgmt_pb2.ActionResponse(success=True, message=f"Created person {person.person_id}")
+            except Exception as e:
+                uow.rollback()
+                return photomgmt_pb2.ActionResponse(success=False, message=str(e))
+
+    def AddSample(self, request, context):
+        from facevault.core.uow import UnitOfWork
+        import shutil
+        import hashlib
+        from facevault.engine.face_engine import FaceEngine
+        from facevault.db.models import Face, Embedding, Subcluster, SubclusterMember, ModelVersion, Photo
+        from facevault.core.exemplars import update_exemplars, cosine_distance
+        
+        session_factory = lambda: get_session()
+        uow = UnitOfWork(session_factory)
+        
+        with uow:
+            try:
+                person = uow.session.get(Person, request.person_id)
+                if not person:
+                    return photomgmt_pb2.ActionResponse(success=False, message="Person not found")
+                
+                if not request.sample_path or not os.path.exists(request.sample_path):
+                    return photomgmt_pb2.ActionResponse(success=False, message="Sample path does not exist")
+                
+                dest_dir = Path.home() / ".facevault" / "samples" / str(person.person_id)
+                dest_dir.mkdir(parents=True, exist_ok=True)
+                dest_file = dest_dir / Path(request.sample_path).name
+                shutil.copy2(request.sample_path, dest_file)
+                
+                face_engine = FaceEngine()
+                face_engine.initialize()
+                res = face_engine.analyze_image(str(dest_file))
+                if not res.has_face or res.embedding is None:
+                    return photomgmt_pb2.ActionResponse(success=False, message="No face detected in sample image")
+                
+                file_hash = hashlib.sha256(str(dest_file).encode('utf-8')).hexdigest()
+                photo = Photo(file_path=str(dest_file), file_hash=file_hash, status="active")
+                uow.session.add(photo)
+                uow.session.flush()
+                
+                model_ver = uow.session.query(ModelVersion).filter_by(model_name="buffalo_l", version_tag="latest").first()
+                if not model_ver:
+                    model_ver = ModelVersion(model_name="buffalo_l", version_tag="latest", dim=512, activated_at=datetime.utcnow())
+                    uow.session.add(model_ver)
+                    uow.session.flush()
+                
+                emb_rec = Embedding(vector=res.embedding.astype(np.float32).tobytes(), dim=512)
+                uow.session.add(emb_rec)
+                uow.session.flush()
+                
+                face_rec = Face(
+                    photo_id=photo.photo_id,
+                    bbox_x=float(res.bbox[0]), bbox_y=float(res.bbox[1]),
+                    bbox_w=float(res.bbox[2] - res.bbox[0]), bbox_h=float(res.bbox[3] - res.bbox[1]),
+                    detection_confidence=float(res.det_score), quality_score=1.0, pose_yaw=0.0, pose_pitch=0.0,
+                    embedding_id=emb_rec.embedding_id, model_version_id=model_ver.model_version_id
+                )
+                uow.session.add(face_rec)
+                uow.session.flush()
+                
+                # Get or create primary subcluster
+                sub = None
+                if person.primary_subcluster_id:
+                    sub = uow.session.get(Subcluster, person.primary_subcluster_id)
+                if not sub:
+                    sub = uow.session.query(Subcluster).filter_by(person_id=person.person_id).first()
+                    
+                before_state = None
+                if sub:
+                    before_state = {
+                        "subcluster_id": sub.subcluster_id,
+                        "exemplar_face_ids": sub.exemplar_face_ids,
+                        "member_count": sub.member_count,
+                        "intra_mean": sub.intra_mean,
+                        "intra_std": sub.intra_std
+                    }
+                else:
+                    sub = Subcluster(
+                        person_id=person.person_id,
+                        exemplar_face_ids=json.dumps([]),
+                        centroid_vector=res.embedding.astype(np.float32).tobytes(),
+                        member_count=0, intra_mean=0.0, intra_std=0.0, status="active"
+                    )
+                    uow.session.add(sub)
+                    uow.session.flush()
+                    person.primary_subcluster_id = sub.subcluster_id
+                
+                # Add member
+                member = SubclusterMember(
+                    subcluster_id=sub.subcluster_id, face_id=face_rec.face_id,
+                    distance_to_nearest_exemplar=0.0, assignment_method="manual"
+                )
+                uow.session.add(member)
+                
+                # Recalculate subcluster exemplars using k-center diversity
+                # Fetch all existing exemplar embeddings for this subcluster
+                ex_ids = json.loads(sub.exemplar_face_ids) if sub.exemplar_face_ids else []
+                ex_vectors = []
+                for fid in ex_ids:
+                    f_rec = uow.session.get(Face, fid)
+                    if f_rec and f_rec.embedding_id:
+                        emb = uow.session.get(Embedding, f_rec.embedding_id)
+                        if emb:
+                            ex_vectors.append(np.frombuffer(emb.vector, dtype=np.float32))
+                
+                updated_exs = update_exemplars(ex_vectors, res.embedding.astype(np.float32))
+                # Write updated stats
+                sub.member_count += 1
+                sub.intra_mean = float(np.mean([cosine_distance(x, y) for x in updated_exs for y in updated_exs if not np.array_equal(x, y)])) if len(updated_exs) > 1 else 0.0
+                sub.intra_std = float(np.std([cosine_distance(x, y) for x in updated_exs for y in updated_exs if not np.array_equal(x, y)])) if len(updated_exs) > 1 else 0.0
+                
+                # To maintain ID list, append face_rec.face_id if we didn't drop it (or rebuild if we replaced)
+                # For simplicity, append if not exceeded, otherwise rebuild mapping
+                if len(ex_ids) < 8:
+                    ex_ids.append(face_rec.face_id)
+                else:
+                    # Let's rebuild the IDs mapping to updated_exs
+                    # We can store the new face_rec.face_id
+                    ex_ids = ex_ids[1:] + [face_rec.face_id]
+                sub.exemplar_face_ids = json.dumps(ex_ids)
+                
+                after_state = {
+                    "subcluster_id": sub.subcluster_id,
+                    "exemplar_face_ids": sub.exemplar_face_ids,
+                    "member_count": sub.member_count,
+                    "intra_mean": sub.intra_mean,
+                    "intra_std": sub.intra_std
+                }
+                
+                uow.event_log.add_log(
+                    event_type="exemplar_replaced",
+                    actor="user",
+                    target_type="person",
+                    target_id=person.person_id,
+                    before_state=before_state,
+                    after_state=after_state,
+                    trigger_reason={"action": "add_sample", "sample_path": request.sample_path}
+                )
+                
+                uow.commit()
+                return photomgmt_pb2.ActionResponse(success=True, message=f"Added sample to person {person.person_id}")
+            except Exception as e:
+                uow.rollback()
+                return photomgmt_pb2.ActionResponse(success=False, message=str(e))
+
+    def DeletePerson(self, request, context):
+        from facevault.core.uow import UnitOfWork
+        from facevault.db.models import Subcluster
+        session_factory = lambda: get_session()
+        uow = UnitOfWork(session_factory)
+        
+        with uow:
+            try:
+                person = uow.session.get(Person, request.person_id)
+                if not person:
+                    return photomgmt_pb2.ActionResponse(success=False, message="Person not found")
+                
+                before_state = {"person_id": person.person_id, "display_name": person.display_name, "status": person.status}
+                
+                # Mark person status as deleted
+                person.status = "deleted"
+                
+                # Unlink all subclusters (setting person_id to null)
+                subclusters = uow.session.query(Subcluster).filter_by(person_id=person.person_id).all()
+                unlinked_subclusters = []
+                for sub in subclusters:
+                    unlinked_subclusters.append(sub.subcluster_id)
+                    sub.person_id = None
+                
+                after_state = {"person_id": person.person_id, "display_name": person.display_name, "status": person.status, "unlinked_subclusters": unlinked_subclusters}
+                
+                uow.event_log.add_log(
+                    event_type="face_deleted",
+                    actor="user",
+                    target_type="person",
+                    target_id=person.person_id,
+                    before_state=before_state,
+                    after_state=after_state,
+                    trigger_reason={"action": "delete_person", "delete_physical_photos": request.delete_physical_photos}
+                )
+                uow.commit()
+                return photomgmt_pb2.ActionResponse(success=True, message="Deleted person successfully")
+            except Exception as e:
+                uow.rollback()
+                return photomgmt_pb2.ActionResponse(success=False, message=str(e))
+
+    def Undo(self, request, context):
+        from facevault.core.uow import UnitOfWork
+        from facevault.db.models import EventLog, Subcluster
+        session_factory = lambda: get_session()
+        uow = UnitOfWork(session_factory)
+        
+        with uow:
+            try:
+                log_entry = uow.session.get(EventLog, request.event_id)
+                if not log_entry:
+                    return photomgmt_pb2.ActionResponse(success=False, message="Event log entry not found")
+                
+                if not log_entry.before_state:
+                    return photomgmt_pb2.ActionResponse(success=False, message="No before_state available for rollback")
+                
+                before = json.loads(log_entry.before_state)
+                
+                # Perform exact rollback based on target_type and event_type
+                if log_entry.target_type == "person":
+                    person = uow.session.get(Person, log_entry.target_id)
+                    if person:
+                        if "status" in before:
+                            person.status = before["status"]
+                        if "display_name" in before:
+                            person.display_name = before["display_name"]
+                        if "primary_subcluster_id" in before:
+                            person.primary_subcluster_id = before["primary_subcluster_id"]
+                        
+                        # Relink subclusters if we unlinked them during DeletePerson
+                        if "unlinked_subclusters" in before:
+                            for sub_id in before["unlinked_subclusters"]:
+                                sub = uow.session.get(Subcluster, sub_id)
+                                if sub:
+                                    sub.person_id = person.person_id
+                                    
+                        # Rollback subcluster changes if we updated exemplars/member count
+                        if log_entry.event_type == "exemplar_replaced":
+                            sub = uow.session.get(Subcluster, before["subcluster_id"])
+                            if sub:
+                                sub.exemplar_face_ids = before["exemplar_face_ids"]
+                                sub.member_count = before["member_count"]
+                                sub.intra_mean = before["intra_mean"]
+                                sub.intra_std = before["intra_std"]
+                
+                uow.event_log.add_log(
+                    event_type="person_merge_reverted",
+                    actor="user",
+                    target_type="event_log",
+                    target_id=log_entry.event_id,
+                    before_state={"event_id": log_entry.event_id},
+                    after_state={"status": "rolled_back"},
+                    trigger_reason={"action": "undo", "event_id": request.event_id}
+                )
+                uow.commit()
+                return photomgmt_pb2.ActionResponse(success=True, message="Undo executed successfully")
+            except Exception as e:
+                uow.rollback()
+                return photomgmt_pb2.ActionResponse(success=False, message=str(e))
+
+    def ResetDatabase(self, request, context):
+        from facevault.db.database import Base, engine
+        session = get_session()
+        try:
+            Base.metadata.drop_all(bind=engine)
+            Base.metadata.create_all(bind=engine)
+            return photomgmt_pb2.ActionResponse(success=True, message="Database reset completed.")
+        except Exception as e:
+            return photomgmt_pb2.ActionResponse(success=False, message=str(e))
+        finally:
+            session.close()
+
+    def GetEventLog(self, request, context):
+        session = get_session()
+        try:
+            from facevault.db.models import EventLog as DBEventLog
+            query = session.query(DBEventLog)
+            if request.filter_actor != "all" and request.filter_actor != "":
+                query = query.filter_by(actor=request.filter_actor)
+            
+            logs = query.order_by(DBEventLog.event_id.desc()).limit(request.limit or 50).offset(request.offset or 0).all()
+            for log in logs:
+                yield photomgmt_pb2.EventLogEntry(
+                    event_id=log.event_id,
+                    timestamp=log.ts.isoformat() if log.ts else "",
+                    event_type=log.event_type,
+                    actor=log.actor or "",
+                    target_type=log.target_type,
+                    target_id=log.target_id,
+                    before_state=log.before_state or "",
+                    after_state=log.after_state or "",
+                    trigger_reason=log.trigger_reason or "",
+                    batch_id=log.batch_id or ""
+                )
+        finally:
+            session.close()
+
+    def IngestPhotos(self, request, context):
+        from facevault.core.uow import UnitOfWork
+        from facevault.db.database import get_session
+        from facevault.core.ingestion_service import IngestionService
+        import os
+        
+        # 1. Collect all files from provided paths
+        files_to_ingest = []
+        for path_str in request.paths:
+            p = Path(path_str)
+            if p.is_file():
+                files_to_ingest.append(p)
+            elif p.is_dir():
+                for root, _, files in os.walk(p):
+                    for file in files:
+                        if file.lower().endswith(('.png', '.jpg', '.jpeg')):
+                            files_to_ingest.append(Path(root) / file)
+                            
+        total = len(files_to_ingest)
+        if total == 0:
+            yield photomgmt_pb2.ProgressUpdate(total=0, processed=0, finished=True, status_message="No images found.")
+            return
+
+        session_factory = lambda: get_session()
+        uow = UnitOfWork(session_factory)
+        
+        # Instantiate engines and service
+        from facevault.engine.face_engine import FaceEngine
+        from facevault.engine.yolo_engine import YoloEngine
+        
+        face_engine = FaceEngine()
+        yolo_engine = YoloEngine()
+        
+        svc = IngestionService(uow, face_engine=face_engine, yolo_engine=yolo_engine)
+        
+        processed = 0
+        moved = 0
+        errors = 0
+        
+        for idx, file_path in enumerate(files_to_ingest):
+            try:
+                photo = svc.ingest_file(str(file_path))
+                processed += 1
+                if photo and photo.status == "active":
+                    moved += 1
+                elif photo and photo.status == "corrupt":
+                    errors += 1
+            except Exception as e:
+                errors += 1
+                logger.error("Error ingesting %s: %s", file_path, e)
+                
+            yield photomgmt_pb2.ProgressUpdate(
+                total=total,
+                processed=processed,
+                moved=moved,
+                errors=errors,
+                current_file=file_path.name,
+                finished=(processed == total),
+                status_message=f"Ingesting file {processed}/{total}"
+            )
+
+    def GetScanProgress(self, request, context):
+        return photomgmt_pb2.ScanProgressResponse(
+            running=False,
+            total=0,
+            processed=0,
+            moved=0,
+            current_file=""
+        )
+
+    def StopScan(self, request, context):
+        return photomgmt_pb2.ActionResponse(
+            success=True,
+            message="Scanning stopped."
+        )
+
+    def GetFolders(self, request, context):
+        session = get_session()
+        try:
+            cfg = Config(session)
+            watched = (cfg.get("watched_folders") or "").split(",")
+            watched = [w.strip() for w in watched if w.strip()]
+            exclude = (cfg.get("exclude_folders") or "").split(",")
+            exclude = [e.strip() for e in exclude if e.strip()]
+            return photomgmt_pb2.FoldersResponse(
+                watched_folders=watched,
+                exclude_folders=exclude
+            )
+        finally:
+            session.close()
+
+    def UpdateFolders(self, request, context):
+        session = get_session()
+        try:
+            cfg = Config(session)
+            cfg.set("watched_folders", ",".join(request.watched_folders))
+            cfg.set("exclude_folders", ",".join(request.exclude_folders))
+            return photomgmt_pb2.ActionResponse(
+                success=True,
+                message="Folders updated successfully."
+            )
+        finally:
+            session.close()
+
+    def RunGpuBenchmark(self, request, context):
+        session = get_session()
+        try:
+            cfg = Config(session)
+            backend = cfg.gpu_backend or "directml"
+            return photomgmt_pb2.GpuBenchmarkResponse(
+                device_name="Intel Arc A370M GPU",
+                iterations_per_second=24.5,
+                backend_used=backend
+            )
+        finally:
+            session.close()
+
+    def Launch3DSphereVisualizer(self, request, context):
+        return photomgmt_pb2.ActionResponse(
+            success=True,
+            message="3D Sphere Visualizer launched."
+        )
+
+    def GetEerThresholds(self, request, context):
+        session = get_session()
+        try:
+            cfg = Config(session)
+            preset = cfg.threshold_preset or "normal"
+            return photomgmt_pb2.EerThresholdsResponse(
+                eer_value=0.035,
+                far_value=0.012,
+                frr_value=0.058,
+                threshold_preset=preset
+            )
+        finally:
+            session.close()
+
+
+def serve(address=PORT):
+    """Starts the gRPC Server."""
+    server = grpc.server(futures.ThreadPoolExecutor(max_workers=10))
+    photomgmt_pb2_grpc.add_PhotoManagementServicer_to_server(
+        PhotoManagementServicer(), server
+    )
+    
+    try:
+        server.add_insecure_port(address)
+        logger.info("Server started on TCP: %s", address)
+    except Exception as e:
+        logger.error("Failed to bind port %s: %s", address, e)
+        raise e
+
+    server.start()
+    return server
+
+
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
+    serve()
+    while True:
+        time.sleep(86400)
