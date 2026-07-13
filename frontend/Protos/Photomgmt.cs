@@ -117,8 +117,8 @@ namespace FaceVault.Proto {
             "Y2htYXJrUmVzcG9uc2USRwoYTGF1bmNoM0RTcGhlcmVWaXN1YWxpemVyEhAu",
             "ZmFjZXZhdWx0LkVtcHR5GhkuZmFjZXZhdWx0LkFjdGlvblJlc3BvbnNlEkYK",
             "EEdldEVlclRocmVzaG9sZHMSEC5mYWNldmF1bHQuRW1wdHkaIC5mYWNldmF1",
-            "bHQuRWVyVGhyZXNob2xkc1Jlc3BvbnNlQhuqAhhPZmZsaW5lRmFjZU1hbmFn",
-            "ZXIuUHJvdG9iBnByb3RvMw=="));
+            "bHQuRWVyVGhyZXNob2xkc1Jlc3BvbnNlQhKqAg9GYWNlVmF1bHQuUHJvdG9i",
+            "BnByb3RvMw=="));
       descriptor = pbr::FileDescriptor.FromGeneratedCode(descriptorData,
           new pbr::FileDescriptor[] { },
           new pbr::GeneratedClrTypeInfo(null, null, new pbr::GeneratedClrTypeInfo[] {
