@@ -66,7 +66,7 @@ Expected: SUCCESS
 - Create: `OfflineFaceManager/Services/IGrpcService.cs`
 - Create: `OfflineFaceManager/Services/GrpcService.cs`
 
-- [ ] **Step 1: Define the IGrpcService interface**
+- [x] **Step 1: Define the IGrpcService interface**
 
 Create `OfflineFaceManager/Services/IGrpcService.cs` declaring methods to interact with Python server.
 
@@ -88,7 +88,7 @@ namespace OfflineFaceManager.Services
 }
 ```
 
-- [ ] **Step 2: Implement GrpcService class wrapper**
+- [x] **Step 2: Implement GrpcService class wrapper**
 
 Create `OfflineFaceManager/Services/GrpcService.cs` connecting to `http://localhost:50051`.
 
@@ -141,7 +141,7 @@ namespace OfflineFaceManager.Services
 }
 ```
 
-- [ ] **Step 3: Compile to verify syntax**
+- [x] **Step 3: Compile to verify syntax**
 
 Run: `dotnet build OfflineFaceManager/OfflineFaceManager.csproj`
 Expected: SUCCESS
