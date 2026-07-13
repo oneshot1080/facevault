@@ -25,7 +25,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <Protobuf Include="..\facevault\service\photomgmt.proto" GrpcServices="Client" Link="Protos\photomgmt.proto" />
+    <Protobuf Include="..\facevault\service\photomgmt.proto" GrpcServices="Client" OutputDir="Protos" GrpcOutputDir="Protos" Link="Protos\photomgmt.proto" />
   </ItemGroup>
 
 </Project>

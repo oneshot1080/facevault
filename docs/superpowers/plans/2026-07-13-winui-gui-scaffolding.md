@@ -155,7 +155,214 @@ Expected: SUCCESS
 - Create: `OfflineFaceManager/App.xaml.cs`
 - Create: `OfflineFaceManager/MainWindow.xaml`
 - Create: `OfflineFaceManager/MainWindow.xaml.cs`
+- Create: `OfflineFaceManager/Views/DashboardPage.xaml`
+- Create: `OfflineFaceManager/Views/DashboardPage.xaml.cs`
+- Create: `OfflineFaceManager/Views/StagingPage.xaml`
+- Create: `OfflineFaceManager/Views/StagingPage.xaml.cs`
 
-- [ ] **Step 1: Implement basic App.xaml and MainWindow.xaml layouts**
+- [x] **Step 1: Create App.xaml markup and codebehind**
 
-Initialize App configuration and display the navigation-based MainWindow for the user.
+Create `OfflineFaceManager/App.xaml`:
+```xml
+<!-- OfflineFaceManager/App.xaml -->
+<Application
+    x:Class="OfflineFaceManager.App"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Application.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
+            </ResourceDictionary.MergedDictionaries>
+        </ResourceDictionary>
+    </Application.Resources>
+</Application>
+```
+
+Create `OfflineFaceManager/App.xaml.cs`:
+```csharp
+// OfflineFaceManager/App.xaml.cs
+using Microsoft.UI.Xaml;
+
+namespace OfflineFaceManager
+{
+    public partial class App : Application
+    {
+        private Window? m_window;
+
+        public App()
+        {
+            this.InitializeComponent();
+        }
+
+        protected override void OnLaunched(LaunchActivatedEventArgs args)
+        {
+            m_window = new MainWindow();
+            m_window.Activate();
+        }
+    }
+}
+```
+
+- [x] **Step 2: Create MainWindow layout and navigation handler**
+
+Create `OfflineFaceManager/MainWindow.xaml`:
+```xml
+<!-- OfflineFaceManager/MainWindow.xaml -->
+<Window
+    x:Class="OfflineFaceManager.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="FaceVault Offline Manager">
+
+    <Grid Background="#0B0F19">
+        <NavigationView x:Name="NavView" PaneDisplayMode="Left" SelectedItem="{x:Bind NavView.MenuItems[0]}">
+            <NavigationView.MenuItems>
+                <NavigationViewItem Content="Dashboard" Tag="Dashboard" Icon="Home" />
+                <NavigationViewItem Content="Staging Area" Tag="Staging" Icon="People" />
+            </NavigationView.MenuItems>
+            <Frame x:Name="ContentFrame" Margin="12"/>
+        </NavigationView>
+    </Grid>
+</Window>
+```
+
+Create `OfflineFaceManager/MainWindow.xaml.cs`:
+```csharp
+// OfflineFaceManager/MainWindow.xaml.cs
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using OfflineFaceManager.Views;
+
+namespace OfflineFaceManager
+{
+    public partial class MainWindow : Window
+    {
+        public MainWindow()
+        {
+            this.InitializeComponent();
+            NavView.SelectionChanged += NavView_SelectionChanged;
+            ContentFrame.Navigate(typeof(DashboardPage));
+        }
+
+        private void NavView_SelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
+        {
+            if (args.SelectedItemContainer is NavigationViewItem item)
+            {
+                switch (item.Tag.ToString())
+                {
+                    case "Dashboard":
+                        ContentFrame.Navigate(typeof(DashboardPage));
+                        break;
+                    case "Staging":
+                        ContentFrame.Navigate(typeof(StagingPage));
+                        break;
+                }
+            }
+        }
+    }
+}
+```
+
+- [x] **Step 3: Scaffold Dashboard and Staging views**
+
+Create `OfflineFaceManager/Views/DashboardPage.xaml`:
+```xml
+<!-- OfflineFaceManager/Views/DashboardPage.xaml -->
+<Page
+    x:Class="OfflineFaceManager.Views.DashboardPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <StackPanel Spacing="20" Margin="24">
+        <TextBlock Text="Dashboard Overview" Style="{ThemeResource TitleTextBlockStyle}" Foreground="#F9FAFB"/>
+        <Grid ColumnSpacing="20">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+            
+            <Border Grid.Column="0" Background="#111827" BorderBrush="#1F2937" BorderThickness="1" CornerRadius="8" Padding="20">
+                <StackPanel>
+                    <TextBlock Text="Total Photos" Foreground="#9CA3AF"/>
+                    <TextBlock Text="14,204" Style="{ThemeResource HeaderTextBlockStyle}" Foreground="#06B6D4" FontWeight="Bold"/>
+                </StackPanel>
+            </Border>
+
+            <Border Grid.Column="1" Background="#111827" BorderBrush="#1F2937" BorderThickness="1" CornerRadius="8" Padding="20">
+                <StackPanel>
+                    <TextBlock Text="Identities Created" Foreground="#9CA3AF"/>
+                    <TextBlock Text="214" Style="{ThemeResource HeaderTextBlockStyle}" Foreground="#8B5CF6" FontWeight="Bold"/>
+                </StackPanel>
+            </Border>
+        </Grid>
+    </StackPanel>
+</Page>
+```
+
+Create `OfflineFaceManager/Views/DashboardPage.xaml.cs`:
+```csharp
+// OfflineFaceManager/Views/DashboardPage.xaml.cs
+using Microsoft.UI.Xaml.Controls;
+
+namespace OfflineFaceManager.Views
+{
+    public partial class DashboardPage : Page
+    {
+        public DashboardPage()
+        {
+            this.InitializeComponent();
+        }
+    }
+}
+```
+
+Create `OfflineFaceManager/Views/StagingPage.xaml`:
+```xml
+<!-- OfflineFaceManager/Views/StagingPage.xaml -->
+<Page
+    x:Class="OfflineFaceManager.Views.StagingPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <StackPanel Spacing="20" Margin="24">
+        <TextBlock Text="Staging Area Review" Style="{ThemeResource TitleTextBlockStyle}" Foreground="#F9FAFB"/>
+        <TextBlock Text="Uncertain face classifications requiring manual action." Foreground="#9CA3AF"/>
+    </StackPanel>
+</Page>
+```
+
+Create `OfflineFaceManager/Views/StagingPage.xaml.cs`:
+```csharp
+// OfflineFaceManager/Views/StagingPage.xaml.cs
+using Microsoft.UI.Xaml.Controls;
+
+namespace OfflineFaceManager.Views
+{
+    public partial class StagingPage : Page
+    {
+        public StagingPage()
+        {
+            this.InitializeComponent();
+        }
+    }
+}
+```
+
+- [x] **Step 4: Update Program entrypoint or remove Program.cs**
+
+Since WinUI 3 handles entry point generation automatically through MSIX, delete `OfflineFaceManager/Program.cs` to prevent conflicting `Main` declarations.
+
+Run: `Remove-Item OfflineFaceManager/Program.cs`
+
+- [x] **Step 5: Compile WinUI Application**
+
+Run: `dotnet build OfflineFaceManager/OfflineFaceManager.csproj`
+Expected: SUCCESS
+
+- [x] **Step 6: Commit**
+
+```bash
+git add OfflineFaceManager/
+git commit -m "feat: scaffold WinUI 3 Navigation shell with Dashboard & Staging Pages"
+```

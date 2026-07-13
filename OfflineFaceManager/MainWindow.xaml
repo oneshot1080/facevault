@@ -1,0 +1,17 @@
+<!-- OfflineFaceManager/MainWindow.xaml -->
+<Window
+    x:Class="OfflineFaceManager.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="FaceVault Offline Manager">
+
+    <Grid Background="#0B0F19">
+        <NavigationView x:Name="NavView" PaneDisplayMode="Left" SelectedItem="{x:Bind NavView.MenuItems[0]}">
+            <NavigationView.MenuItems>
+                <NavigationViewItem Content="Dashboard" Tag="Dashboard" Icon="Home" />
+                <NavigationViewItem Content="Staging Area" Tag="Staging" Icon="People" />
+            </NavigationView.MenuItems>
+            <Frame x:Name="ContentFrame" Margin="12"/>
+        </NavigationView>
+    </Grid>
+</Window>
