@@ -1,9 +1,9 @@
-// OfflineFaceManager.Core/Services/IGrpcService.cs
+// FaceVault.Core/Services/IGrpcService.cs
 using System.Threading.Tasks;
 using System.Collections.Generic;
-using OfflineFaceManager.Proto;
+using FaceVault.Proto;
 
-namespace OfflineFaceManager.Services
+namespace FaceVault.Services
 {
     public interface IGrpcService
     {

@@ -1,6 +1,6 @@
-<!-- OfflineFaceManager/MainWindow.xaml -->
+<!-- FaceVault/MainWindow.xaml -->
 <Window
-    x:Class="OfflineFaceManager.MainWindow"
+    x:Class="FaceVault.MainWindow"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     Title="FaceVault Offline Manager">

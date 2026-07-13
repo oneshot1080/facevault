@@ -2,7 +2,7 @@ syntax = "proto3";
 
 package facevault;
 
-option csharp_namespace = "OfflineFaceManager.Proto";
+option csharp_namespace = "FaceVault.Proto";
 
 service PhotoManagement {
   // Ingestion & Scanning

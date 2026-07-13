@@ -1,8 +1,8 @@
-// OfflineFaceManager/App.xaml.cs
+// FaceVault/App.xaml.cs
 using Microsoft.UI.Xaml;
 using System.Diagnostics;
 
-namespace OfflineFaceManager
+namespace FaceVault
 {
     public partial class App : Application
     {

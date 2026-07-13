@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Transform the console test project `OfflineFaceManager` into a fully functional WinUI 3 Desktop Application with MVVM architecture, navigation view, and gRPC client service.
+**Goal:** Transform the console test project `FaceVault` into a fully functional WinUI 3 Desktop Application with MVVM architecture, navigation view, and gRPC client service.
 
 **Architecture:** Update target framework to Windows-specific SDK. Implement a gRPC wrapper service to fetch dashboard data and staging items. Scaffold a layout with navigation hosting a Dashboard view and a Staging Area view.
 
@@ -13,14 +13,14 @@
 ### Task 1: Convert Project to WinUI 3 Windows App
 
 **Files:**
-- Modify: `OfflineFaceManager/OfflineFaceManager.csproj`
+- Modify: `FaceVault/FaceVault.csproj`
 
 - [x] **Step 1: Update the project properties in csproj**
 
-Modify `OfflineFaceManager/OfflineFaceManager.csproj` to target `net8.0-windows10.0.19041.0`, enable WinUI, and add the Windows App SDK package.
+Modify `FaceVault/FaceVault.csproj` to target `net8.0-windows10.0.19041.0`, enable WinUI, and add the Windows App SDK package.
 
 ```xml
-<!-- OfflineFaceManager/OfflineFaceManager.csproj -->
+<!-- FaceVault/FaceVault.csproj -->
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
@@ -55,7 +55,7 @@ Modify `OfflineFaceManager/OfflineFaceManager.csproj` to target `net8.0-windows1
 
 - [x] **Step 2: Verify project builds after conversion**
 
-Run: `dotnet build OfflineFaceManager/OfflineFaceManager.csproj`
+Run: `dotnet build FaceVault/FaceVault.csproj`
 Expected: SUCCESS
 
 ---
@@ -63,20 +63,20 @@ Expected: SUCCESS
 ### Task 2: Implement MVVM gRPC Client Service
 
 **Files:**
-- Create: `OfflineFaceManager/Services/IGrpcService.cs`
-- Create: `OfflineFaceManager/Services/GrpcService.cs`
+- Create: `FaceVault/Services/IGrpcService.cs`
+- Create: `FaceVault/Services/GrpcService.cs`
 
 - [x] **Step 1: Define the IGrpcService interface**
 
-Create `OfflineFaceManager/Services/IGrpcService.cs` declaring methods to interact with Python server.
+Create `FaceVault/Services/IGrpcService.cs` declaring methods to interact with Python server.
 
 ```csharp
-// OfflineFaceManager/Services/IGrpcService.cs
+// FaceVault/Services/IGrpcService.cs
 using System.Threading.Tasks;
 using System.Collections.Generic;
-using OfflineFaceManager.Proto;
+using FaceVault.Proto;
 
-namespace OfflineFaceManager.Services
+namespace FaceVault.Services
 {
     public interface IGrpcService
     {
@@ -90,17 +90,17 @@ namespace OfflineFaceManager.Services
 
 - [x] **Step 2: Implement GrpcService class wrapper**
 
-Create `OfflineFaceManager/Services/GrpcService.cs` connecting to `http://localhost:50051`.
+Create `FaceVault/Services/GrpcService.cs` connecting to `http://localhost:50051`.
 
 ```csharp
-// OfflineFaceManager/Services/GrpcService.cs
+// FaceVault/Services/GrpcService.cs
 using System;
 using System.Threading.Tasks;
 using System.Collections.Generic;
 using Grpc.Net.Client;
-using OfflineFaceManager.Proto;
+using FaceVault.Proto;
 
-namespace OfflineFaceManager.Services
+namespace FaceVault.Services
 {
     public class GrpcService : IGrpcService
     {
@@ -143,7 +143,7 @@ namespace OfflineFaceManager.Services
 
 - [x] **Step 3: Compile to verify syntax**
 
-Run: `dotnet build OfflineFaceManager/OfflineFaceManager.csproj`
+Run: `dotnet build FaceVault/FaceVault.csproj`
 Expected: SUCCESS
 
 ---
@@ -151,22 +151,22 @@ Expected: SUCCESS
 ### Task 3: Create Main Application and Navigation Layout
 
 **Files:**
-- Create: `OfflineFaceManager/App.xaml`
-- Create: `OfflineFaceManager/App.xaml.cs`
-- Create: `OfflineFaceManager/MainWindow.xaml`
-- Create: `OfflineFaceManager/MainWindow.xaml.cs`
-- Create: `OfflineFaceManager/Views/DashboardPage.xaml`
-- Create: `OfflineFaceManager/Views/DashboardPage.xaml.cs`
-- Create: `OfflineFaceManager/Views/StagingPage.xaml`
-- Create: `OfflineFaceManager/Views/StagingPage.xaml.cs`
+- Create: `FaceVault/App.xaml`
+- Create: `FaceVault/App.xaml.cs`
+- Create: `FaceVault/MainWindow.xaml`
+- Create: `FaceVault/MainWindow.xaml.cs`
+- Create: `FaceVault/Views/DashboardPage.xaml`
+- Create: `FaceVault/Views/DashboardPage.xaml.cs`
+- Create: `FaceVault/Views/StagingPage.xaml`
+- Create: `FaceVault/Views/StagingPage.xaml.cs`
 
 - [x] **Step 1: Create App.xaml markup and codebehind**
 
-Create `OfflineFaceManager/App.xaml`:
+Create `FaceVault/App.xaml`:
 ```xml
-<!-- OfflineFaceManager/App.xaml -->
+<!-- FaceVault/App.xaml -->
 <Application
-    x:Class="OfflineFaceManager.App"
+    x:Class="FaceVault.App"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <Application.Resources>
@@ -179,12 +179,12 @@ Create `OfflineFaceManager/App.xaml`:
 </Application>
 ```
 
-Create `OfflineFaceManager/App.xaml.cs`:
+Create `FaceVault/App.xaml.cs`:
 ```csharp
-// OfflineFaceManager/App.xaml.cs
+// FaceVault/App.xaml.cs
 using Microsoft.UI.Xaml;
 
-namespace OfflineFaceManager
+namespace FaceVault
 {
     public partial class App : Application
     {
@@ -206,11 +206,11 @@ namespace OfflineFaceManager
 
 - [x] **Step 2: Create MainWindow layout and navigation handler**
 
-Create `OfflineFaceManager/MainWindow.xaml`:
+Create `FaceVault/MainWindow.xaml`:
 ```xml
-<!-- OfflineFaceManager/MainWindow.xaml -->
+<!-- FaceVault/MainWindow.xaml -->
 <Window
-    x:Class="OfflineFaceManager.MainWindow"
+    x:Class="FaceVault.MainWindow"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     Title="FaceVault Offline Manager">
@@ -227,14 +227,14 @@ Create `OfflineFaceManager/MainWindow.xaml`:
 </Window>
 ```
 
-Create `OfflineFaceManager/MainWindow.xaml.cs`:
+Create `FaceVault/MainWindow.xaml.cs`:
 ```csharp
-// OfflineFaceManager/MainWindow.xaml.cs
+// FaceVault/MainWindow.xaml.cs
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using OfflineFaceManager.Views;
+using FaceVault.Views;
 
-namespace OfflineFaceManager
+namespace FaceVault
 {
     public partial class MainWindow : Window
     {
@@ -266,11 +266,11 @@ namespace OfflineFaceManager
 
 - [x] **Step 3: Scaffold Dashboard and Staging views**
 
-Create `OfflineFaceManager/Views/DashboardPage.xaml`:
+Create `FaceVault/Views/DashboardPage.xaml`:
 ```xml
-<!-- OfflineFaceManager/Views/DashboardPage.xaml -->
+<!-- FaceVault/Views/DashboardPage.xaml -->
 <Page
-    x:Class="OfflineFaceManager.Views.DashboardPage"
+    x:Class="FaceVault.Views.DashboardPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
@@ -300,12 +300,12 @@ Create `OfflineFaceManager/Views/DashboardPage.xaml`:
 </Page>
 ```
 
-Create `OfflineFaceManager/Views/DashboardPage.xaml.cs`:
+Create `FaceVault/Views/DashboardPage.xaml.cs`:
 ```csharp
-// OfflineFaceManager/Views/DashboardPage.xaml.cs
+// FaceVault/Views/DashboardPage.xaml.cs
 using Microsoft.UI.Xaml.Controls;
 
-namespace OfflineFaceManager.Views
+namespace FaceVault.Views
 {
     public partial class DashboardPage : Page
     {
@@ -317,11 +317,11 @@ namespace OfflineFaceManager.Views
 }
 ```
 
-Create `OfflineFaceManager/Views/StagingPage.xaml`:
+Create `FaceVault/Views/StagingPage.xaml`:
 ```xml
-<!-- OfflineFaceManager/Views/StagingPage.xaml -->
+<!-- FaceVault/Views/StagingPage.xaml -->
 <Page
-    x:Class="OfflineFaceManager.Views.StagingPage"
+    x:Class="FaceVault.Views.StagingPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
@@ -332,12 +332,12 @@ Create `OfflineFaceManager/Views/StagingPage.xaml`:
 </Page>
 ```
 
-Create `OfflineFaceManager/Views/StagingPage.xaml.cs`:
+Create `FaceVault/Views/StagingPage.xaml.cs`:
 ```csharp
-// OfflineFaceManager/Views/StagingPage.xaml.cs
+// FaceVault/Views/StagingPage.xaml.cs
 using Microsoft.UI.Xaml.Controls;
 
-namespace OfflineFaceManager.Views
+namespace FaceVault.Views
 {
     public partial class StagingPage : Page
     {
@@ -351,18 +351,18 @@ namespace OfflineFaceManager.Views
 
 - [x] **Step 4: Update Program entrypoint or remove Program.cs**
 
-Since WinUI 3 handles entry point generation automatically through MSIX, delete `OfflineFaceManager/Program.cs` to prevent conflicting `Main` declarations.
+Since WinUI 3 handles entry point generation automatically through MSIX, delete `FaceVault/Program.cs` to prevent conflicting `Main` declarations.
 
-Run: `Remove-Item OfflineFaceManager/Program.cs`
+Run: `Remove-Item FaceVault/Program.cs`
 
 - [x] **Step 5: Compile WinUI Application**
 
-Run: `dotnet build OfflineFaceManager/OfflineFaceManager.csproj`
+Run: `dotnet build FaceVault/FaceVault.csproj`
 Expected: SUCCESS
 
 - [x] **Step 6: Commit**
 
 ```bash
-git add OfflineFaceManager/
+git add FaceVault/
 git commit -m "feat: scaffold WinUI 3 Navigation shell with Dashboard & Staging Pages"
 ```

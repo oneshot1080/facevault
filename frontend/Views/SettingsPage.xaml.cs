@@ -1,13 +1,13 @@
-// OfflineFaceManager/Views/SettingsPage.xaml.cs
+// FaceVault/Views/SettingsPage.xaml.cs
 using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using OfflineFaceManager.Services;
+using FaceVault.Services;
 
-namespace OfflineFaceManager.Views
+namespace FaceVault.Views
 {
     public partial class SettingsPage : Page
     {

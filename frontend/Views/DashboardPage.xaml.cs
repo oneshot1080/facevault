@@ -3,11 +3,11 @@ using System.Collections.ObjectModel;
 using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using OfflineFaceManager.Services;
+using FaceVault.Services;
 using Windows.Storage.Pickers;
 using WinRT.Interop;
 
-namespace OfflineFaceManager.Views
+namespace FaceVault.Views
 {
     public sealed partial class DashboardPage : Page
     {

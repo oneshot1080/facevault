@@ -1,4 +1,4 @@
-// OfflineFaceManager/Views/PersonsPage.xaml.cs
+// FaceVault/Views/PersonsPage.xaml.cs
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
@@ -7,10 +7,10 @@ using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
-using OfflineFaceManager.Proto;
-using OfflineFaceManager.Services;
+using FaceVault.Proto;
+using FaceVault.Services;
 
-namespace OfflineFaceManager.Views
+namespace FaceVault.Views
 {
     public class PersonViewModel : CommunityToolkit.Mvvm.ComponentModel.ObservableObject
     {

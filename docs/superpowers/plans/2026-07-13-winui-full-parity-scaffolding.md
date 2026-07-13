@@ -10,7 +10,7 @@
 
 - [ ] **Step 1: Expand gRPC Service wrappers**
 
-Update [IGrpcService.cs](file:///D:/python/facevault/OfflineFaceManager/Services/IGrpcService.cs) and [GrpcService.cs](file:///D:/python/facevault/OfflineFaceManager/Services/GrpcService.cs) to expose:
+Update [IGrpcService.cs](file:///D:/python/facevault/FaceVault/Services/IGrpcService.cs) and [GrpcService.cs](file:///D:/python/facevault/FaceVault/Services/GrpcService.cs) to expose:
 - `GetScanProgressAsync()`
 - `StopScanAsync()`
 - `GetFoldersAsync()` / `UpdateFoldersAsync()`
@@ -43,7 +43,7 @@ Update [IGrpcService.cs](file:///D:/python/facevault/OfflineFaceManager/Services
 ### Task 3: Update Main Window & Auxiliary Widgets
 
 - [ ] **Step 1: Add GPU Monitor Sidebar Widget**
-  Add a real-time GPU load progress bar widget inside the NavigationView sidebar in [MainWindow.xaml](file:///D:/python/facevault/OfflineFaceManager/MainWindow.xaml), updated periodically by a 1-second timer calling backend diagnostics.
+  Add a real-time GPU load progress bar widget inside the NavigationView sidebar in [MainWindow.xaml](file:///D:/python/facevault/FaceVault/MainWindow.xaml), updated periodically by a 1-second timer calling backend diagnostics.
 
 - [ ] **Step 2: Update NavigationView Menu Items**
   Expose all 9 pages in the navigation pane.

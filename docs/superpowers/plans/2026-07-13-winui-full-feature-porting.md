@@ -35,7 +35,7 @@ message AddSampleRequest {
 
 Run script to regenerate protobuf files.
 - Python: `python -m grpc_tools.protoc -I. --python_out=. --grpc_python_out=. facevault/service/photomgmt.proto`
-- C# client files are automatically regenerated during compilation due to the `<Protobuf>` item in `OfflineFaceManager.csproj`.
+- C# client files are automatically regenerated during compilation due to the `<Protobuf>` item in `FaceVault.csproj`.
 
 ---
 
@@ -64,8 +64,8 @@ Run script to regenerate protobuf files.
 ### Task 3: Port Advanced UI Controls to WinUI 3
 
 **Files:**
-- Modify: `OfflineFaceManager/Services/IGrpcService.cs` & `GrpcService.cs`
-- Modify: `OfflineFaceManager/Views/PersonsPage.xaml` & `PersonsPage.xaml.cs`
+- Modify: `FaceVault/Services/IGrpcService.cs` & `GrpcService.cs`
+- Modify: `FaceVault/Views/PersonsPage.xaml` & `PersonsPage.xaml.cs`
 
 - [x] **Step 1: Update C# client wrapper GrpcService**
   Add wrappers for `CreatePersonAsync`, `AddSampleAsync`, `DeletePersonAsync`, `UndoAsync`, `ResetDatabaseAsync`.

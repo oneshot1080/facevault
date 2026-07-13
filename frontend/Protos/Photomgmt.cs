@@ -9,7 +9,7 @@ using pb = global::Google.Protobuf;
 using pbc = global::Google.Protobuf.Collections;
 using pbr = global::Google.Protobuf.Reflection;
 using scg = global::System.Collections.Generic;
-namespace OfflineFaceManager.Proto {
+namespace FaceVault.Proto {
 
   /// <summary>Holder for reflection information generated from photomgmt.proto</summary>
   public static partial class PhotomgmtReflection {
@@ -122,34 +122,34 @@ namespace OfflineFaceManager.Proto {
       descriptor = pbr::FileDescriptor.FromGeneratedCode(descriptorData,
           new pbr::FileDescriptor[] { },
           new pbr::GeneratedClrTypeInfo(null, null, new pbr::GeneratedClrTypeInfo[] {
-            new pbr::GeneratedClrTypeInfo(typeof(global::OfflineFaceManager.Proto.Empty), global::OfflineFaceManager.Proto.Empty.Parser, null, null, null, null, null),
-            new pbr::GeneratedClrTypeInfo(typeof(global::OfflineFaceManager.Proto.Pong), global::OfflineFaceManager.Proto.Pong.Parser, new[]{ "Timestamp" }, null, null, null, null),
-            new pbr::GeneratedClrTypeInfo(typeof(global::OfflineFaceManager.Proto.ActionResponse), global::OfflineFaceManager.Proto.ActionResponse.Parser, new[]{ "Success", "Message" }, null, null, null, null),
-            new pbr::GeneratedClrTypeInfo(typeof(global::OfflineFaceManager.Proto.IngestRequest), global::OfflineFaceManager.Proto.IngestRequest.Parser, new[]{ "Paths", "ExcludePaths", "ForceReprocess" }, null, null, null, null),
-            new pbr::GeneratedClrTypeInfo(typeof(global::OfflineFaceManager.Proto.ProgressUpdate), global::OfflineFaceManager.Proto.ProgressUpdate.Parser, new[]{ "Total", "Processed", "Moved", "Errors", "CurrentFile", "Finished", "StatusMessage" }, null, null, null, null),
-            new pbr::GeneratedClrTypeInfo(typeof(global::OfflineFaceManager.Proto.ScanProgressResponse), global::OfflineFaceManager.Proto.ScanProgressResponse.Parser, new[]{ "Running", "Total", "Processed", "Moved", "CurrentFile" }, null, null, null, null),
-            new pbr::GeneratedClrTypeInfo(typeof(global::OfflineFaceManager.Proto.GetStagingRequest), global::OfflineFaceManager.Proto.GetStagingRequest.Parser, new[]{ "Limit", "Offset", "FilterType" }, null, null, null, null),
-            new pbr::GeneratedClrTypeInfo(typeof(global::OfflineFaceManager.Proto.StagingItem), global::OfflineFaceManager.Proto.StagingItem.Parser, new[]{ "Id", "ItemType", "PayloadJson", "CreatedAt" }, null, null, null, null),
-            new pbr::GeneratedClrTypeInfo(typeof(global::OfflineFaceManager.Proto.ResolveRequest), global::OfflineFaceManager.Proto.ResolveRequest.Parser, new[]{ "StagingIds", "Resolution" }, null, null, null, null),
-            new pbr::GeneratedClrTypeInfo(typeof(global::OfflineFaceManager.Proto.PersonsList), global::OfflineFaceManager.Proto.PersonsList.Parser, new[]{ "Items" }, null, null, null, null),
-            new pbr::GeneratedClrTypeInfo(typeof(global::OfflineFaceManager.Proto.PersonItem), global::OfflineFaceManager.Proto.PersonItem.Parser, new[]{ "Id", "Name", "SampleCount", "AverageSimilarity", "CustomThreshold", "DynamicThreshold", "ClusterThresholdsJson", "PhotoPaths", "Faces" }, null, null, null, null),
-            new pbr::GeneratedClrTypeInfo(typeof(global::OfflineFaceManager.Proto.FaceItem), global::OfflineFaceManager.Proto.FaceItem.Parser, new[]{ "FaceId", "PhotoPath", "BboxX", "BboxY", "BboxW", "BboxH" }, null, null, null, null),
-            new pbr::GeneratedClrTypeInfo(typeof(global::OfflineFaceManager.Proto.UpdateThresholdRequest), global::OfflineFaceManager.Proto.UpdateThresholdRequest.Parser, new[]{ "PersonId", "Threshold" }, null, null, null, null),
-            new pbr::GeneratedClrTypeInfo(typeof(global::OfflineFaceManager.Proto.MergeRequest), global::OfflineFaceManager.Proto.MergeRequest.Parser, new[]{ "SourcePersonId", "TargetPersonId" }, null, null, null, null),
-            new pbr::GeneratedClrTypeInfo(typeof(global::OfflineFaceManager.Proto.RenameRequest), global::OfflineFaceManager.Proto.RenameRequest.Parser, new[]{ "PersonId", "NewName" }, null, null, null, null),
-            new pbr::GeneratedClrTypeInfo(typeof(global::OfflineFaceManager.Proto.DeleteRequest), global::OfflineFaceManager.Proto.DeleteRequest.Parser, new[]{ "PersonId", "DeletePhysicalPhotos" }, null, null, null, null),
-            new pbr::GeneratedClrTypeInfo(typeof(global::OfflineFaceManager.Proto.CreatePersonRequest), global::OfflineFaceManager.Proto.CreatePersonRequest.Parser, new[]{ "Name", "SamplePath" }, null, null, null, null),
-            new pbr::GeneratedClrTypeInfo(typeof(global::OfflineFaceManager.Proto.AddSampleRequest), global::OfflineFaceManager.Proto.AddSampleRequest.Parser, new[]{ "PersonId", "SamplePath" }, null, null, null, null),
-            new pbr::GeneratedClrTypeInfo(typeof(global::OfflineFaceManager.Proto.GetLogRequest), global::OfflineFaceManager.Proto.GetLogRequest.Parser, new[]{ "Limit", "Offset", "FilterActor" }, null, null, null, null),
-            new pbr::GeneratedClrTypeInfo(typeof(global::OfflineFaceManager.Proto.EventLogEntry), global::OfflineFaceManager.Proto.EventLogEntry.Parser, new[]{ "EventId", "Timestamp", "EventType", "Actor", "TargetType", "TargetId", "BeforeState", "AfterState", "TriggerReason", "BatchId" }, null, null, null, null),
-            new pbr::GeneratedClrTypeInfo(typeof(global::OfflineFaceManager.Proto.UndoRequest), global::OfflineFaceManager.Proto.UndoRequest.Parser, new[]{ "EventId" }, null, null, null, null),
-            new pbr::GeneratedClrTypeInfo(typeof(global::OfflineFaceManager.Proto.DashboardData), global::OfflineFaceManager.Proto.DashboardData.Parser, new[]{ "TotalPhotos", "ActivePersons", "StagingItemsCount", "CorruptPhotos", "DbSizeBytes", "RecentLogsSummary", "MovedToday" }, null, null, null, null),
-            new pbr::GeneratedClrTypeInfo(typeof(global::OfflineFaceManager.Proto.ConfigUpdateRequest), global::OfflineFaceManager.Proto.ConfigUpdateRequest.Parser, new[]{ "Settings" }, null, null, null, new pbr::GeneratedClrTypeInfo[] { null, }),
-            new pbr::GeneratedClrTypeInfo(typeof(global::OfflineFaceManager.Proto.ConfigResponse), global::OfflineFaceManager.Proto.ConfigResponse.Parser, new[]{ "Settings" }, null, null, null, new pbr::GeneratedClrTypeInfo[] { null, }),
-            new pbr::GeneratedClrTypeInfo(typeof(global::OfflineFaceManager.Proto.FoldersResponse), global::OfflineFaceManager.Proto.FoldersResponse.Parser, new[]{ "WatchedFolders", "ExcludeFolders" }, null, null, null, null),
-            new pbr::GeneratedClrTypeInfo(typeof(global::OfflineFaceManager.Proto.FoldersUpdateRequest), global::OfflineFaceManager.Proto.FoldersUpdateRequest.Parser, new[]{ "WatchedFolders", "ExcludeFolders" }, null, null, null, null),
-            new pbr::GeneratedClrTypeInfo(typeof(global::OfflineFaceManager.Proto.GpuBenchmarkResponse), global::OfflineFaceManager.Proto.GpuBenchmarkResponse.Parser, new[]{ "DeviceName", "IterationsPerSecond", "BackendUsed" }, null, null, null, null),
-            new pbr::GeneratedClrTypeInfo(typeof(global::OfflineFaceManager.Proto.EerThresholdsResponse), global::OfflineFaceManager.Proto.EerThresholdsResponse.Parser, new[]{ "EerValue", "FarValue", "FrrValue", "ThresholdPreset" }, null, null, null, null)
+            new pbr::GeneratedClrTypeInfo(typeof(global::FaceVault.Proto.Empty), global::FaceVault.Proto.Empty.Parser, null, null, null, null, null),
+            new pbr::GeneratedClrTypeInfo(typeof(global::FaceVault.Proto.Pong), global::FaceVault.Proto.Pong.Parser, new[]{ "Timestamp" }, null, null, null, null),
+            new pbr::GeneratedClrTypeInfo(typeof(global::FaceVault.Proto.ActionResponse), global::FaceVault.Proto.ActionResponse.Parser, new[]{ "Success", "Message" }, null, null, null, null),
+            new pbr::GeneratedClrTypeInfo(typeof(global::FaceVault.Proto.IngestRequest), global::FaceVault.Proto.IngestRequest.Parser, new[]{ "Paths", "ExcludePaths", "ForceReprocess" }, null, null, null, null),
+            new pbr::GeneratedClrTypeInfo(typeof(global::FaceVault.Proto.ProgressUpdate), global::FaceVault.Proto.ProgressUpdate.Parser, new[]{ "Total", "Processed", "Moved", "Errors", "CurrentFile", "Finished", "StatusMessage" }, null, null, null, null),
+            new pbr::GeneratedClrTypeInfo(typeof(global::FaceVault.Proto.ScanProgressResponse), global::FaceVault.Proto.ScanProgressResponse.Parser, new[]{ "Running", "Total", "Processed", "Moved", "CurrentFile" }, null, null, null, null),
+            new pbr::GeneratedClrTypeInfo(typeof(global::FaceVault.Proto.GetStagingRequest), global::FaceVault.Proto.GetStagingRequest.Parser, new[]{ "Limit", "Offset", "FilterType" }, null, null, null, null),
+            new pbr::GeneratedClrTypeInfo(typeof(global::FaceVault.Proto.StagingItem), global::FaceVault.Proto.StagingItem.Parser, new[]{ "Id", "ItemType", "PayloadJson", "CreatedAt" }, null, null, null, null),
+            new pbr::GeneratedClrTypeInfo(typeof(global::FaceVault.Proto.ResolveRequest), global::FaceVault.Proto.ResolveRequest.Parser, new[]{ "StagingIds", "Resolution" }, null, null, null, null),
+            new pbr::GeneratedClrTypeInfo(typeof(global::FaceVault.Proto.PersonsList), global::FaceVault.Proto.PersonsList.Parser, new[]{ "Items" }, null, null, null, null),
+            new pbr::GeneratedClrTypeInfo(typeof(global::FaceVault.Proto.PersonItem), global::FaceVault.Proto.PersonItem.Parser, new[]{ "Id", "Name", "SampleCount", "AverageSimilarity", "CustomThreshold", "DynamicThreshold", "ClusterThresholdsJson", "PhotoPaths", "Faces" }, null, null, null, null),
+            new pbr::GeneratedClrTypeInfo(typeof(global::FaceVault.Proto.FaceItem), global::FaceVault.Proto.FaceItem.Parser, new[]{ "FaceId", "PhotoPath", "BboxX", "BboxY", "BboxW", "BboxH" }, null, null, null, null),
+            new pbr::GeneratedClrTypeInfo(typeof(global::FaceVault.Proto.UpdateThresholdRequest), global::FaceVault.Proto.UpdateThresholdRequest.Parser, new[]{ "PersonId", "Threshold" }, null, null, null, null),
+            new pbr::GeneratedClrTypeInfo(typeof(global::FaceVault.Proto.MergeRequest), global::FaceVault.Proto.MergeRequest.Parser, new[]{ "SourcePersonId", "TargetPersonId" }, null, null, null, null),
+            new pbr::GeneratedClrTypeInfo(typeof(global::FaceVault.Proto.RenameRequest), global::FaceVault.Proto.RenameRequest.Parser, new[]{ "PersonId", "NewName" }, null, null, null, null),
+            new pbr::GeneratedClrTypeInfo(typeof(global::FaceVault.Proto.DeleteRequest), global::FaceVault.Proto.DeleteRequest.Parser, new[]{ "PersonId", "DeletePhysicalPhotos" }, null, null, null, null),
+            new pbr::GeneratedClrTypeInfo(typeof(global::FaceVault.Proto.CreatePersonRequest), global::FaceVault.Proto.CreatePersonRequest.Parser, new[]{ "Name", "SamplePath" }, null, null, null, null),
+            new pbr::GeneratedClrTypeInfo(typeof(global::FaceVault.Proto.AddSampleRequest), global::FaceVault.Proto.AddSampleRequest.Parser, new[]{ "PersonId", "SamplePath" }, null, null, null, null),
+            new pbr::GeneratedClrTypeInfo(typeof(global::FaceVault.Proto.GetLogRequest), global::FaceVault.Proto.GetLogRequest.Parser, new[]{ "Limit", "Offset", "FilterActor" }, null, null, null, null),
+            new pbr::GeneratedClrTypeInfo(typeof(global::FaceVault.Proto.EventLogEntry), global::FaceVault.Proto.EventLogEntry.Parser, new[]{ "EventId", "Timestamp", "EventType", "Actor", "TargetType", "TargetId", "BeforeState", "AfterState", "TriggerReason", "BatchId" }, null, null, null, null),
+            new pbr::GeneratedClrTypeInfo(typeof(global::FaceVault.Proto.UndoRequest), global::FaceVault.Proto.UndoRequest.Parser, new[]{ "EventId" }, null, null, null, null),
+            new pbr::GeneratedClrTypeInfo(typeof(global::FaceVault.Proto.DashboardData), global::FaceVault.Proto.DashboardData.Parser, new[]{ "TotalPhotos", "ActivePersons", "StagingItemsCount", "CorruptPhotos", "DbSizeBytes", "RecentLogsSummary", "MovedToday" }, null, null, null, null),
+            new pbr::GeneratedClrTypeInfo(typeof(global::FaceVault.Proto.ConfigUpdateRequest), global::FaceVault.Proto.ConfigUpdateRequest.Parser, new[]{ "Settings" }, null, null, null, new pbr::GeneratedClrTypeInfo[] { null, }),
+            new pbr::GeneratedClrTypeInfo(typeof(global::FaceVault.Proto.ConfigResponse), global::FaceVault.Proto.ConfigResponse.Parser, new[]{ "Settings" }, null, null, null, new pbr::GeneratedClrTypeInfo[] { null, }),
+            new pbr::GeneratedClrTypeInfo(typeof(global::FaceVault.Proto.FoldersResponse), global::FaceVault.Proto.FoldersResponse.Parser, new[]{ "WatchedFolders", "ExcludeFolders" }, null, null, null, null),
+            new pbr::GeneratedClrTypeInfo(typeof(global::FaceVault.Proto.FoldersUpdateRequest), global::FaceVault.Proto.FoldersUpdateRequest.Parser, new[]{ "WatchedFolders", "ExcludeFolders" }, null, null, null, null),
+            new pbr::GeneratedClrTypeInfo(typeof(global::FaceVault.Proto.GpuBenchmarkResponse), global::FaceVault.Proto.GpuBenchmarkResponse.Parser, new[]{ "DeviceName", "IterationsPerSecond", "BackendUsed" }, null, null, null, null),
+            new pbr::GeneratedClrTypeInfo(typeof(global::FaceVault.Proto.EerThresholdsResponse), global::FaceVault.Proto.EerThresholdsResponse.Parser, new[]{ "EerValue", "FarValue", "FrrValue", "ThresholdPreset" }, null, null, null, null)
           }));
     }
     #endregion
@@ -171,7 +171,7 @@ namespace OfflineFaceManager.Proto {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public static pbr::MessageDescriptor Descriptor {
-      get { return global::OfflineFaceManager.Proto.PhotomgmtReflection.Descriptor.MessageTypes[0]; }
+      get { return global::FaceVault.Proto.PhotomgmtReflection.Descriptor.MessageTypes[0]; }
     }
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
@@ -332,7 +332,7 @@ namespace OfflineFaceManager.Proto {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public static pbr::MessageDescriptor Descriptor {
-      get { return global::OfflineFaceManager.Proto.PhotomgmtReflection.Descriptor.MessageTypes[1]; }
+      get { return global::FaceVault.Proto.PhotomgmtReflection.Descriptor.MessageTypes[1]; }
     }
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
@@ -530,7 +530,7 @@ namespace OfflineFaceManager.Proto {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public static pbr::MessageDescriptor Descriptor {
-      get { return global::OfflineFaceManager.Proto.PhotomgmtReflection.Descriptor.MessageTypes[2]; }
+      get { return global::FaceVault.Proto.PhotomgmtReflection.Descriptor.MessageTypes[2]; }
     }
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
@@ -765,7 +765,7 @@ namespace OfflineFaceManager.Proto {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public static pbr::MessageDescriptor Descriptor {
-      get { return global::OfflineFaceManager.Proto.PhotomgmtReflection.Descriptor.MessageTypes[3]; }
+      get { return global::FaceVault.Proto.PhotomgmtReflection.Descriptor.MessageTypes[3]; }
     }
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
@@ -1015,7 +1015,7 @@ namespace OfflineFaceManager.Proto {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public static pbr::MessageDescriptor Descriptor {
-      get { return global::OfflineFaceManager.Proto.PhotomgmtReflection.Descriptor.MessageTypes[4]; }
+      get { return global::FaceVault.Proto.PhotomgmtReflection.Descriptor.MessageTypes[4]; }
     }
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
@@ -1435,7 +1435,7 @@ namespace OfflineFaceManager.Proto {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public static pbr::MessageDescriptor Descriptor {
-      get { return global::OfflineFaceManager.Proto.PhotomgmtReflection.Descriptor.MessageTypes[5]; }
+      get { return global::FaceVault.Proto.PhotomgmtReflection.Descriptor.MessageTypes[5]; }
     }
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
@@ -1781,7 +1781,7 @@ namespace OfflineFaceManager.Proto {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public static pbr::MessageDescriptor Descriptor {
-      get { return global::OfflineFaceManager.Proto.PhotomgmtReflection.Descriptor.MessageTypes[6]; }
+      get { return global::FaceVault.Proto.PhotomgmtReflection.Descriptor.MessageTypes[6]; }
     }
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
@@ -2056,7 +2056,7 @@ namespace OfflineFaceManager.Proto {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public static pbr::MessageDescriptor Descriptor {
-      get { return global::OfflineFaceManager.Proto.PhotomgmtReflection.Descriptor.MessageTypes[7]; }
+      get { return global::FaceVault.Proto.PhotomgmtReflection.Descriptor.MessageTypes[7]; }
     }
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
@@ -2368,7 +2368,7 @@ namespace OfflineFaceManager.Proto {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public static pbr::MessageDescriptor Descriptor {
-      get { return global::OfflineFaceManager.Proto.PhotomgmtReflection.Descriptor.MessageTypes[8]; }
+      get { return global::FaceVault.Proto.PhotomgmtReflection.Descriptor.MessageTypes[8]; }
     }
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
@@ -2597,7 +2597,7 @@ namespace OfflineFaceManager.Proto {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public static pbr::MessageDescriptor Descriptor {
-      get { return global::OfflineFaceManager.Proto.PhotomgmtReflection.Descriptor.MessageTypes[9]; }
+      get { return global::FaceVault.Proto.PhotomgmtReflection.Descriptor.MessageTypes[9]; }
     }
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
@@ -2629,12 +2629,12 @@ namespace OfflineFaceManager.Proto {
 
     /// <summary>Field number for the "items" field.</summary>
     public const int ItemsFieldNumber = 1;
-    private static readonly pb::FieldCodec<global::OfflineFaceManager.Proto.PersonItem> _repeated_items_codec
-        = pb::FieldCodec.ForMessage(10, global::OfflineFaceManager.Proto.PersonItem.Parser);
-    private readonly pbc::RepeatedField<global::OfflineFaceManager.Proto.PersonItem> items_ = new pbc::RepeatedField<global::OfflineFaceManager.Proto.PersonItem>();
+    private static readonly pb::FieldCodec<global::FaceVault.Proto.PersonItem> _repeated_items_codec
+        = pb::FieldCodec.ForMessage(10, global::FaceVault.Proto.PersonItem.Parser);
+    private readonly pbc::RepeatedField<global::FaceVault.Proto.PersonItem> items_ = new pbc::RepeatedField<global::FaceVault.Proto.PersonItem>();
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
-    public pbc::RepeatedField<global::OfflineFaceManager.Proto.PersonItem> Items {
+    public pbc::RepeatedField<global::FaceVault.Proto.PersonItem> Items {
       get { return items_; }
     }
 
@@ -2784,7 +2784,7 @@ namespace OfflineFaceManager.Proto {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public static pbr::MessageDescriptor Descriptor {
-      get { return global::OfflineFaceManager.Proto.PhotomgmtReflection.Descriptor.MessageTypes[10]; }
+      get { return global::FaceVault.Proto.PhotomgmtReflection.Descriptor.MessageTypes[10]; }
     }
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
@@ -2928,12 +2928,12 @@ namespace OfflineFaceManager.Proto {
 
     /// <summary>Field number for the "faces" field.</summary>
     public const int FacesFieldNumber = 9;
-    private static readonly pb::FieldCodec<global::OfflineFaceManager.Proto.FaceItem> _repeated_faces_codec
-        = pb::FieldCodec.ForMessage(74, global::OfflineFaceManager.Proto.FaceItem.Parser);
-    private readonly pbc::RepeatedField<global::OfflineFaceManager.Proto.FaceItem> faces_ = new pbc::RepeatedField<global::OfflineFaceManager.Proto.FaceItem>();
+    private static readonly pb::FieldCodec<global::FaceVault.Proto.FaceItem> _repeated_faces_codec
+        = pb::FieldCodec.ForMessage(74, global::FaceVault.Proto.FaceItem.Parser);
+    private readonly pbc::RepeatedField<global::FaceVault.Proto.FaceItem> faces_ = new pbc::RepeatedField<global::FaceVault.Proto.FaceItem>();
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
-    public pbc::RepeatedField<global::OfflineFaceManager.Proto.FaceItem> Faces {
+    public pbc::RepeatedField<global::FaceVault.Proto.FaceItem> Faces {
       get { return faces_; }
     }
 
@@ -3265,7 +3265,7 @@ namespace OfflineFaceManager.Proto {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public static pbr::MessageDescriptor Descriptor {
-      get { return global::OfflineFaceManager.Proto.PhotomgmtReflection.Descriptor.MessageTypes[11]; }
+      get { return global::FaceVault.Proto.PhotomgmtReflection.Descriptor.MessageTypes[11]; }
     }
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
@@ -3648,7 +3648,7 @@ namespace OfflineFaceManager.Proto {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public static pbr::MessageDescriptor Descriptor {
-      get { return global::OfflineFaceManager.Proto.PhotomgmtReflection.Descriptor.MessageTypes[12]; }
+      get { return global::FaceVault.Proto.PhotomgmtReflection.Descriptor.MessageTypes[12]; }
     }
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
@@ -3886,7 +3886,7 @@ namespace OfflineFaceManager.Proto {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public static pbr::MessageDescriptor Descriptor {
-      get { return global::OfflineFaceManager.Proto.PhotomgmtReflection.Descriptor.MessageTypes[13]; }
+      get { return global::FaceVault.Proto.PhotomgmtReflection.Descriptor.MessageTypes[13]; }
     }
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
@@ -4121,7 +4121,7 @@ namespace OfflineFaceManager.Proto {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public static pbr::MessageDescriptor Descriptor {
-      get { return global::OfflineFaceManager.Proto.PhotomgmtReflection.Descriptor.MessageTypes[14]; }
+      get { return global::FaceVault.Proto.PhotomgmtReflection.Descriptor.MessageTypes[14]; }
     }
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
@@ -4356,7 +4356,7 @@ namespace OfflineFaceManager.Proto {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public static pbr::MessageDescriptor Descriptor {
-      get { return global::OfflineFaceManager.Proto.PhotomgmtReflection.Descriptor.MessageTypes[15]; }
+      get { return global::FaceVault.Proto.PhotomgmtReflection.Descriptor.MessageTypes[15]; }
     }
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
@@ -4591,7 +4591,7 @@ namespace OfflineFaceManager.Proto {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public static pbr::MessageDescriptor Descriptor {
-      get { return global::OfflineFaceManager.Proto.PhotomgmtReflection.Descriptor.MessageTypes[16]; }
+      get { return global::FaceVault.Proto.PhotomgmtReflection.Descriptor.MessageTypes[16]; }
     }
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
@@ -4826,7 +4826,7 @@ namespace OfflineFaceManager.Proto {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public static pbr::MessageDescriptor Descriptor {
-      get { return global::OfflineFaceManager.Proto.PhotomgmtReflection.Descriptor.MessageTypes[17]; }
+      get { return global::FaceVault.Proto.PhotomgmtReflection.Descriptor.MessageTypes[17]; }
     }
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
@@ -5061,7 +5061,7 @@ namespace OfflineFaceManager.Proto {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public static pbr::MessageDescriptor Descriptor {
-      get { return global::OfflineFaceManager.Proto.PhotomgmtReflection.Descriptor.MessageTypes[18]; }
+      get { return global::FaceVault.Proto.PhotomgmtReflection.Descriptor.MessageTypes[18]; }
     }
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
@@ -5336,7 +5336,7 @@ namespace OfflineFaceManager.Proto {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public static pbr::MessageDescriptor Descriptor {
-      get { return global::OfflineFaceManager.Proto.PhotomgmtReflection.Descriptor.MessageTypes[19]; }
+      get { return global::FaceVault.Proto.PhotomgmtReflection.Descriptor.MessageTypes[19]; }
     }
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
@@ -5876,7 +5876,7 @@ namespace OfflineFaceManager.Proto {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public static pbr::MessageDescriptor Descriptor {
-      get { return global::OfflineFaceManager.Proto.PhotomgmtReflection.Descriptor.MessageTypes[20]; }
+      get { return global::FaceVault.Proto.PhotomgmtReflection.Descriptor.MessageTypes[20]; }
     }
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
@@ -6074,7 +6074,7 @@ namespace OfflineFaceManager.Proto {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public static pbr::MessageDescriptor Descriptor {
-      get { return global::OfflineFaceManager.Proto.PhotomgmtReflection.Descriptor.MessageTypes[21]; }
+      get { return global::FaceVault.Proto.PhotomgmtReflection.Descriptor.MessageTypes[21]; }
     }
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
@@ -6483,7 +6483,7 @@ namespace OfflineFaceManager.Proto {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public static pbr::MessageDescriptor Descriptor {
-      get { return global::OfflineFaceManager.Proto.PhotomgmtReflection.Descriptor.MessageTypes[22]; }
+      get { return global::FaceVault.Proto.PhotomgmtReflection.Descriptor.MessageTypes[22]; }
     }
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
@@ -6670,7 +6670,7 @@ namespace OfflineFaceManager.Proto {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public static pbr::MessageDescriptor Descriptor {
-      get { return global::OfflineFaceManager.Proto.PhotomgmtReflection.Descriptor.MessageTypes[23]; }
+      get { return global::FaceVault.Proto.PhotomgmtReflection.Descriptor.MessageTypes[23]; }
     }
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
@@ -6857,7 +6857,7 @@ namespace OfflineFaceManager.Proto {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public static pbr::MessageDescriptor Descriptor {
-      get { return global::OfflineFaceManager.Proto.PhotomgmtReflection.Descriptor.MessageTypes[24]; }
+      get { return global::FaceVault.Proto.PhotomgmtReflection.Descriptor.MessageTypes[24]; }
     }
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
@@ -7070,7 +7070,7 @@ namespace OfflineFaceManager.Proto {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public static pbr::MessageDescriptor Descriptor {
-      get { return global::OfflineFaceManager.Proto.PhotomgmtReflection.Descriptor.MessageTypes[25]; }
+      get { return global::FaceVault.Proto.PhotomgmtReflection.Descriptor.MessageTypes[25]; }
     }
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
@@ -7283,7 +7283,7 @@ namespace OfflineFaceManager.Proto {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public static pbr::MessageDescriptor Descriptor {
-      get { return global::OfflineFaceManager.Proto.PhotomgmtReflection.Descriptor.MessageTypes[26]; }
+      get { return global::FaceVault.Proto.PhotomgmtReflection.Descriptor.MessageTypes[26]; }
     }
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
@@ -7555,7 +7555,7 @@ namespace OfflineFaceManager.Proto {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public static pbr::MessageDescriptor Descriptor {
-      get { return global::OfflineFaceManager.Proto.PhotomgmtReflection.Descriptor.MessageTypes[27]; }
+      get { return global::FaceVault.Proto.PhotomgmtReflection.Descriptor.MessageTypes[27]; }
     }
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
