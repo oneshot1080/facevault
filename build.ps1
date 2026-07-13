@@ -16,7 +16,7 @@ Write-Host "Restoring packages..." -ForegroundColor Yellow
 dotnet restore $ProjectFile
 
 Write-Host "Compiling FaceVault Release binary (win-x64)..." -ForegroundColor Yellow
-dotnet build $ProjectFile -c Release -p:Platform=x64
+dotnet build $ProjectFile -c Release -r win-x64 -p:Platform=x64
 
 if ($LASTEXITCODE -eq 0) {
     Write-Host "=============================================" -ForegroundColor Green
