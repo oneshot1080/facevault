@@ -29,7 +29,10 @@ def get_db_session() -> Session:
 
 def get_all_persons(session: Session) -> list[Person]:
     """Retrieves all active persons from the database."""
-    return session.query(Person).filter(Person.status != 'deleted').all()
+    return session.query(Person).filter(
+        Person.status != 'deleted',
+        ~Person.display_name.in_(["DoNot_Scan", "Others", "donot_scan", "others"])
+    ).all()
 
 def get_person_by_id(session: Session, person_id: int) -> Person | None:
     """Retrieves a specific person by their database ID."""

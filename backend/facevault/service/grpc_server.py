@@ -143,7 +143,10 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
     def GetPersons(self, request, context):
         session = get_session()
         try:
-            persons = session.query(Person).filter(Person.status == "active").all()
+            persons = session.query(Person).filter(
+                Person.status == "active",
+                ~Person.display_name.in_(["DoNot_Scan", "Others", "donot_scan", "others"])
+            ).all()
             items = []
             for p in persons:
                 from facevault.db.models import Subcluster, SubclusterMember, Face, Photo
