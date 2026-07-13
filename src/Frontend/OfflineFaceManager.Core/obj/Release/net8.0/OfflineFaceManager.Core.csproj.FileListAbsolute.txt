@@ -1,0 +1,12 @@
+D:\python\facevault\src\Frontend\OfflineFaceManager.Core\bin\Release\net8.0\OfflineFaceManager.Core.deps.json
+D:\python\facevault\src\Frontend\OfflineFaceManager.Core\bin\Release\net8.0\OfflineFaceManager.Core.dll
+D:\python\facevault\src\Frontend\OfflineFaceManager.Core\bin\Release\net8.0\OfflineFaceManager.Core.pdb
+D:\python\facevault\src\Frontend\OfflineFaceManager.Core\obj\Release\net8.0\OfflineFaceManager.Core.csproj.AssemblyReference.cache
+D:\python\facevault\src\Frontend\OfflineFaceManager.Core\obj\Release\net8.0\OfflineFaceManager.Core.GeneratedMSBuildEditorConfig.editorconfig
+D:\python\facevault\src\Frontend\OfflineFaceManager.Core\obj\Release\net8.0\OfflineFaceManager.Core.AssemblyInfoInputs.cache
+D:\python\facevault\src\Frontend\OfflineFaceManager.Core\obj\Release\net8.0\OfflineFaceManager.Core.AssemblyInfo.cs
+D:\python\facevault\src\Frontend\OfflineFaceManager.Core\obj\Release\net8.0\OfflineFaceManager.Core.csproj.CoreCompileInputs.cache
+D:\python\facevault\src\Frontend\OfflineFaceManager.Core\obj\Release\net8.0\OfflineFaceManager.Core.dll
+D:\python\facevault\src\Frontend\OfflineFaceManager.Core\obj\Release\net8.0\refint\OfflineFaceManager.Core.dll
+D:\python\facevault\src\Frontend\OfflineFaceManager.Core\obj\Release\net8.0\OfflineFaceManager.Core.pdb
+D:\python\facevault\src\Frontend\OfflineFaceManager.Core\obj\Release\net8.0\ref\OfflineFaceManager.Core.dll

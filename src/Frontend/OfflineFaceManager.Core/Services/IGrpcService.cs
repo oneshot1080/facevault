@@ -1,0 +1,37 @@
+// OfflineFaceManager.Core/Services/IGrpcService.cs
+using System.Threading.Tasks;
+using System.Collections.Generic;
+using OfflineFaceManager.Proto;
+
+namespace OfflineFaceManager.Services
+{
+    public interface IGrpcService
+    {
+        Task<Pong> PingAsync();
+        Task<DashboardData> GetDashboardAsync();
+        IAsyncEnumerable<StagingItem> GetStagingItemsAsync(string filterType);
+        Task<ActionResponse> ResolveStagingItemAsync(int stagingId, string resolution);
+
+        Task<PersonsList> GetPersonsAsync();
+        Task<ActionResponse> RenamePersonAsync(int id, string newName);
+        Task<ActionResponse> MergePersonsAsync(int sourceId, int targetId);
+        IAsyncEnumerable<EventLogEntry> GetEventLogAsync(string filterActor);
+        Task<ConfigResponse> GetConfigAsync();
+        Task<ConfigResponse> UpdateConfigAsync(Dictionary<string, string> settings);
+        Task<ActionResponse> CreatePersonAsync(string name, string samplePath);
+        Task<ActionResponse> AddSampleAsync(int personId, string samplePath);
+        Task<ActionResponse> DeletePersonAsync(int personId);
+        Task<ActionResponse> UndoAsync(int eventId);
+        Task<ActionResponse> ResetDatabaseAsync();
+        IAsyncEnumerable<ProgressUpdate> IngestPhotosAsync(List<string> paths);
+        Task<ScanProgressResponse> GetScanProgressAsync();
+        Task<ActionResponse> StopScanAsync();
+        Task<FoldersResponse> GetFoldersAsync();
+        Task<ActionResponse> UpdateFoldersAsync(List<string> watchedFolders, List<string> excludeFolders);
+        IAsyncEnumerable<EventLogEntry> GetAuditLogsAsync();
+        Task<GpuBenchmarkResponse> RunGpuBenchmarkAsync();
+        Task<ActionResponse> Launch3DSphereVisualizerAsync();
+        Task<EerThresholdsResponse> GetEerThresholdsAsync();
+        Task<ActionResponse> UpdatePersonThresholdAsync(int personId, float threshold);
+    }
+}

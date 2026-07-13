@@ -1,0 +1,119 @@
+<!-- OfflineFaceManager/Views/DataPage.xaml -->
+<Page
+    x:Class="OfflineFaceManager.Views.DataPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d">
+
+    <Grid Margin="24">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- Header -->
+        <TextBlock Grid.Row="0" Text="Data Analytics &amp; Thresholds" Style="{ThemeResource TitleTextBlockStyle}" Foreground="{ThemeResource AccentLightPurpleBrush}" Margin="0,0,0,24"/>
+
+        <!-- Analytics and 3D Visualizer Trigger -->
+        <Grid Grid.Row="1" ColumnSpacing="16" Margin="0,0,0,20">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+
+            <!-- EER Display Card -->
+            <Border Grid.Column="0" Background="{ThemeResource PanelBackgroundBrush}" BorderBrush="{ThemeResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="16">
+                <Grid ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0" Spacing="4">
+                        <TextBlock Text="Optimal EER Threshold" Foreground="{ThemeResource TextSecondaryBrush}" Style="{ThemeResource CaptionTextBlockStyle}"/>
+                        <TextBlock x:Name="EerValueText" Text="0.035" Style="{ThemeResource SubtitleTextBlockStyle}" Foreground="{ThemeResource AccentLightPurpleBrush}" FontWeight="Bold"/>
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Spacing="4">
+                        <TextBlock Text="Target FAR" Foreground="{ThemeResource TextSecondaryBrush}" Style="{ThemeResource CaptionTextBlockStyle}"/>
+                        <TextBlock x:Name="FarValueText" Text="0.012" Style="{ThemeResource SubtitleTextBlockStyle}" Foreground="#10B981" FontWeight="Bold"/>
+                    </StackPanel>
+                    <StackPanel Grid.Column="2" Spacing="4">
+                        <TextBlock Text="Target FRR" Foreground="{ThemeResource TextSecondaryBrush}" Style="{ThemeResource CaptionTextBlockStyle}"/>
+                        <TextBlock x:Name="FrrValueText" Text="0.058" Style="{ThemeResource SubtitleTextBlockStyle}" Foreground="#EF4444" FontWeight="Bold"/>
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <!-- 3D Visualizer Trigger Card -->
+            <Border Grid.Column="1" Background="{ThemeResource PanelBackgroundBrush}" BorderBrush="{ThemeResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="16" Width="280">
+                <StackPanel Spacing="8">
+                    <TextBlock Text="3D Cluster Visualizer" Style="{ThemeResource BodyTextBlockStyle}" Foreground="{ThemeResource AccentLightPurpleBrush}" FontWeight="SemiBold"/>
+                    <Button x:Name="LaunchVisualizerButton" Content="🌐 Launch 3D Sphere View" Click="LaunchVisualizerButton_Click" Background="{ThemeResource AccentPurpleBrush}" Foreground="White" BorderBrush="Transparent" HorizontalAlignment="Stretch"/>
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <!-- Person-Level Custom Threshold Grid -->
+        <Border Grid.Row="2" Background="{ThemeResource PanelBackgroundBrush}" BorderBrush="{ThemeResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="16">
+            <Grid RowSpacing="12">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
+
+                <TextBlock Grid.Row="0" Text="Identity Threshold Tuner" Style="{ThemeResource SubtitleTextBlockStyle}" Foreground="{ThemeResource AccentLightPurpleBrush}" FontWeight="SemiBold"/>
+
+                <ListView Grid.Row="1" x:Name="PersonsThresholdListView" Background="Transparent" SelectionMode="None">
+                    <ListView.HeaderTemplate>
+                        <DataTemplate>
+                            <Grid Padding="12,4" Background="#181824" CornerRadius="4" Margin="0,0,0,8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="60"/>
+                                    <ColumnDefinition Width="200"/>
+                                    <ColumnDefinition Width="120"/>
+                                    <ColumnDefinition Width="150"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="ID" FontWeight="Bold" Foreground="{ThemeResource AccentLightPurpleBrush}"/>
+                                <TextBlock Grid.Column="1" Text="Name" FontWeight="Bold" Foreground="{ThemeResource AccentLightPurpleBrush}"/>
+                                <TextBlock Grid.Column="2" Text="Avg Sim" FontWeight="Bold" Foreground="{ThemeResource AccentLightPurpleBrush}"/>
+                                <TextBlock Grid.Column="3" Text="Dynamic Thresh" FontWeight="Bold" Foreground="{ThemeResource AccentLightPurpleBrush}"/>
+                                <TextBlock Grid.Column="4" Text="Custom Threshold Override" FontWeight="Bold" Foreground="{ThemeResource AccentLightPurpleBrush}"/>
+                            </Grid>
+                        </DataTemplate>
+                    </ListView.HeaderTemplate>
+                    <ListView.ItemTemplate>
+                        <DataTemplate>
+                            <Grid Padding="12,6">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="60"/>
+                                    <ColumnDefinition Width="200"/>
+                                    <ColumnDefinition Width="120"/>
+                                    <ColumnDefinition Width="150"/>
+                                    <ColumnDefinition Width="100"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="{Binding Id}" VerticalAlignment="Center" Foreground="{ThemeResource TextPrimaryBrush}"/>
+                                <TextBlock Grid.Column="1" Text="{Binding Name}" VerticalAlignment="Center" Foreground="{ThemeResource TextPrimaryBrush}" FontWeight="SemiBold"/>
+                                <TextBlock Grid.Column="2" Text="{Binding AverageSimilarityText}" VerticalAlignment="Center" Foreground="{ThemeResource TextSecondaryBrush}"/>
+                                <TextBlock Grid.Column="3" Text="{Binding DynamicThresholdText}" VerticalAlignment="Center" Foreground="{ThemeResource AccentLightPurpleBrush}" FontWeight="SemiBold"/>
+                                
+                                <TextBox Grid.Column="4" x:Name="CustomThresholdBox" Text="{Binding CustomThresholdText, Mode=TwoWay}" PlaceholderText="-1.0 (Auto)" Width="80" Background="#1A1A2E" Foreground="White" BorderBrush="{ThemeResource BorderBrush}" VerticalAlignment="Center"/>
+                                <Button Grid.Column="5" Content="Set" Click="SetThresholdButton_Click" DataContext="{Binding}" Background="{ThemeResource AccentPurpleBrush}" Foreground="White" BorderBrush="Transparent" Margin="8,0,0,0" VerticalAlignment="Center"/>
+                            </Grid>
+                        </DataTemplate>
+                    </ListView.ItemTemplate>
+                </ListView>
+            </Grid>
+        </Border>
+
+        <!-- Status -->
+        <Grid Grid.Row="3" Margin="0,16,0,0">
+            <TextBlock x:Name="StatusText" Text="Ready" Foreground="{ThemeResource TextSecondaryBrush}"/>
+        </Grid>
+    </Grid>
+</Page>

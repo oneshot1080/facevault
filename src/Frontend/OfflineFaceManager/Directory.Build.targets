@@ -1,0 +1,10 @@
+<Project>
+  <!-- 
+    By default, dotnet build uses XamlCompiler.exe (net472) for XAML compilation.
+    This project uses {x:Bind} with x:DataType, which requires the compiler to
+    resolve property paths against local types. The compiler uses MetadataLoadContext
+    to inspect assemblies, which works across runtime versions.
+
+    No overrides needed — the default toolchain handles everything.
+  -->
+</Project>

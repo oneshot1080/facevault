@@ -1,0 +1,2 @@
+Protos/Photomgmt.cs \
+Protos/PhotomgmtGrpc.cs: ../../Backend/facevault/service/photomgmt.proto

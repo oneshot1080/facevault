@@ -1,0 +1,232 @@
+import hashlib
+import json
+from datetime import datetime
+from typing import Optional
+import cv2
+import numpy as np
+
+from facevault.core.uow import UnitOfWork
+from facevault.db.models import Photo, Face, Body, Embedding, StagingItem, ModelVersion
+from facevault.engine.face_engine import FaceEngine
+from facevault.engine.yolo_engine import YoloEngine
+from facevault.core.quality import calculate_quality_score
+from facevault.core.linker import link_faces_to_bodies
+from facevault.core.loader import load_active_subclusters_with_exemplars
+from facevault.core.assignment import assign_face_to_subclusters
+
+class IngestionService:
+    def __init__(
+        self,
+        uow: UnitOfWork,
+        face_engine: Optional[FaceEngine] = None,
+        yolo_engine: Optional[YoloEngine] = None
+    ):
+        self.uow = uow
+        self.face_engine = face_engine
+        self.yolo_engine = yolo_engine
+
+        # Check and load ML models if needed
+        if self.face_engine is not None and hasattr(self.face_engine, "initialize") and getattr(self.face_engine, "_app", None) is None:
+            self.face_engine.initialize()
+        if self.yolo_engine is not None and hasattr(self.yolo_engine, "initialize") and getattr(self.yolo_engine, "model", None) is None:
+            self.yolo_engine.initialize()
+
+    def _hash_file(self, file_path: str) -> str:
+        h = hashlib.sha256()
+        with open(file_path, 'rb') as f:
+            while chunk := f.read(8192):
+                h.update(chunk)
+        return h.hexdigest()
+
+    def ingest_file(self, file_path: str, batch_id: str = None) -> Optional[Photo]:
+        file_hash = self._hash_file(file_path)
+        
+        with self.uow:
+            # Check for duplicate
+            existing = self.uow.session.query(Photo).filter_by(file_hash=file_hash).first()
+            if existing:
+                return None
+
+            image = cv2.imread(file_path)
+            if image is None:
+                photo = Photo(
+                    file_path=file_path,
+                    file_hash=file_hash,
+                    import_batch_id=batch_id,
+                    status="corrupt"
+                )
+                self.uow.session.add(photo)
+                self.uow.commit()
+                return photo
+
+            h, w = image.shape[:2]
+            photo = Photo(
+                file_path=file_path,
+                file_hash=file_hash,
+                import_batch_id=batch_id,
+                status="active",
+                width=w,
+                height=h
+            )
+            self.uow.session.add(photo)
+            self.uow.session.flush()
+
+            # Run Face detection
+            detected_faces = []
+            if self.face_engine:
+                app = getattr(self.face_engine, "_app", None)
+                if app and hasattr(app, "get"):
+                    rgb = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
+                    detected_faces = app.get(rgb)
+                elif hasattr(self.face_engine, "detect_faces"):
+                    detected_faces = self.face_engine.detect_faces(image)
+
+            # Get or create active ModelVersion for ArcFace embeddings
+            model_ver_id = None
+            if detected_faces:
+                model_ver = self.uow.session.query(ModelVersion).filter_by(model_name="buffalo_l", version_tag="latest").first()
+                if not model_ver:
+                    model_ver = ModelVersion(
+                        model_name="buffalo_l",
+                        version_tag="latest",
+                        dim=512,
+                        activated_at=datetime.utcnow()
+                    )
+                    self.uow.session.add(model_ver)
+                    self.uow.session.flush()
+                model_ver_id = model_ver.model_version_id
+
+            # Save faces and embeddings
+            face_records = []
+            for f in detected_faces:
+                x1, y1, x2, y2 = f.bbox
+                bbox_w = x2 - x1
+                bbox_h = y2 - y1
+
+                pose = (0.0, 0.0)
+                if hasattr(f, 'pose') and f.pose is not None and len(f.pose) >= 2:
+                    pose = (float(f.pose[0]), float(f.pose[1]))
+
+                quality_score = calculate_quality_score(image, f.bbox, pose)
+
+                embedding_id = None
+                # Filter low-quality faces (<0.3 score) -> stage in staging_items as 'uncertain_face' without embedding
+                if quality_score >= 0.3:
+                    if hasattr(f, 'embedding') and f.embedding is not None:
+                        vector_blob = f.embedding.astype(np.float32).tobytes()
+                        embedding_record = Embedding(
+                            vector=vector_blob,
+                            dim=len(f.embedding)
+                        )
+                        self.uow.session.add(embedding_record)
+                        self.uow.session.flush()
+                        embedding_id = embedding_record.embedding_id
+
+                face_record = Face(
+                    photo_id=photo.photo_id,
+                    bbox_x=float(x1),
+                    bbox_y=float(y1),
+                    bbox_w=float(bbox_w),
+                    bbox_h=float(bbox_h),
+                    detection_confidence=float(f.det_score),
+                    quality_score=float(quality_score),
+                    pose_yaw=float(pose[0]),
+                    pose_pitch=float(pose[1]),
+                    embedding_id=embedding_id,
+                    model_version_id=model_ver_id if embedding_id else None
+                )
+                self.uow.session.add(face_record)
+                self.uow.session.flush()
+                face_records.append(face_record)
+
+                if quality_score < 0.3:
+                    staging_item = StagingItem(
+                        item_type="uncertain_face",
+                        payload_json=json.dumps({
+                            "face_id": face_record.face_id,
+                            "photo_id": photo.photo_id,
+                            "bbox": [float(x1), float(y1), float(x2), float(y2)],
+                            "detection_confidence": float(f.det_score),
+                            "quality_score": float(quality_score),
+                            "pose_yaw": float(pose[0]),
+                            "pose_pitch": float(pose[1])
+                        })
+                    )
+                    self.uow.session.add(staging_item)
+
+            # Run Body detection
+            detected_bodies = []
+            if self.yolo_engine:
+                if hasattr(self.yolo_engine, "detect_bodies"):
+                    detected_bodies = self.yolo_engine.detect_bodies(image)
+
+            # Save bodies
+            body_records = []
+            bodies_for_linker = []
+            for b in detected_bodies:
+                bx1, by1, bx2, by2, bconf = b
+                bw = bx2 - bx1
+                bh = by2 - by1
+                
+                body_record = Body(
+                    photo_id=photo.photo_id,
+                    bbox_x=float(bx1),
+                    bbox_y=float(by1),
+                    bbox_w=float(bw),
+                    bbox_h=float(bh),
+                    detection_confidence=float(bconf)
+                )
+                self.uow.session.add(body_record)
+                self.uow.session.flush()
+                body_records.append(body_record)
+                
+                bodies_for_linker.append({
+                    "id": body_record.body_id,
+                    "bbox": (bx1, by1, bx2, by2)
+                })
+
+            # Link bodies to faces based on IoU
+            if face_records and bodies_for_linker:
+                faces_for_linker = []
+                for face_record, f in zip(face_records, detected_faces):
+                    faces_for_linker.append({
+                        "id": face_record.face_id,
+                        "bbox": tuple(f.bbox)
+                    })
+                
+                links = link_faces_to_bodies(faces_for_linker, bodies_for_linker, threshold=0.3)
+                for face_id, body_id in links.items():
+                    for br in body_records:
+                        if br.body_id == body_id:
+                            br.linked_face_id = face_id
+
+            # Load active subclusters and exemplar vectors
+            active_subs = load_active_subclusters_with_exemplars(self.uow.session)
+
+            # Loop through face records to assign high-quality faces
+            for face_record, f in zip(face_records, detected_faces):
+                if face_record.embedding_id is not None:
+                    assign_face_to_subclusters(
+                        self.uow,
+                        face_id=face_record.face_id,
+                        embedding=f.embedding.astype(np.float32),
+                        subclusters_with_exemplars=active_subs
+                    )
+
+            # Log events into event_log
+            self.uow.event_log.add_log(
+                event_type="photo_ingested",
+                actor="system",
+                target_type="photo",
+                target_id=photo.photo_id,
+                trigger_reason={"reason": "manual_import", "file_path": file_path},
+                after_state={
+                    "file_hash": file_hash,
+                    "faces_detected": len(detected_faces),
+                    "bodies_detected": len(detected_bodies)
+                },
+                batch_id=batch_id
+            )
+
+            self.uow.commit()
+            return photo
