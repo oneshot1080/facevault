@@ -1,14 +1,14 @@
-// OfflineFaceManager/Views/AuditLogPage.xaml.cs
+// FaceVault/Views/AuditLogPage.xaml.cs
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using OfflineFaceManager.Proto;
-using OfflineFaceManager.Services;
+using FaceVault.Proto;
+using FaceVault.Services;
 
-namespace OfflineFaceManager.Views
+namespace FaceVault.Views
 {
     public partial class AuditLogPage : Page
     {

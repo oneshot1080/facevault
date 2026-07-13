@@ -1,6 +1,6 @@
 using System.IO;
 
-namespace OfflineFaceManager.Views
+namespace FaceVault.Views
 {
     public class PhotoItemViewModel
     {

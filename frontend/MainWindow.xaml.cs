@@ -3,10 +3,10 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using OfflineFaceManager.Services;
-using OfflineFaceManager.Views;
+using FaceVault.Services;
+using FaceVault.Views;
 
-namespace OfflineFaceManager
+namespace FaceVault
 {
     public sealed partial class MainWindow : Window
     {

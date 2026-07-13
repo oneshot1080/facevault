@@ -1,11 +1,11 @@
-// OfflineFaceManager/Views/GpuTestPage.xaml.cs
+// FaceVault/Views/GpuTestPage.xaml.cs
 using System;
 using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using OfflineFaceManager.Services;
+using FaceVault.Services;
 
-namespace OfflineFaceManager.Views
+namespace FaceVault.Views
 {
     public partial class GpuTestPage : Page
     {

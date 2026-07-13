@@ -1,7 +1,7 @@
-// OfflineFaceManager/Views/StagingPage.xaml.cs
+// FaceVault/Views/StagingPage.xaml.cs
 using Microsoft.UI.Xaml.Controls;
 
-namespace OfflineFaceManager.Views
+namespace FaceVault.Views
 {
     public partial class StagingPage : Page
     {

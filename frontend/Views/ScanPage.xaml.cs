@@ -1,13 +1,13 @@
-// OfflineFaceManager/Views/ScanPage.xaml.cs
+// FaceVault/Views/ScanPage.xaml.cs
 using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using OfflineFaceManager.Services;
+using FaceVault.Services;
 
-namespace OfflineFaceManager.Views
+namespace FaceVault.Views
 {
     public partial class ScanPage : Page
     {

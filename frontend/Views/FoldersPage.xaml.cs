@@ -1,4 +1,4 @@
-// OfflineFaceManager/Views/FoldersPage.xaml.cs
+// FaceVault/Views/FoldersPage.xaml.cs
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
@@ -6,9 +6,9 @@ using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using OfflineFaceManager.Services;
+using FaceVault.Services;
 
-namespace OfflineFaceManager.Views
+namespace FaceVault.Views
 {
     public partial class FoldersPage : Page
     {

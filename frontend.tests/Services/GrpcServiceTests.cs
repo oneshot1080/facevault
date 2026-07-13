@@ -1,14 +1,14 @@
-// OfflineFaceManager.Tests/Services/GrpcServiceTests.cs
+// FaceVault.Tests/Services/GrpcServiceTests.cs
 using System;
 using System.Threading.Tasks;
 using System.Collections.Generic;
 using Xunit;
 using FluentAssertions;
 using NSubstitute;
-using OfflineFaceManager.Services;
-using OfflineFaceManager.Proto;
+using FaceVault.Services;
+using FaceVault.Proto;
 
-namespace OfflineFaceManager.Tests.Services
+namespace FaceVault.Tests.Services
 {
     public sealed class GrpcServiceTests
     {

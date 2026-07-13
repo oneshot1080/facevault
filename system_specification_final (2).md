@@ -450,11 +450,11 @@ Bất kỳ nút UI nào kích hoạt nhiều thao tác cùng lúc (ví dụ "Áp
 ### 11.1 Cấu trúc Thư mục Project
 
 ```text
-OfflineFaceManager
+FaceVault
 ├── src/
 │   ├── Frontend/                  # C# WinUI 3
-│   │   ├── OfflineFaceManager.sln
-│   │   ├── OfflineFaceManager/    # Main project
+│   │   ├── FaceVault.sln
+│   │   ├── FaceVault/    # Main project
 │   │   ├── Proto/                 # Generated C# from .proto
 │   │   └── Services/              # gRPC clients
 │   │
@@ -542,7 +542,7 @@ Ngưỡng & Tham số mặc định (đồng bộ với mục 5):
 ### 11.4 Vòng đời Ứng dụng
 
 1. **Khởi động**:
-   * Chạy `run_backend.bat` → Python khởi tạo DB, load models, start gRPC server trên Named Pipe `\\.\pipe\OfflineFaceManager`.
+   * Chạy `run_backend.bat` → Python khởi tạo DB, load models, start gRPC server trên Named Pipe `\\.\pipe\FaceVault`.
    * Chạy Frontend → thiết lập gRPC channel với retry policy.
 2. **Duy trì**:
    * **Heartbeat**: Frontend gửi ping định kỳ mỗi 8 giây đến Backend.

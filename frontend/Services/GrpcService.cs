@@ -1,11 +1,11 @@
-// OfflineFaceManager.Core/Services/GrpcService.cs
+// FaceVault.Core/Services/GrpcService.cs
 using System;
 using System.Threading.Tasks;
 using System.Collections.Generic;
 using Grpc.Net.Client;
-using OfflineFaceManager.Proto;
+using FaceVault.Proto;
 
-namespace OfflineFaceManager.Services
+namespace FaceVault.Services
 {
     public class GrpcService : IGrpcService
     {
