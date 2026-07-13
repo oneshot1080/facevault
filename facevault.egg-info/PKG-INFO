@@ -1,0 +1,5 @@
+Metadata-Version: 2.4
+Name: facevault
+Version: 1.0.0
+Summary: TUI photo organizer with face recognition for Intel Arc A370M
+Requires-Python: >=3.10
