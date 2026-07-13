@@ -1,0 +1,179 @@
+syntax = "proto3";
+
+package facevault;
+
+option csharp_namespace = "OfflineFaceManager.Proto";
+
+service PhotoManagement {
+  // Ingestion & Scanning
+  rpc IngestPhotos(IngestRequest) returns (stream ProgressUpdate);
+  rpc GetScanProgress(Empty) returns (ScanProgressResponse);
+  rpc StopScan(Empty) returns (ActionResponse);
+
+  // Staging Area management
+  rpc GetStagingItems(GetStagingRequest) returns (stream StagingItem);
+  rpc ResolveStagingItems(ResolveRequest) returns (ActionResponse);
+
+  // Core Face & Person queries and actions
+  rpc GetPersons(Empty) returns (PersonsList);
+  rpc UpdatePersonThreshold(UpdateThresholdRequest) returns (ActionResponse);
+  rpc MergePersons(MergeRequest) returns (ActionResponse);
+  rpc RenamePerson(RenameRequest) returns (ActionResponse);
+  rpc DeletePerson(DeleteRequest) returns (ActionResponse);
+  rpc CreatePerson(CreatePersonRequest) returns (ActionResponse);
+  rpc AddSample(AddSampleRequest) returns (ActionResponse);
+
+  // History & Undo
+  rpc GetEventLog(GetLogRequest) returns (stream EventLogEntry);
+  rpc Undo(UndoRequest) returns (ActionResponse);
+
+  // Dashboard & Configuration
+  rpc GetDashboard(Empty) returns (DashboardData);
+  rpc UpdateConfig(ConfigUpdateRequest) returns (ConfigResponse);
+  rpc GetConfig(Empty) returns (ConfigResponse);
+  
+  // Database Maintenance
+  rpc ResetDatabase(Empty) returns (ActionResponse);
+  rpc Ping(Empty) returns (Pong);
+}
+
+// -------------------------------------------------------------
+// Message Types
+// -------------------------------------------------------------
+
+message Empty {}
+
+message Pong {
+  string timestamp = 1;
+}
+
+message ActionResponse {
+  bool success = 1;
+  string message = 2;
+}
+
+message IngestRequest {
+  repeated string paths = 1;
+  repeated string exclude_paths = 2;
+  bool force_reprocess = 3;
+}
+
+message ProgressUpdate {
+  int32 total = 1;
+  int32 processed = 2;
+  int32 moved = 3;
+  int32 errors = 4;
+  string current_file = 5;
+  bool finished = 6;
+  string status_message = 7;
+}
+
+message ScanProgressResponse {
+  bool running = 1;
+  int32 total = 2;
+  int32 processed = 3;
+  int32 moved = 4;
+  string current_file = 5;
+}
+
+message GetStagingRequest {
+  int32 limit = 1;
+  int32 offset = 2;
+  string filter_type = 3; // 'all', 'uncertain_face', 'suggested_person_merge', 'suggested_split', 'body_hint', 'low_quality'
+}
+
+message StagingItem {
+  int32 id = 1;
+  string item_type = 2;
+  string payload_json = 3; // JSON with metrics: distances, filepaths, face scores
+  string created_at = 4;
+}
+
+message ResolveRequest {
+  repeated int32 staging_ids = 1;
+  string resolution = 2; // 'accepted', 'rejected', 'ignored'
+}
+
+message PersonsList {
+  repeated PersonItem items = 1;
+}
+
+message PersonItem {
+  int32 id = 1;
+  string name = 2;
+  int32 sample_count = 3;
+  float average_similarity = 4;
+  double custom_threshold = 5; // Optional/Nullable
+  double dynamic_threshold = 6; // Computed dynamic threshold
+  string cluster_thresholds_json = 7; // Map of cluster indices to thresholds
+}
+
+message UpdateThresholdRequest {
+  int32 person_id = 1;
+  float threshold = 2; // NULL value is represented by a negative float (e.g. -1.0 to clear)
+}
+
+message MergeRequest {
+  int32 source_person_id = 1;
+  int32 target_person_id = 2;
+}
+
+message RenameRequest {
+  int32 person_id = 1;
+  string new_name = 2;
+}
+
+message DeleteRequest {
+  int32 person_id = 1;
+  bool delete_physical_photos = 2;
+}
+
+message CreatePersonRequest {
+  string name = 1;
+  string sample_path = 2;
+}
+
+message AddSampleRequest {
+  int32 person_id = 1;
+  string sample_path = 2;
+}
+
+message GetLogRequest {
+  int32 limit = 1;
+  int32 offset = 2;
+  string filter_actor = 3; // 'all', 'system', 'user'
+}
+
+message EventLogEntry {
+  int32 event_id = 1;
+  string timestamp = 2;
+  string event_type = 3;
+  string actor = 4;
+  string target_type = 5;
+  int32 target_id = 6;
+  string before_state = 7; // JSON representation of state before mutation
+  string after_state = 8;  // JSON representation of state after mutation
+  string trigger_reason = 9; // JSON metrics/threshold info
+  string batch_id = 10;
+}
+
+message UndoRequest {
+  int32 event_id = 1;
+}
+
+message DashboardData {
+  int32 total_photos = 1;
+  int32 active_persons = 2;
+  int32 staging_items_count = 3;
+  int32 corrupt_photos = 4;
+  string db_size_bytes = 5;
+  repeated string recent_logs_summary = 6;
+}
+
+message ConfigUpdateRequest {
+  map<string, string> settings = 1;
+}
+
+message ConfigResponse {
+  map<string, string> settings = 1;
+}

@@ -72,6 +72,10 @@ namespace OfflineFaceManager.Proto {
     [global::System.CodeDom.Compiler.GeneratedCode("grpc_csharp_plugin", null)]
     static readonly grpc::Marshaller<global::OfflineFaceManager.Proto.DeleteRequest> __Marshaller_facevault_DeleteRequest = grpc::Marshallers.Create(__Helper_SerializeMessage, context => __Helper_DeserializeMessage(context, global::OfflineFaceManager.Proto.DeleteRequest.Parser));
     [global::System.CodeDom.Compiler.GeneratedCode("grpc_csharp_plugin", null)]
+    static readonly grpc::Marshaller<global::OfflineFaceManager.Proto.CreatePersonRequest> __Marshaller_facevault_CreatePersonRequest = grpc::Marshallers.Create(__Helper_SerializeMessage, context => __Helper_DeserializeMessage(context, global::OfflineFaceManager.Proto.CreatePersonRequest.Parser));
+    [global::System.CodeDom.Compiler.GeneratedCode("grpc_csharp_plugin", null)]
+    static readonly grpc::Marshaller<global::OfflineFaceManager.Proto.AddSampleRequest> __Marshaller_facevault_AddSampleRequest = grpc::Marshallers.Create(__Helper_SerializeMessage, context => __Helper_DeserializeMessage(context, global::OfflineFaceManager.Proto.AddSampleRequest.Parser));
+    [global::System.CodeDom.Compiler.GeneratedCode("grpc_csharp_plugin", null)]
     static readonly grpc::Marshaller<global::OfflineFaceManager.Proto.GetLogRequest> __Marshaller_facevault_GetLogRequest = grpc::Marshallers.Create(__Helper_SerializeMessage, context => __Helper_DeserializeMessage(context, global::OfflineFaceManager.Proto.GetLogRequest.Parser));
     [global::System.CodeDom.Compiler.GeneratedCode("grpc_csharp_plugin", null)]
     static readonly grpc::Marshaller<global::OfflineFaceManager.Proto.EventLogEntry> __Marshaller_facevault_EventLogEntry = grpc::Marshallers.Create(__Helper_SerializeMessage, context => __Helper_DeserializeMessage(context, global::OfflineFaceManager.Proto.EventLogEntry.Parser));
@@ -164,6 +168,22 @@ namespace OfflineFaceManager.Proto {
         __ServiceName,
         "DeletePerson",
         __Marshaller_facevault_DeleteRequest,
+        __Marshaller_facevault_ActionResponse);
+
+    [global::System.CodeDom.Compiler.GeneratedCode("grpc_csharp_plugin", null)]
+    static readonly grpc::Method<global::OfflineFaceManager.Proto.CreatePersonRequest, global::OfflineFaceManager.Proto.ActionResponse> __Method_CreatePerson = new grpc::Method<global::OfflineFaceManager.Proto.CreatePersonRequest, global::OfflineFaceManager.Proto.ActionResponse>(
+        grpc::MethodType.Unary,
+        __ServiceName,
+        "CreatePerson",
+        __Marshaller_facevault_CreatePersonRequest,
+        __Marshaller_facevault_ActionResponse);
+
+    [global::System.CodeDom.Compiler.GeneratedCode("grpc_csharp_plugin", null)]
+    static readonly grpc::Method<global::OfflineFaceManager.Proto.AddSampleRequest, global::OfflineFaceManager.Proto.ActionResponse> __Method_AddSample = new grpc::Method<global::OfflineFaceManager.Proto.AddSampleRequest, global::OfflineFaceManager.Proto.ActionResponse>(
+        grpc::MethodType.Unary,
+        __ServiceName,
+        "AddSample",
+        __Marshaller_facevault_AddSampleRequest,
         __Marshaller_facevault_ActionResponse);
 
     [global::System.CodeDom.Compiler.GeneratedCode("grpc_csharp_plugin", null)]
@@ -490,6 +510,46 @@ namespace OfflineFaceManager.Proto {
       public virtual grpc::AsyncUnaryCall<global::OfflineFaceManager.Proto.ActionResponse> DeletePersonAsync(global::OfflineFaceManager.Proto.DeleteRequest request, grpc::CallOptions options)
       {
         return CallInvoker.AsyncUnaryCall(__Method_DeletePerson, null, options, request);
+      }
+      [global::System.CodeDom.Compiler.GeneratedCode("grpc_csharp_plugin", null)]
+      public virtual global::OfflineFaceManager.Proto.ActionResponse CreatePerson(global::OfflineFaceManager.Proto.CreatePersonRequest request, grpc::Metadata headers = null, global::System.DateTime? deadline = null, global::System.Threading.CancellationToken cancellationToken = default(global::System.Threading.CancellationToken))
+      {
+        return CreatePerson(request, new grpc::CallOptions(headers, deadline, cancellationToken));
+      }
+      [global::System.CodeDom.Compiler.GeneratedCode("grpc_csharp_plugin", null)]
+      public virtual global::OfflineFaceManager.Proto.ActionResponse CreatePerson(global::OfflineFaceManager.Proto.CreatePersonRequest request, grpc::CallOptions options)
+      {
+        return CallInvoker.BlockingUnaryCall(__Method_CreatePerson, null, options, request);
+      }
+      [global::System.CodeDom.Compiler.GeneratedCode("grpc_csharp_plugin", null)]
+      public virtual grpc::AsyncUnaryCall<global::OfflineFaceManager.Proto.ActionResponse> CreatePersonAsync(global::OfflineFaceManager.Proto.CreatePersonRequest request, grpc::Metadata headers = null, global::System.DateTime? deadline = null, global::System.Threading.CancellationToken cancellationToken = default(global::System.Threading.CancellationToken))
+      {
+        return CreatePersonAsync(request, new grpc::CallOptions(headers, deadline, cancellationToken));
+      }
+      [global::System.CodeDom.Compiler.GeneratedCode("grpc_csharp_plugin", null)]
+      public virtual grpc::AsyncUnaryCall<global::OfflineFaceManager.Proto.ActionResponse> CreatePersonAsync(global::OfflineFaceManager.Proto.CreatePersonRequest request, grpc::CallOptions options)
+      {
+        return CallInvoker.AsyncUnaryCall(__Method_CreatePerson, null, options, request);
+      }
+      [global::System.CodeDom.Compiler.GeneratedCode("grpc_csharp_plugin", null)]
+      public virtual global::OfflineFaceManager.Proto.ActionResponse AddSample(global::OfflineFaceManager.Proto.AddSampleRequest request, grpc::Metadata headers = null, global::System.DateTime? deadline = null, global::System.Threading.CancellationToken cancellationToken = default(global::System.Threading.CancellationToken))
+      {
+        return AddSample(request, new grpc::CallOptions(headers, deadline, cancellationToken));
+      }
+      [global::System.CodeDom.Compiler.GeneratedCode("grpc_csharp_plugin", null)]
+      public virtual global::OfflineFaceManager.Proto.ActionResponse AddSample(global::OfflineFaceManager.Proto.AddSampleRequest request, grpc::CallOptions options)
+      {
+        return CallInvoker.BlockingUnaryCall(__Method_AddSample, null, options, request);
+      }
+      [global::System.CodeDom.Compiler.GeneratedCode("grpc_csharp_plugin", null)]
+      public virtual grpc::AsyncUnaryCall<global::OfflineFaceManager.Proto.ActionResponse> AddSampleAsync(global::OfflineFaceManager.Proto.AddSampleRequest request, grpc::Metadata headers = null, global::System.DateTime? deadline = null, global::System.Threading.CancellationToken cancellationToken = default(global::System.Threading.CancellationToken))
+      {
+        return AddSampleAsync(request, new grpc::CallOptions(headers, deadline, cancellationToken));
+      }
+      [global::System.CodeDom.Compiler.GeneratedCode("grpc_csharp_plugin", null)]
+      public virtual grpc::AsyncUnaryCall<global::OfflineFaceManager.Proto.ActionResponse> AddSampleAsync(global::OfflineFaceManager.Proto.AddSampleRequest request, grpc::CallOptions options)
+      {
+        return CallInvoker.AsyncUnaryCall(__Method_AddSample, null, options, request);
       }
       /// <summary>
       /// History &amp; Undo

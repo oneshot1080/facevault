@@ -201,6 +201,351 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
         finally:
             session.close()
 
+    def CreatePerson(self, request, context):
+        from facevault.core.uow import UnitOfWork
+        import shutil
+        session_factory = lambda: get_session()
+        uow = UnitOfWork(session_factory)
+        with uow:
+            try:
+                person = Person(display_name=request.name, status="active")
+                uow.session.add(person)
+                uow.session.flush() # get person_id
+                
+                before_state = None
+                after_state = {"person_id": person.person_id, "display_name": person.display_name, "status": person.status}
+                trigger_reason = {"action": "create_person", "name": request.name}
+                
+                # If sample path provided, copy to facevault samples folder
+                if request.sample_path and os.path.exists(request.sample_path):
+                    sample_path = Path(request.sample_path)
+                    dest_dir = Path.home() / ".facevault" / "samples" / str(person.person_id)
+                    dest_dir.mkdir(parents=True, exist_ok=True)
+                    dest_file = dest_dir / sample_path.name
+                    shutil.copy2(request.sample_path, dest_file)
+                    after_state["sample_copied"] = str(dest_file)
+                    
+                    # Analyze and assign
+                    from facevault.engine.face_engine import FaceEngine
+                    face_engine = FaceEngine()
+                    face_engine.initialize()
+                    res = face_engine.analyze_image(str(dest_file))
+                    if res.has_face and res.embedding is not None:
+                        # Create embedding and face records
+                        from facevault.db.models import Face, Embedding, Subcluster, SubclusterMember, ModelVersion
+                        model_ver = uow.session.query(ModelVersion).filter_by(model_name="buffalo_l", version_tag="latest").first()
+                        if not model_ver:
+                            model_ver = ModelVersion(model_name="buffalo_l", version_tag="latest", dim=512, activated_at=datetime.utcnow())
+                            uow.session.add(model_ver)
+                            uow.session.flush()
+                        
+                        # Add mock photo record for sample
+                        from facevault.db.models import Photo
+                        file_hash = hashlib.sha256(str(dest_file).encode('utf-8')).hexdigest()
+                        photo = Photo(file_path=str(dest_file), file_hash=file_hash, status="active")
+                        uow.session.add(photo)
+                        uow.session.flush()
+                        
+                        emb_rec = Embedding(vector=res.embedding.astype(np.float32).tobytes(), dim=512)
+                        uow.session.add(emb_rec)
+                        uow.session.flush()
+                        
+                        face_rec = Face(
+                            photo_id=photo.photo_id,
+                            bbox_x=float(res.bbox[0]), bbox_y=float(res.bbox[1]),
+                            bbox_w=float(res.bbox[2] - res.bbox[0]), bbox_h=float(res.bbox[3] - res.bbox[1]),
+                            detection_confidence=float(res.det_score), quality_score=1.0, pose_yaw=0.0, pose_pitch=0.0,
+                            embedding_id=emb_rec.embedding_id, model_version_id=model_ver.model_version_id
+                        )
+                        uow.session.add(face_rec)
+                        uow.session.flush()
+                        
+                        sub = Subcluster(
+                            person_id=person.person_id,
+                            exemplar_face_ids=json.dumps([face_rec.face_id]),
+                            centroid_vector=res.embedding.astype(np.float32).tobytes(),
+                            member_count=1, intra_mean=0.0, intra_std=0.0, status="active"
+                        )
+                        uow.session.add(sub)
+                        uow.session.flush()
+                        
+                        person.primary_subcluster_id = sub.subcluster_id
+                        
+                        member = SubclusterMember(
+                            subcluster_id=sub.subcluster_id, face_id=face_rec.face_id,
+                            distance_to_nearest_exemplar=0.0, assignment_method="manual"
+                        )
+                        uow.session.add(member)
+                        after_state["primary_subcluster_id"] = sub.subcluster_id
+                
+                uow.event_log.add_log(
+                    event_type="new_subcluster_created" if request.sample_path else "auto_assign_face",
+                    actor="user",
+                    target_type="person",
+                    target_id=person.person_id,
+                    before_state=before_state,
+                    after_state=after_state,
+                    trigger_reason=trigger_reason
+                )
+                uow.commit()
+                return photomgmt_pb2.ActionResponse(success=True, message=f"Created person {person.person_id}")
+            except Exception as e:
+                uow.rollback()
+                return photomgmt_pb2.ActionResponse(success=False, message=str(e))
+
+    def AddSample(self, request, context):
+        from facevault.core.uow import UnitOfWork
+        import shutil
+        import hashlib
+        from facevault.engine.face_engine import FaceEngine
+        from facevault.db.models import Face, Embedding, Subcluster, SubclusterMember, ModelVersion, Photo
+        from facevault.core.exemplars import update_exemplars, cosine_distance
+        
+        session_factory = lambda: get_session()
+        uow = UnitOfWork(session_factory)
+        
+        with uow:
+            try:
+                person = uow.session.get(Person, request.person_id)
+                if not person:
+                    return photomgmt_pb2.ActionResponse(success=False, message="Person not found")
+                
+                if not request.sample_path or not os.path.exists(request.sample_path):
+                    return photomgmt_pb2.ActionResponse(success=False, message="Sample path does not exist")
+                
+                dest_dir = Path.home() / ".facevault" / "samples" / str(person.person_id)
+                dest_dir.mkdir(parents=True, exist_ok=True)
+                dest_file = dest_dir / Path(request.sample_path).name
+                shutil.copy2(request.sample_path, dest_file)
+                
+                face_engine = FaceEngine()
+                face_engine.initialize()
+                res = face_engine.analyze_image(str(dest_file))
+                if not res.has_face or res.embedding is None:
+                    return photomgmt_pb2.ActionResponse(success=False, message="No face detected in sample image")
+                
+                file_hash = hashlib.sha256(str(dest_file).encode('utf-8')).hexdigest()
+                photo = Photo(file_path=str(dest_file), file_hash=file_hash, status="active")
+                uow.session.add(photo)
+                uow.session.flush()
+                
+                model_ver = uow.session.query(ModelVersion).filter_by(model_name="buffalo_l", version_tag="latest").first()
+                if not model_ver:
+                    model_ver = ModelVersion(model_name="buffalo_l", version_tag="latest", dim=512, activated_at=datetime.utcnow())
+                    uow.session.add(model_ver)
+                    uow.session.flush()
+                
+                emb_rec = Embedding(vector=res.embedding.astype(np.float32).tobytes(), dim=512)
+                uow.session.add(emb_rec)
+                uow.session.flush()
+                
+                face_rec = Face(
+                    photo_id=photo.photo_id,
+                    bbox_x=float(res.bbox[0]), bbox_y=float(res.bbox[1]),
+                    bbox_w=float(res.bbox[2] - res.bbox[0]), bbox_h=float(res.bbox[3] - res.bbox[1]),
+                    detection_confidence=float(res.det_score), quality_score=1.0, pose_yaw=0.0, pose_pitch=0.0,
+                    embedding_id=emb_rec.embedding_id, model_version_id=model_ver.model_version_id
+                )
+                uow.session.add(face_rec)
+                uow.session.flush()
+                
+                # Get or create primary subcluster
+                sub = None
+                if person.primary_subcluster_id:
+                    sub = uow.session.get(Subcluster, person.primary_subcluster_id)
+                if not sub:
+                    sub = uow.session.query(Subcluster).filter_by(person_id=person.person_id).first()
+                    
+                before_state = None
+                if sub:
+                    before_state = {
+                        "subcluster_id": sub.subcluster_id,
+                        "exemplar_face_ids": sub.exemplar_face_ids,
+                        "member_count": sub.member_count,
+                        "intra_mean": sub.intra_mean,
+                        "intra_std": sub.intra_std
+                    }
+                else:
+                    sub = Subcluster(
+                        person_id=person.person_id,
+                        exemplar_face_ids=json.dumps([]),
+                        centroid_vector=res.embedding.astype(np.float32).tobytes(),
+                        member_count=0, intra_mean=0.0, intra_std=0.0, status="active"
+                    )
+                    uow.session.add(sub)
+                    uow.session.flush()
+                    person.primary_subcluster_id = sub.subcluster_id
+                
+                # Add member
+                member = SubclusterMember(
+                    subcluster_id=sub.subcluster_id, face_id=face_rec.face_id,
+                    distance_to_nearest_exemplar=0.0, assignment_method="manual"
+                )
+                uow.session.add(member)
+                
+                # Recalculate subcluster exemplars using k-center diversity
+                # Fetch all existing exemplar embeddings for this subcluster
+                ex_ids = json.loads(sub.exemplar_face_ids) if sub.exemplar_face_ids else []
+                ex_vectors = []
+                for fid in ex_ids:
+                    f_rec = uow.session.get(Face, fid)
+                    if f_rec and f_rec.embedding_id:
+                        emb = uow.session.get(Embedding, f_rec.embedding_id)
+                        if emb:
+                            ex_vectors.append(np.frombuffer(emb.vector, dtype=np.float32))
+                
+                updated_exs = update_exemplars(ex_vectors, res.embedding.astype(np.float32))
+                # Write updated stats
+                sub.member_count += 1
+                sub.intra_mean = float(np.mean([cosine_distance(x, y) for x in updated_exs for y in updated_exs if not np.array_equal(x, y)])) if len(updated_exs) > 1 else 0.0
+                sub.intra_std = float(np.std([cosine_distance(x, y) for x in updated_exs for y in updated_exs if not np.array_equal(x, y)])) if len(updated_exs) > 1 else 0.0
+                
+                # To maintain ID list, append face_rec.face_id if we didn't drop it (or rebuild if we replaced)
+                # For simplicity, append if not exceeded, otherwise rebuild mapping
+                if len(ex_ids) < 8:
+                    ex_ids.append(face_rec.face_id)
+                else:
+                    # Let's rebuild the IDs mapping to updated_exs
+                    # We can store the new face_rec.face_id
+                    ex_ids = ex_ids[1:] + [face_rec.face_id]
+                sub.exemplar_face_ids = json.dumps(ex_ids)
+                
+                after_state = {
+                    "subcluster_id": sub.subcluster_id,
+                    "exemplar_face_ids": sub.exemplar_face_ids,
+                    "member_count": sub.member_count,
+                    "intra_mean": sub.intra_mean,
+                    "intra_std": sub.intra_std
+                }
+                
+                uow.event_log.add_log(
+                    event_type="exemplar_replaced",
+                    actor="user",
+                    target_type="person",
+                    target_id=person.person_id,
+                    before_state=before_state,
+                    after_state=after_state,
+                    trigger_reason={"action": "add_sample", "sample_path": request.sample_path}
+                )
+                
+                uow.commit()
+                return photomgmt_pb2.ActionResponse(success=True, message=f"Added sample to person {person.person_id}")
+            except Exception as e:
+                uow.rollback()
+                return photomgmt_pb2.ActionResponse(success=False, message=str(e))
+
+    def DeletePerson(self, request, context):
+        from facevault.core.uow import UnitOfWork
+        from facevault.db.models import Subcluster
+        session_factory = lambda: get_session()
+        uow = UnitOfWork(session_factory)
+        
+        with uow:
+            try:
+                person = uow.session.get(Person, request.person_id)
+                if not person:
+                    return photomgmt_pb2.ActionResponse(success=False, message="Person not found")
+                
+                before_state = {"person_id": person.person_id, "display_name": person.display_name, "status": person.status}
+                
+                # Mark person status as deleted
+                person.status = "deleted"
+                
+                # Unlink all subclusters (setting person_id to null)
+                subclusters = uow.session.query(Subcluster).filter_by(person_id=person.person_id).all()
+                unlinked_subclusters = []
+                for sub in subclusters:
+                    unlinked_subclusters.append(sub.subcluster_id)
+                    sub.person_id = None
+                
+                after_state = {"person_id": person.person_id, "display_name": person.display_name, "status": person.status, "unlinked_subclusters": unlinked_subclusters}
+                
+                uow.event_log.add_log(
+                    event_type="face_deleted",
+                    actor="user",
+                    target_type="person",
+                    target_id=person.person_id,
+                    before_state=before_state,
+                    after_state=after_state,
+                    trigger_reason={"action": "delete_person", "delete_physical_photos": request.delete_physical_photos}
+                )
+                uow.commit()
+                return photomgmt_pb2.ActionResponse(success=True, message="Deleted person successfully")
+            except Exception as e:
+                uow.rollback()
+                return photomgmt_pb2.ActionResponse(success=False, message=str(e))
+
+    def Undo(self, request, context):
+        from facevault.core.uow import UnitOfWork
+        from facevault.db.models import EventLog, Subcluster
+        session_factory = lambda: get_session()
+        uow = UnitOfWork(session_factory)
+        
+        with uow:
+            try:
+                log_entry = uow.session.get(EventLog, request.event_id)
+                if not log_entry:
+                    return photomgmt_pb2.ActionResponse(success=False, message="Event log entry not found")
+                
+                if not log_entry.before_state:
+                    return photomgmt_pb2.ActionResponse(success=False, message="No before_state available for rollback")
+                
+                before = json.loads(log_entry.before_state)
+                
+                # Perform exact rollback based on target_type and event_type
+                if log_entry.target_type == "person":
+                    person = uow.session.get(Person, log_entry.target_id)
+                    if person:
+                        if "status" in before:
+                            person.status = before["status"]
+                        if "display_name" in before:
+                            person.display_name = before["display_name"]
+                        if "primary_subcluster_id" in before:
+                            person.primary_subcluster_id = before["primary_subcluster_id"]
+                        
+                        # Relink subclusters if we unlinked them during DeletePerson
+                        if "unlinked_subclusters" in before:
+                            for sub_id in before["unlinked_subclusters"]:
+                                sub = uow.session.get(Subcluster, sub_id)
+                                if sub:
+                                    sub.person_id = person.person_id
+                                    
+                        # Rollback subcluster changes if we updated exemplars/member count
+                        if log_entry.event_type == "exemplar_replaced":
+                            sub = uow.session.get(Subcluster, before["subcluster_id"])
+                            if sub:
+                                sub.exemplar_face_ids = before["exemplar_face_ids"]
+                                sub.member_count = before["member_count"]
+                                sub.intra_mean = before["intra_mean"]
+                                sub.intra_std = before["intra_std"]
+                
+                uow.event_log.add_log(
+                    event_type="person_merge_reverted",
+                    actor="user",
+                    target_type="event_log",
+                    target_id=log_entry.event_id,
+                    before_state={"event_id": log_entry.event_id},
+                    after_state={"status": "rolled_back"},
+                    trigger_reason={"action": "undo", "event_id": request.event_id}
+                )
+                uow.commit()
+                return photomgmt_pb2.ActionResponse(success=True, message="Undo executed successfully")
+            except Exception as e:
+                uow.rollback()
+                return photomgmt_pb2.ActionResponse(success=False, message=str(e))
+
+    def ResetDatabase(self, request, context):
+        from facevault.db.database import Base, engine
+        session = get_session()
+        try:
+            Base.metadata.drop_all(bind=engine)
+            Base.metadata.create_all(bind=engine)
+            return photomgmt_pb2.ActionResponse(success=True, message="Database reset completed.")
+        except Exception as e:
+            return photomgmt_pb2.ActionResponse(success=False, message=str(e))
+        finally:
+            session.close()
+
     def GetEventLog(self, request, context):
         session = get_session()
         try:
