@@ -58,18 +58,18 @@
                         <Grid ColumnSpacing="16">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="2*"/>
                                 <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
 
                             <CheckBox Grid.Column="0" VerticalAlignment="Center" IsChecked="{x:Bind IsSelected, Mode=TwoWay}" Checked="MergeCheckBox_Changed" Unchecked="MergeCheckBox_Changed"/>
 
-                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="8">
-                                <TextBox Text="{x:Bind Name, Mode=TwoWay}" LostFocus="RenameTextBox_LostFocus" KeyDown="RenameTextBox_KeyDown" Width="250" Background="#12121C" Foreground="White" BorderThickness="1" BorderBrush="{ThemeResource BorderBrush}" CornerRadius="4"/>
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4">
+                                <TextBox Text="{x:Bind Name, Mode=TwoWay}" LostFocus="RenameTextBox_LostFocus" KeyDown="RenameTextBox_KeyDown" HorizontalAlignment="Stretch" Background="#12121C" Foreground="White" BorderThickness="1" BorderBrush="{ThemeResource BorderBrush}" CornerRadius="4"/>
                                 <TextBlock Text="{x:Bind DisplayText}" Foreground="{ThemeResource TextSecondaryBrush}" FontSize="12"/>
                             </StackPanel>
 
-                            <TextBlock Grid.Column="2" VerticalAlignment="Center" HorizontalAlignment="Right" Text="Active" Foreground="#10B981" FontSize="12" FontWeight="SemiBold"/>
+                            <TextBlock Grid.Column="2" VerticalAlignment="Center" HorizontalAlignment="Right" Text="Active" Foreground="#10B981" FontSize="12" FontWeight="SemiBold" Margin="8,0,0,0"/>
                         </Grid>
                     </Border>
                 </DataTemplate>
