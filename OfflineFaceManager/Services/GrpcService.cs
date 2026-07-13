@@ -87,5 +87,49 @@ namespace OfflineFaceManager.Services
             }
             return await _client.UpdateConfigAsync(request);
         }
+
+        public async Task<ActionResponse> CreatePersonAsync(string name, string samplePath)
+        {
+            var request = new CreatePersonRequest { Name = name, SamplePath = samplePath ?? "" };
+            return await _client.CreatePersonAsync(request);
+        }
+
+        public async Task<ActionResponse> AddSampleAsync(int personId, string samplePath)
+        {
+            var request = new AddSampleRequest { PersonId = personId, SamplePath = samplePath };
+            return await _client.AddSampleAsync(request);
+        }
+
+        public async Task<ActionResponse> DeletePersonAsync(int personId)
+        {
+            // By default, let's keep physical photos unless requested (or just pass false for safety).
+            var request = new DeleteRequest { PersonId = personId, DeletePhysicalPhotos = false };
+            return await _client.DeletePersonAsync(request);
+        }
+
+        public async Task<ActionResponse> UndoAsync(int eventId)
+        {
+            var request = new UndoRequest { EventId = eventId };
+            return await _client.UndoAsync(request);
+        }
+
+        public async Task<ActionResponse> ResetDatabaseAsync()
+        {
+            return await _client.ResetDatabaseAsync(new Empty());
+        }
+
+        public async IAsyncEnumerable<ProgressUpdate> IngestPhotosAsync(List<string> paths)
+        {
+            var request = new IngestRequest();
+            foreach (var path in paths)
+            {
+                request.Paths.Add(path);
+            }
+            using var call = _client.IngestPhotos(request);
+            while (await call.ResponseStream.MoveNext(default))
+            {
+                yield return call.ResponseStream.Current;
+            }
+        }
     }
 }

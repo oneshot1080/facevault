@@ -28,6 +28,7 @@
             <TextBox x:Name="TargetTypeFilterBox" PlaceholderText="Filter by target type..." Width="220" 
                       TextChanged="TargetTypeFilterBox_TextChanged" Background="#1A1A2E" Foreground="White" BorderBrush="{ThemeResource BorderBrush}"/>
             <Button x:Name="RefreshButton" Content="Refresh" Click="RefreshButton_Click" Background="{ThemeResource NavActiveBrush}" Foreground="{ThemeResource AccentLightPurpleBrush}" BorderBrush="{ThemeResource BorderBrush}"/>
+            <Button x:Name="UndoButton" Content="↩ Undo Selected" Click="UndoButton_Click" Background="{ThemeResource AccentPurpleBrush}" Foreground="White" BorderBrush="Transparent"/>
             <TextBlock x:Name="StatusText" VerticalAlignment="Center" Foreground="{ThemeResource TextSecondaryBrush}"/>
         </StackPanel>
 

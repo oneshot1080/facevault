@@ -18,5 +18,11 @@ namespace OfflineFaceManager.Services
         IAsyncEnumerable<EventLogEntry> GetEventLogAsync(string filterActor);
         Task<ConfigResponse> GetConfigAsync();
         Task<ConfigResponse> UpdateConfigAsync(Dictionary<string, string> settings);
+        Task<ActionResponse> CreatePersonAsync(string name, string samplePath);
+        Task<ActionResponse> AddSampleAsync(int personId, string samplePath);
+        Task<ActionResponse> DeletePersonAsync(int personId);
+        Task<ActionResponse> UndoAsync(int eventId);
+        Task<ActionResponse> ResetDatabaseAsync();
+        IAsyncEnumerable<ProgressUpdate> IngestPhotosAsync(List<string> paths);
     }
 }

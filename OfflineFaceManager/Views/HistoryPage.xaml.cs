@@ -88,5 +88,34 @@ namespace OfflineFaceManager.Views
         {
             await LoadHistoryAsync();
         }
+
+        private async void UndoButton_Click(object sender, RoutedEventArgs e)
+        {
+            var selected = HistoryListView.SelectedItem as EventLogEntry;
+            if (selected == null)
+            {
+                StatusText.Text = "Please select an event to undo.";
+                return;
+            }
+
+            try
+            {
+                StatusText.Text = $"Undoing event ID {selected.EventId}...";
+                var response = await _grpcService.UndoAsync(selected.EventId);
+                if (response.Success)
+                {
+                    StatusText.Text = $"Successfully undid event ID {selected.EventId}.";
+                    await LoadHistoryAsync();
+                }
+                else
+                {
+                    StatusText.Text = $"Undo failed: {response.Message}";
+                }
+            }
+            catch (Exception ex)
+            {
+                StatusText.Text = $"Error: {ex.Message}";
+            }
+        }
     }
 }

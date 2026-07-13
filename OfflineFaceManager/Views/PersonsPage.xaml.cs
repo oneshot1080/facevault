@@ -61,6 +61,287 @@ namespace OfflineFaceManager.Views
         private async void PersonsPage_Loaded(object sender, RoutedEventArgs e)
         {
             await LoadPersonsAsync();
+            await LoadConsoleLogsAsync();
+        }
+
+        private async Task LoadConsoleLogsAsync()
+        {
+            try
+            {
+                var logs = _grpcService.GetEventLogAsync("all");
+                var list = new List<string>();
+                await foreach (var log in logs)
+                {
+                    list.Add($"[{log.Timestamp}] {log.Actor.ToUpper()}: {log.EventType} (Target: {log.TargetType} ID: {log.TargetId}) - {log.TriggerReason}");
+                }
+                ConsoleLogBox.Text = string.Join(Environment.NewLine, list);
+            }
+            catch (Exception ex)
+            {
+                ConsoleLogBox.Text = $"Failed to load console logs: {ex.Message}";
+            }
+        }
+
+        private void LogToConsole(string message)
+        {
+            var timestamp = DateTime.Now.ToString("yyyy-MM-ddTHH:mm:ss");
+            ConsoleLogBox.Text = $"[{timestamp}] SYSTEM: {message}{Environment.NewLine}{ConsoleLogBox.Text}";
+        }
+
+        private async void PersonsListView_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            var selected = PersonsListView.SelectedItem as PersonViewModel;
+            DeletePersonButton.IsEnabled = (selected != null);
+            AddSampleButton.IsEnabled = (selected != null);
+
+            var details = new ObservableCollection<string>();
+            if (selected != null)
+            {
+                details.Add($"Selected Person: {selected.Name} (ID: {selected.Id})");
+                details.Add($"Status: Active");
+                details.Add($"Sample Count: {selected.SampleCount}");
+                details.Add($"Dynamic Threshold: {selected.DynamicThreshold:F4}");
+                
+                if (!string.IsNullOrEmpty(selected.Item.ClusterThresholdsJson))
+                {
+                    details.Add($"Cluster Thresholds Map: {selected.Item.ClusterThresholdsJson}");
+                }
+                
+                try
+                {
+                    var logStream = _grpcService.GetEventLogAsync("all");
+                    await foreach (var log in logStream)
+                    {
+                        if (log.TargetId == selected.Id && log.TargetType == "person")
+                        {
+                            details.Add($"Log [{log.Timestamp}]: {log.EventType} - {log.TriggerReason}");
+                        }
+                    }
+                }
+                catch (Exception) { }
+            }
+            else
+            {
+                details.Add("No person selected.");
+            }
+            PersonDetailsListView.ItemsSource = details;
+        }
+
+        private async void AddPersonButton_Click(object sender, RoutedEventArgs e)
+        {
+            var nameInput = new TextBox { PlaceholderText = "Enter person name...", Margin = new Thickness(0, 0, 0, 12) };
+            var pathInput = new TextBox { PlaceholderText = "Optional sample path...", Margin = new Thickness(0, 0, 0, 8), Width = 300 };
+            var browseBtn = new Button { Content = "📁 Browse" };
+            
+            var pathPanel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            pathPanel.Children.Add(pathInput);
+            pathPanel.Children.Add(browseBtn);
+
+            browseBtn.Click += async (s, ev) =>
+            {
+                var picker = new Windows.Storage.Pickers.FileOpenPicker();
+                var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(App.MainWindow);
+                WinRT.Interop.InitializeWithWindow.Initialize(picker, hwnd);
+                picker.ViewMode = Windows.Storage.Pickers.PickerViewMode.Thumbnail;
+                picker.SuggestedStartLocation = Windows.Storage.Pickers.PickerLocationId.PicturesLibrary;
+                picker.FileTypeFilter.Add(".jpg");
+                picker.FileTypeFilter.Add(".jpeg");
+                picker.FileTypeFilter.Add(".png");
+
+                var file = await picker.PickSingleFileAsync();
+                if (file != null)
+                {
+                    pathInput.Text = file.Path;
+                }
+            };
+
+            var contentPanel = new StackPanel();
+            contentPanel.Children.Add(new TextBlock { Text = "Name", Margin = new Thickness(0, 0, 0, 4) });
+            contentPanel.Children.Add(nameInput);
+            contentPanel.Children.Add(new TextBlock { Text = "Sample Image Path (Optional)", Margin = new Thickness(0, 0, 0, 4) });
+            contentPanel.Children.Add(pathPanel);
+
+            var dialog = new ContentDialog
+            {
+                Title = "Add New Person",
+                Content = contentPanel,
+                PrimaryButtonText = "Create",
+                CloseButtonText = "Cancel",
+                DefaultButton = ContentDialogButton.Primary,
+                XamlRoot = this.XamlRoot
+            };
+
+            var result = await dialog.ShowAsync();
+            if (result == ContentDialogResult.Primary)
+            {
+                string name = nameInput.Text.Trim();
+                string samplePath = pathInput.Text.Trim();
+                if (!string.IsNullOrEmpty(name))
+                {
+                    try
+                    {
+                        LogToConsole($"Creating person '{name}'...");
+                        var response = await _grpcService.CreatePersonAsync(name, samplePath);
+                        if (response.Success)
+                        {
+                            LogToConsole($"Successfully created person: {name}");
+                            await LoadPersonsAsync();
+                            await LoadConsoleLogsAsync();
+                        }
+                        else
+                        {
+                            LogToConsole($"Failed to create person: {response.Message}");
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        LogToConsole($"Error: {ex.Message}");
+                    }
+                }
+            }
+        }
+
+        private async void DeletePersonButton_Click(object sender, RoutedEventArgs e)
+        {
+            var selected = PersonsListView.SelectedItem as PersonViewModel;
+            if (selected == null) return;
+
+            var dialog = new ContentDialog
+            {
+                Title = "Delete Person",
+                Content = $"Are you sure you want to delete {selected.Name}?",
+                PrimaryButtonText = "Delete",
+                CloseButtonText = "Cancel",
+                DefaultButton = ContentDialogButton.Close,
+                XamlRoot = this.XamlRoot
+            };
+
+            var result = await dialog.ShowAsync();
+            if (result == ContentDialogResult.Primary)
+            {
+                try
+                {
+                    LogToConsole($"Deleting person ID {selected.Id} ({selected.Name})...");
+                    var response = await _grpcService.DeletePersonAsync(selected.Id);
+                    if (response.Success)
+                    {
+                        LogToConsole($"Successfully deleted person ID {selected.Id}");
+                        await LoadPersonsAsync();
+                        await LoadConsoleLogsAsync();
+                    }
+                    else
+                    {
+                        LogToConsole($"Failed to delete person: {response.Message}");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    LogToConsole($"Error: {ex.Message}");
+                }
+            }
+        }
+
+        private async void AddSampleButton_Click(object sender, RoutedEventArgs e)
+        {
+            var selected = PersonsListView.SelectedItem as PersonViewModel;
+            if (selected == null) return;
+
+            var pathInput = new TextBox { PlaceholderText = "Select sample image path...", Margin = new Thickness(0, 0, 0, 8), Width = 300 };
+            var browseBtn = new Button { Content = "📁 Browse" };
+            
+            var pathPanel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            pathPanel.Children.Add(pathInput);
+            pathPanel.Children.Add(browseBtn);
+
+            browseBtn.Click += async (s, ev) =>
+            {
+                var picker = new Windows.Storage.Pickers.FileOpenPicker();
+                var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(App.MainWindow);
+                WinRT.Interop.InitializeWithWindow.Initialize(picker, hwnd);
+                picker.ViewMode = Windows.Storage.Pickers.PickerViewMode.Thumbnail;
+                picker.SuggestedStartLocation = Windows.Storage.Pickers.PickerLocationId.PicturesLibrary;
+                picker.FileTypeFilter.Add(".jpg");
+                picker.FileTypeFilter.Add(".jpeg");
+                picker.FileTypeFilter.Add(".png");
+
+                var file = await picker.PickSingleFileAsync();
+                if (file != null)
+                {
+                    pathInput.Text = file.Path;
+                }
+            };
+
+            var contentPanel = new StackPanel();
+            contentPanel.Children.Add(new TextBlock { Text = $"Add new sample photo for {selected.Name}", Margin = new Thickness(0, 0, 0, 8) });
+            contentPanel.Children.Add(pathPanel);
+
+            var dialog = new ContentDialog
+            {
+                Title = "Add Sample Image",
+                Content = contentPanel,
+                PrimaryButtonText = "Add",
+                CloseButtonText = "Cancel",
+                DefaultButton = ContentDialogButton.Primary,
+                XamlRoot = this.XamlRoot
+            };
+
+            var result = await dialog.ShowAsync();
+            if (result == ContentDialogResult.Primary)
+            {
+                string samplePath = pathInput.Text.Trim();
+                if (!string.IsNullOrEmpty(samplePath))
+                {
+                    try
+                    {
+                        LogToConsole($"Adding sample to person ID {selected.Id}...");
+                        var response = await _grpcService.AddSampleAsync(selected.Id, samplePath);
+                        if (response.Success)
+                        {
+                            LogToConsole($"Successfully added sample photo to person ID {selected.Id}");
+                            await LoadPersonsAsync();
+                            await LoadConsoleLogsAsync();
+                        }
+                        else
+                        {
+                            LogToConsole($"Failed to add sample: {response.Message}");
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        LogToConsole($"Error: {ex.Message}");
+                    }
+                }
+            }
+        }
+
+        private async void SyncFoldersButton_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                var picker = new Windows.Storage.Pickers.FolderPicker();
+                var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(App.MainWindow);
+                WinRT.Interop.InitializeWithWindow.Initialize(picker, hwnd);
+                picker.SuggestedStartLocation = Windows.Storage.Pickers.PickerLocationId.Downloads;
+                picker.FileTypeFilter.Add("*");
+
+                var folder = await picker.PickSingleFolderAsync();
+                if (folder != null)
+                {
+                    LogToConsole($"Starting sync for folder: {folder.Path}...");
+                    var stream = _grpcService.IngestPhotosAsync(new List<string> { folder.Path });
+                    await foreach (var progress in stream)
+                    {
+                        LogToConsole($"Sync progress: {progress.Processed}/{progress.Total} processed. Current file: {progress.CurrentFile}. {progress.StatusMessage}");
+                    }
+                    LogToConsole("Sync folders completed successfully!");
+                    await LoadPersonsAsync();
+                    await LoadConsoleLogsAsync();
+                }
+            }
+            catch (Exception ex)
+            {
+                LogToConsole($"Sync folders error: {ex.Message}");
+            }
         }
 
         private async Task LoadPersonsAsync()
@@ -143,6 +424,7 @@ namespace OfflineFaceManager.Views
                     vm.Name = newName;
                     StatusText.Text = $"Successfully renamed to {newName}";
                     StatusText.Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(255, 16, 185, 129));
+                    await LoadConsoleLogsAsync();
                 }
                 else
                 {
@@ -176,6 +458,7 @@ namespace OfflineFaceManager.Views
                     StatusText.Text = $"Merged {source.Name} -> {target.Name} successfully.";
                     StatusText.Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(255, 16, 185, 129));
                     await LoadPersonsAsync();
+                    await LoadConsoleLogsAsync();
                 }
                 else
                 {
