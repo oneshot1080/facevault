@@ -26,6 +26,15 @@ namespace OfflineFaceManager
                     case "Staging":
                         ContentFrame.Navigate(typeof(StagingPage));
                         break;
+                    case "Persons":
+                        ContentFrame.Navigate(typeof(PersonsPage));
+                        break;
+                    case "History":
+                        ContentFrame.Navigate(typeof(HistoryPage));
+                        break;
+                    case "Settings":
+                        ContentFrame.Navigate(typeof(SettingsPage));
+                        break;
                 }
             }
         }

@@ -11,5 +11,12 @@ namespace OfflineFaceManager.Services
         Task<DashboardData> GetDashboardAsync();
         IAsyncEnumerable<StagingItem> GetStagingItemsAsync(string filterType);
         Task<ActionResponse> ResolveStagingItemAsync(int stagingId, string resolution);
+
+        Task<PersonsList> GetPersonsAsync();
+        Task<ActionResponse> RenamePersonAsync(int id, string newName);
+        Task<ActionResponse> MergePersonsAsync(int sourceId, int targetId);
+        IAsyncEnumerable<EventLogEntry> GetEventLogAsync(string filterActor);
+        Task<ConfigResponse> GetConfigAsync();
+        Task<ConfigResponse> UpdateConfigAsync(Dictionary<string, string> settings);
     }
 }

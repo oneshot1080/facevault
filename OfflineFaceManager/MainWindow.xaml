@@ -10,6 +10,9 @@
             <NavigationView.MenuItems>
                 <NavigationViewItem Content="Dashboard" Tag="Dashboard" Icon="Home" />
                 <NavigationViewItem Content="Staging Area" Tag="Staging" Icon="People" />
+                <NavigationViewItem Content="Identity Manager" Tag="Persons" Icon="Contact" />
+                <NavigationViewItem Content="Event Logs" Tag="History" Icon="Document" />
+                <NavigationViewItem Content="Settings" Tag="Settings" Icon="Setting" />
             </NavigationView.MenuItems>
             <Frame x:Name="ContentFrame" Margin="12"/>
         </NavigationView>

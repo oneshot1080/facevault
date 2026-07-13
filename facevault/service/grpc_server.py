@@ -34,7 +34,7 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
         try:
             cfg = Config(session)
             settings = {}
-            for key in ["output_dir", "threshold_preset", "gpu_backend", "max_history"]:
+            for key in ["output_dir", "threshold_preset", "gpu_backend", "max_history", "k_factor", "review_margin", "gpu_execution"]:
                 val = cfg.get(key)
                 if val:
                     settings[key] = val
