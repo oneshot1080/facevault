@@ -3,6 +3,7 @@ import os
 import sys
 import logging
 import time
+import threading
 from concurrent import futures
 from datetime import datetime, timezone
 import json
@@ -1152,7 +1153,9 @@ def serve(address=None):
     """Starts the gRPC Server."""
     address = address or os.environ.get("FACEVAULT_GRPC_ADDRESS", PORT)
     server = grpc.server(futures.ThreadPoolExecutor(max_workers=10))
-    servicer = PhotoManagementServicer(shutdown_callback=lambda: server.stop(60))
+    shutdown_requested = threading.Event()
+    servicer = PhotoManagementServicer(shutdown_callback=shutdown_requested.set)
+    server._shutdown_requested = shutdown_requested
     photomgmt_pb2_grpc.add_PhotoManagementServicer_to_server(
         servicer, server
     )

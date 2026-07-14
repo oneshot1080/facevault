@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 import sys
+import time
 from pathlib import Path
 
 # Add backend directory to path
@@ -123,7 +124,16 @@ def run_grpc() -> None:
     
     server = serve()
     try:
-        server.wait_for_termination()
+        shutdown_requested = getattr(server, "_shutdown_requested", None)
+        if shutdown_requested is None:
+            server.wait_for_termination()
+        else:
+            while not shutdown_requested.wait(0.25):
+                pass
+            # The RPC handler has returned by the time the polling interval
+            # elapses; now allow active work up to the configured grace period.
+            time.sleep(0.25)
+            server.stop(60)
     except KeyboardInterrupt:
         # Allow active RPCs/background jobs to finish during controlled shutdown.
         server.stop(60)
