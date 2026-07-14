@@ -887,11 +887,13 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
                 engine._app.get(dummy_img)
                 
             # Benchmark for at least 3 seconds to ensure Task Manager captures the GPU utilization
+            # Add time.sleep(0.01) to yield GIL and prevent gRPC connection starvation/timeouts
             start_time = time.perf_counter()
             iterations = 0
             while time.perf_counter() - start_time < 3.0:
                 engine._app.get(dummy_img)
                 iterations += 1
+                time.sleep(0.01)
             end_time = time.perf_counter()
             
             total_time = end_time - start_time
