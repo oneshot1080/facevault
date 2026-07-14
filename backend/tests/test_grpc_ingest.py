@@ -62,6 +62,20 @@ def test_iter_scan_files_honors_maximum_subdirectory_depth_and_exclusions(tmp_pa
     assert discovered == [direct, child]
 
 
+def test_iter_scan_files_includes_supported_videos(tmp_path):
+    root = tmp_path / "root"
+    movie = root / "clip.mp4"
+    nested_movie = root / "nested" / "clip.mov"
+    unsupported = root / "notes.txt"
+    for path in (movie, nested_movie, unsupported):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"media")
+
+    discovered = list(_iter_scan_files([root], [], None, None))
+
+    assert discovered == [movie, nested_movie]
+
+
 def test_stop_scan_signals_the_active_scan():
     servicer = PhotoManagementServicer()
     active_scan = threading.Event()

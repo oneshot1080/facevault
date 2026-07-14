@@ -14,6 +14,7 @@ from facevault.core.quality import calculate_quality_score
 from facevault.core.linker import link_faces_to_bodies, suppress_overlapping_faces
 from facevault.core.loader import load_active_subclusters_with_exemplars
 from facevault.core.assignment import assign_face_to_subclusters
+from facevault.config import VIDEO_EXTENSIONS
 
 class IngestionService:
     DETECT_CONF_MIN = 0.5
@@ -41,7 +42,104 @@ class IngestionService:
                 h.update(chunk)
         return h.hexdigest()
 
+    def _ingest_video(self, file_path: str, batch_id: str = None) -> Optional[Photo]:
+        with self.uow:
+            existing = self.uow.session.query(Photo).filter_by(file_path=file_path).first()
+            if existing:
+                return None
+
+        file_hash = self._hash_file(file_path)
+        with self.uow:
+            existing = self.uow.session.query(Photo).filter_by(file_hash=file_hash).first()
+            if existing:
+                if not Path(existing.file_path).is_file() and Path(file_path).is_file():
+                    existing.file_path = file_path
+                    self.uow.commit()
+                    return existing
+                return None
+
+            result = self.face_engine.analyze_video(Path(file_path)) if self.face_engine else None
+            photo = Photo(
+                file_path=file_path,
+                file_hash=file_hash,
+                import_batch_id=batch_id,
+                status="active" if result is not None and not result.error else "corrupt",
+            )
+            self.uow.session.add(photo)
+            self.uow.session.flush()
+
+            if result is None or not result.has_face or result.embedding is None:
+                self.uow.event_log.add_log(
+                    event_type="video_ingested",
+                    actor="system",
+                    target_type="photo",
+                    target_id=photo.photo_id,
+                    trigger_reason={"reason": "video_frame_sampling", "file_path": file_path},
+                    after_state={"faces_detected": 0, "error": result.error if result else None},
+                    batch_id=batch_id,
+                )
+                self.uow.commit()
+                return photo
+
+            model_ver = self.uow.session.query(ModelVersion).filter_by(
+                model_name="buffalo_l", version_tag="latest"
+            ).first()
+            if not model_ver:
+                model_ver = ModelVersion(
+                    model_name="buffalo_l",
+                    version_tag="latest",
+                    dim=len(result.embedding),
+                    activated_at=datetime.utcnow(),
+                )
+                self.uow.session.add(model_ver)
+                self.uow.session.flush()
+
+            vector = result.embedding.astype(np.float32)
+            embedding = Embedding(
+                vector=vector.tobytes(),
+                dim=len(vector),
+                model_version_id=model_ver.model_version_id,
+            )
+            self.uow.session.add(embedding)
+            self.uow.session.flush()
+            x1, y1, x2, y2 = result.bbox or (0, 0, 0, 0)
+            face = Face(
+                photo_id=photo.photo_id,
+                bbox_x=float(x1),
+                bbox_y=float(y1),
+                bbox_w=float(x2 - x1),
+                bbox_h=float(y2 - y1),
+                detection_confidence=float(result.det_score),
+                quality_score=1.0,
+                pose_yaw=0.0,
+                pose_pitch=0.0,
+                embedding_id=embedding.embedding_id,
+                model_version_id=model_ver.model_version_id,
+            )
+            self.uow.session.add(face)
+            self.uow.session.flush()
+
+            assign_face_to_subclusters(
+                self.uow,
+                face_id=face.face_id,
+                embedding=vector,
+                subclusters_with_exemplars=load_active_subclusters_with_exemplars(self.uow.session),
+            )
+            self.uow.event_log.add_log(
+                event_type="video_ingested",
+                actor="system",
+                target_type="photo",
+                target_id=photo.photo_id,
+                trigger_reason={"reason": "video_frame_sampling", "file_path": file_path},
+                after_state={"faces_detected": 1, "sample_count": result.face_count},
+                batch_id=batch_id,
+            )
+            self.uow.commit()
+            return photo
+
     def ingest_file(self, file_path: str, batch_id: str = None) -> Optional[Photo]:
+        if Path(file_path).suffix.lower() in VIDEO_EXTENSIONS:
+            return self._ingest_video(file_path, batch_id)
         with self.uow:
             existing = self.uow.session.query(Photo).filter_by(file_path=file_path).first()
             if existing:

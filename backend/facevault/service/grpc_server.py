@@ -18,7 +18,7 @@ from facevault.service import photomgmt_pb2
 from facevault.service import photomgmt_pb2_grpc
 from facevault.db.database import get_session
 from facevault.db.models import Person, Photo
-from facevault.config import Config
+from facevault.config import Config, VIDEO_EXTENSIONS
 from facevault.service.inference_engine_cache import InferenceEngineCache
 
 logger = logging.getLogger(__name__)
@@ -60,7 +60,7 @@ def _iter_scan_files(
         if is_excluded(path, exclude_paths):
             continue
         if path.is_file():
-            if path.suffix.lower() in {".png", ".jpg", ".jpeg"}:
+            if path.suffix.lower() in {".png", ".jpg", ".jpeg"} | VIDEO_EXTENSIONS:
                 yield path
             continue
         if not path.is_dir():
@@ -79,7 +79,7 @@ def _iter_scan_files(
             for filename in sorted(files):
                 file_path = root_path / filename
                 if (
-                    file_path.suffix.lower() in {".png", ".jpg", ".jpeg"}
+                    file_path.suffix.lower() in {".png", ".jpg", ".jpeg"} | VIDEO_EXTENSIONS
                     and not is_excluded(file_path, exclude_paths)
                 ):
                     yield file_path
