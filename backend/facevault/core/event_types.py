@@ -26,6 +26,7 @@ EVENT_TYPES = frozenset({
     "service_stop",
     # Existing ingestion and staging diagnostics remain auditable.
     "photo_ingested",
+    "video_ingested",
     "face_unmatched_staged",
     "staging_item_resolved",
 })

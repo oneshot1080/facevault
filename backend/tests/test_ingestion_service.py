@@ -9,6 +9,7 @@ from sqlalchemy.orm import sessionmaker
 from facevault.db.models import Base, Photo, Face, Body, Embedding, StagingItem, ModelVersion, EventLog
 from facevault.core.uow import UnitOfWork
 from facevault.core.ingestion_service import IngestionService
+from facevault.engine.face_engine import FaceResult
 
 @pytest.fixture
 def session_factory():
@@ -67,9 +68,10 @@ class MockFace:
         self.embedding = np.array(embedding)
 
 class MockFaceEngine:
-    def __init__(self, faces):
+    def __init__(self, faces, video_result=None):
         self._app = None
         self.faces = faces
+        self.video_result = video_result
         self.initialized = False
 
     def initialize(self):
@@ -78,6 +80,9 @@ class MockFaceEngine:
 
     def get(self, rgb):
         return self.faces
+
+    def analyze_video(self, path):
+        return self.video_result or FaceResult(has_face=False)
 
 class MockYoloEngine:
     def __init__(self, bodies):
@@ -203,6 +208,38 @@ def test_ingest_image_extracts_faces_and_bodies(session_factory, tmp_path):
     assert events[0].target_id == photo_db.photo_id
     assert session.query(EventLog).filter_by(event_type="face_discarded_detection").count() == 1
     
+    session.close()
+
+
+def test_ingest_video_persists_one_representative_face(session_factory, tmp_path):
+    video = tmp_path / "clip.mp4"
+    video.write_bytes(b"video-content")
+    embedding = np.ones((512,), dtype=np.float32)
+    face_engine = MockFaceEngine(
+        [],
+        video_result=FaceResult(
+            has_face=True,
+            embedding=embedding,
+            bbox=(10, 20, 70, 100),
+            det_score=0.95,
+            face_count=4,
+        ),
+    )
+    service = IngestionService(UnitOfWork(session_factory), face_engine=face_engine)
+
+    photo = service.ingest_file(str(video))
+
+    session = session_factory()
+    photo_db = session.query(Photo).one()
+    face = session.query(Face).one()
+    stored_embedding = session.get(Embedding, face.embedding_id)
+    assert photo is not None
+    assert photo_db.status == "active"
+    assert session.query(Photo).count() == 1
+    assert face.photo_id == photo_db.photo_id
+    assert (face.bbox_x, face.bbox_y, face.bbox_w, face.bbox_h) == (10.0, 20.0, 60.0, 80.0)
+    assert np.allclose(np.frombuffer(stored_embedding.vector, dtype=np.float32), embedding)
+    assert session.query(EventLog).filter_by(event_type="video_ingested").count() == 1
     session.close()
 
 
