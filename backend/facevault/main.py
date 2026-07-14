@@ -118,33 +118,38 @@ def remove_service() -> None:
 def run_grpc() -> None:
     """Start the gRPC server to interface with the C# WinUI 3 Frontend."""
     from facevault.db.database import init_db
+    from facevault.service.backend_instance import BackendInstanceLock
     from facevault.service.grpc_server import serve
-    init_db()
-    click.echo("Starting FaceVault gRPC Server...")
-    
-    server = serve()
-    try:
-        shutdown_requested = getattr(server, "_shutdown_requested", None)
-        if shutdown_requested is None:
-            server.wait_for_termination()
-        else:
-            while not shutdown_requested.wait(0.25):
-                pass
-            # The RPC handler has returned by the time the polling interval
-            # elapses; now allow active work up to the configured grace period.
-            time.sleep(0.25)
+    with BackendInstanceLock.acquire() as instance_lock:
+        if not instance_lock.acquired:
+            logger.info("FaceVault backend is already running; skipping duplicate launch")
+            return
+
+        init_db()
+        click.echo("Starting FaceVault gRPC Server...")
+        server = serve()
+        try:
+            shutdown_requested = getattr(server, "_shutdown_requested", None)
+            if shutdown_requested is None:
+                server.wait_for_termination()
+            else:
+                while not shutdown_requested.wait(0.25):
+                    pass
+                # The RPC handler has returned by the time the polling interval
+                # elapses; now allow active work up to the configured grace period.
+                time.sleep(0.25)
+                server.stop(60)
+        except KeyboardInterrupt:
+            # Allow active RPCs/background jobs to finish during controlled shutdown.
             server.stop(60)
-    except KeyboardInterrupt:
-        # Allow active RPCs/background jobs to finish during controlled shutdown.
-        server.stop(60)
-    finally:
-        runner = getattr(server, "_refinement_scheduler_runner", None)
-        if runner is not None:
-            runner.stop()
-        proxy = getattr(server, "_named_pipe_proxy", None)
-        if proxy is not None:
-            proxy.stop()
-        click.echo("gRPC Server stopped.")
+        finally:
+            runner = getattr(server, "_refinement_scheduler_runner", None)
+            if runner is not None:
+                runner.stop()
+            proxy = getattr(server, "_named_pipe_proxy", None)
+            if proxy is not None:
+                proxy.stop()
+            click.echo("gRPC Server stopped.")
 
 
 if __name__ == "__main__":

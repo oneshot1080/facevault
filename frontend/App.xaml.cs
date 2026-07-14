@@ -16,6 +16,7 @@ namespace FaceVault
         private Process? _backendProcess;
         private DispatcherQueueTimer? _heartbeatTimer;
         private readonly BackendRestartPolicy _restartPolicy = new();
+        private readonly BackendStartupCoordinator _startupCoordinator = new();
         private AppWindow? _appWindow;
         private bool _shutdownInProgress;
         private bool _shutdownComplete;
@@ -45,12 +46,12 @@ namespace FaceVault
                 }
             }
             catch { }
-            finally { RestartBackendIfAllowed(); }
+            finally { _ = RestartBackendIfAllowedAsync(); }
         }
 
-        protected override void OnLaunched(LaunchActivatedEventArgs args)
+        protected override async void OnLaunched(LaunchActivatedEventArgs args)
         {
-            StartBackend();
+            await EnsureBackendReadyAsync();
             m_window = new MainWindow();
             MainWindow = m_window;
             _appWindow = m_window.AppWindow;
@@ -79,11 +80,11 @@ namespace FaceVault
             }
             catch
             {
-                RestartBackendIfAllowed();
+                _ = RestartBackendIfAllowedAsync();
             }
         }
 
-        private void RestartBackendIfAllowed()
+        private async Task RestartBackendIfAllowedAsync()
         {
             if (!_restartPolicy.TryAcquireRestart())
                 return;
@@ -94,7 +95,34 @@ namespace FaceVault
                     _backendProcess.Kill();
             }
             catch { }
-            StartBackend();
+            await EnsureBackendReadyAsync();
+        }
+
+        private async Task<bool> EnsureBackendReadyAsync()
+        {
+            return await _startupCoordinator.EnsureReadyAsync(
+                PingBackendAsync,
+                () =>
+                {
+                    StartBackend();
+                    return Task.CompletedTask;
+                });
+        }
+
+        private static async Task<bool> PingBackendAsync()
+        {
+            try
+            {
+                var ping = new GrpcService().PingAsync();
+                if (await Task.WhenAny(ping, Task.Delay(TimeSpan.FromSeconds(2))) != ping)
+                    return false;
+                await ping;
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
         }
 
         private void StartBackend()
@@ -161,7 +189,7 @@ namespace FaceVault
                 _heartbeatTimer?.Stop();
                 if (_backendProcess != null && !_backendProcess.HasExited)
                 {
-                    var deadline = DateTime.UtcNow.AddSeconds(60);
+                    var deadline = DateTime.UtcNow.Add(BackendLifecyclePolicy.ShutdownGracePeriod);
                     try
                     {
                         var shutdown = new GrpcService().ShutdownAsync();
