@@ -18,7 +18,7 @@ This checklist records evidence from the current implementation worktree.
 
 ## Verification results
 
-- Backend: `46 passed` with the configured local Python environment.
+- Backend: `47 passed` with the configured local Python environment, including the end-to-end service flow.
 - Frontend Release build: exit code 0; existing nullable/generated-source warnings remain.
 - GitNexus `detect_changes()` was run before each implementation commit.
 
@@ -26,4 +26,4 @@ This checklist records evidence from the current implementation worktree.
 
 - A real Windows Named Pipe client/server smoke test with the packaged desktop app.
 - Full WinUI UI automation suite and end-to-end ingest/refine/merge/undo test using production models.
-- Review of every remaining mutation path for per-item composite `batch_id` logging.
+- Composite merge requests now carry `batch_id`; remaining runtime evidence is per-item verification for multi-item composite actions.
