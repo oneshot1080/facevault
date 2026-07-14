@@ -2,7 +2,8 @@
 <Page
     x:Class="FaceVault.Views.StagingPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Loaded="Page_Loaded">
 
     <StackPanel Spacing="20" Margin="24">
         <TextBlock Text="Staging Area Review" Style="{ThemeResource TitleTextBlockStyle}" Foreground="{ThemeResource AccentLightPurpleBrush}"/>
@@ -22,6 +23,10 @@
                             <TextBlock Text="{Binding ItemType}" FontWeight="Bold" Foreground="{ThemeResource AccentLightPurpleBrush}" />
                             <TextBlock Text="{Binding PayloadJson}" Foreground="{ThemeResource TextPrimaryBrush}" TextWrapping="Wrap" />
                             <TextBlock Text="{Binding CreatedAt}" Foreground="{ThemeResource TextSecondaryBrush}" FontSize="11" />
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <Button Content="Accept" Tag="accepted" Click="ResolveButton_Click" />
+                                <Button Content="Reject" Tag="rejected" Click="ResolveButton_Click" />
+                            </StackPanel>
                         </StackPanel>
                     </Border>
                 </DataTemplate>
