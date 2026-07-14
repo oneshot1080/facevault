@@ -66,7 +66,10 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
             from datetime import datetime, timezone, timedelta
 
             total_photos = session.query(Photo).count()
-            active_persons = session.query(Person).filter(Person.status != "deleted").count()
+            active_persons = session.query(Person).filter(
+                Person.status != "deleted",
+                ~Person.display_name.in_(["DoNot_Scan", "Others", "donot_scan", "others"])
+            ).count()
             corrupt = session.query(Photo).filter(Photo.status == "corrupt").count()
             staging_count = session.query(StagingItem).filter(StagingItem.resolution == None).count()
 
