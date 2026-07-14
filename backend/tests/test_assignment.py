@@ -130,3 +130,32 @@ def test_assign_new_subcluster(session_factory):
     logs = session.query(EventLog).filter_by(event_type="new_subcluster_created").all()
     assert len(logs) == 1
     session.close()
+
+
+def test_assign_duplicate_exemplar_keeps_finite_subcluster_stats(session_factory):
+    uow = UnitOfWork(session_factory)
+    vec = np.zeros(512, dtype=np.float32)
+    vec[0] = 1.0
+    with uow:
+        person = Person(display_name="Duplicate", status="active")
+        uow.session.add(person)
+        uow.session.flush()
+        sub = Subcluster(
+            person_id=person.person_id,
+            exemplar_face_ids=json.dumps([1]),
+            centroid_vector=vec.tobytes(),
+            member_count=1,
+            intra_mean=0.0,
+            intra_std=0.0,
+            status="active",
+        )
+        uow.session.add(sub)
+        uow.session.flush()
+        subcluster_id = sub.subcluster_id
+        assign_face_to_subclusters(uow, 2, vec, [(sub, [vec])])
+        uow.commit()
+
+    with session_factory() as session:
+        stored = session.get(Subcluster, subcluster_id)
+        assert stored.intra_mean == 0.0
+        assert stored.intra_std == 0.0

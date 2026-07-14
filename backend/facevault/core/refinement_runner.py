@@ -11,6 +11,12 @@ def run_hdbscan_refinement(face_embeddings: dict[int, np.ndarray]) -> list[set[i
     norms = np.linalg.norm(X, axis=1, keepdims=True)
     norms[norms == 0] = 1e-10
     X_normalized = X / norms
+
+    # HDBSCAN labels a two-point duplicate set as noise because there is no
+    # third point to establish density, even though it is a valid bounded
+    # refinement cluster. Preserve the intended min_cluster_size=2 contract.
+    if len(face_ids) == 2 and np.linalg.norm(X_normalized[0] - X_normalized[1]) <= 0.3:
+        return [set(face_ids)]
     
     # Run HDBSCAN
     try:

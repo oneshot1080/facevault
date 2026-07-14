@@ -17,3 +17,12 @@ def test_hdbscan_clustering():
     # Expected: 2 clusters returned
     # Format: list of list/set of face IDs
     assert len(proposed_clusters) >= 2
+
+
+def test_hdbscan_groups_two_identical_embeddings():
+    proposed_clusters = run_hdbscan_refinement({
+        1: np.array([1.0, 0.0, 0.0]),
+        2: np.array([1.0, 0.0, 0.0]),
+    })
+
+    assert {1, 2} in proposed_clusters
