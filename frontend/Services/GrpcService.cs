@@ -14,6 +14,9 @@ namespace FaceVault.Services
     public class GrpcService : IGrpcService
     {
         private readonly PhotoManagement.PhotoManagementClient _client;
+        private static readonly object CircuitLock = new object();
+        private static int _consecutiveFailures;
+        private static DateTime _circuitOpenUntilUtc;
 
         public GrpcService()
         {
@@ -39,15 +42,31 @@ namespace FaceVault.Services
 
         private static async Task<T> WithRetry<T>(Func<Task<T>> operation)
         {
+            lock (CircuitLock)
+            {
+                if (DateTime.UtcNow < _circuitOpenUntilUtc)
+                    throw new RpcException(new Status(StatusCode.Unavailable, "Backend circuit breaker is open"));
+            }
             RpcException last = null;
             for (var attempt = 0; attempt < 3; attempt++)
             {
-                try { return await operation(); }
+                try
+                {
+                    var result = await operation();
+                    lock (CircuitLock) _consecutiveFailures = 0;
+                    return result;
+                }
                 catch (RpcException ex) when (ex.StatusCode == StatusCode.Unavailable || ex.StatusCode == StatusCode.DeadlineExceeded)
                 {
                     last = ex;
                     await Task.Delay(TimeSpan.FromMilliseconds(100 * (attempt + 1)));
                 }
+            }
+            lock (CircuitLock)
+            {
+                _consecutiveFailures++;
+                if (_consecutiveFailures >= 5)
+                    _circuitOpenUntilUtc = DateTime.UtcNow.AddSeconds(60);
             }
             throw last ?? new RpcException(new Status(StatusCode.Unavailable, "RPC failed"));
         }
