@@ -40,6 +40,17 @@ namespace FaceVault.Views
                 return;
 
             var resolution = button.Tag?.ToString() ?? "ignored";
+            var confirmation = new ContentDialog
+            {
+                Title = resolution == "accepted" ? "Accept staging item?" : "Reject staging item?",
+                Content = $"This will resolve staging item {item.Id} ({item.ItemType}). Review the proposed action before continuing.",
+                PrimaryButtonText = "Continue",
+                CloseButtonText = "Cancel",
+                DefaultButton = ContentDialogButton.Close,
+                XamlRoot = XamlRoot,
+            };
+            if (await confirmation.ShowAsync() != ContentDialogResult.Primary)
+                return;
             var response = await _grpcService.ResolveStagingItemAsync(item.Id, resolution);
             if (response.Success)
                 await LoadItemsAsync();
