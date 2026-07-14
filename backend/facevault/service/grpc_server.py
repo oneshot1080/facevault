@@ -20,7 +20,8 @@ from facevault.config import Config
 logger = logging.getLogger(__name__)
 
 # gRPC server named pipe or TCP address
-PIPE_PATH = r"\\.\pipe\OfflineFaceManager"
+# Production uses a Windows Named Pipe; PORT remains the injectable TCP test adapter.
+PIPE_PATH = r"\\.\pipe\FaceVault"
 PORT = "0.0.0.0:50051"
 
 def is_excluded(path: Path, exclude_paths: list[Path]) -> bool:
@@ -1103,8 +1104,9 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
             session.close()
 
 
-def serve(address=PORT):
+def serve(address=None):
     """Starts the gRPC Server."""
+    address = address or os.environ.get("FACEVAULT_GRPC_ADDRESS", PORT)
     server = grpc.server(futures.ThreadPoolExecutor(max_workers=10))
     photomgmt_pb2_grpc.add_PhotoManagementServicer_to_server(
         PhotoManagementServicer(), server

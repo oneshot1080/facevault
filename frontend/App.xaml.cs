@@ -1,6 +1,10 @@
 // FaceVault/App.xaml.cs
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Dispatching;
 using System.Diagnostics;
+using System;
+using System.Threading.Tasks;
+using FaceVault.Services;
 
 namespace FaceVault
 {
@@ -9,6 +13,8 @@ namespace FaceVault
         public static Window? MainWindow { get; private set; }
         private Window? m_window;
         private Process? _backendProcess;
+        private DispatcherQueueTimer? _heartbeatTimer;
+        private int _restartAttempts;
 
         public App()
         {
@@ -21,7 +27,39 @@ namespace FaceVault
             m_window = new MainWindow();
             MainWindow = m_window;
             m_window.Closed += MainWindow_Closed;
+            StartHeartbeat();
             m_window.Activate();
+        }
+
+        private void StartHeartbeat()
+        {
+            _heartbeatTimer = DispatcherQueue.GetForCurrentThread().CreateTimer();
+            _heartbeatTimer.Interval = TimeSpan.FromSeconds(8);
+            _heartbeatTimer.Tick += async (_, _) => await CheckBackendAsync();
+            _heartbeatTimer.Start();
+        }
+
+        private async Task CheckBackendAsync()
+        {
+            try
+            {
+                var ping = new GrpcService().PingAsync();
+                if (await Task.WhenAny(ping, Task.Delay(TimeSpan.FromSeconds(3))) != ping)
+                    throw new TimeoutException("Backend heartbeat timed out");
+                await ping;
+                _restartAttempts = 0;
+            }
+            catch
+            {
+                if (_restartAttempts >= 2) return;
+                _restartAttempts++;
+                try
+                {
+                    if (_backendProcess != null && !_backendProcess.HasExited) _backendProcess.Kill();
+                }
+                catch { }
+                StartBackend();
+            }
         }
 
         private void StartBackend()
@@ -72,9 +110,10 @@ namespace FaceVault
         {
             try
             {
+                _heartbeatTimer?.Stop();
                 if (_backendProcess != null && !_backendProcess.HasExited)
                 {
-                    _backendProcess.Kill();
+                    _backendProcess.Kill(entireProcessTree: true);
                 }
             }
             catch { }

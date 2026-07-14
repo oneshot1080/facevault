@@ -114,7 +114,8 @@ def run_grpc() -> None:
         while True:
             time.sleep(86400)
     except KeyboardInterrupt:
-        server.stop(0)
+        # Allow active RPCs/background jobs to finish during controlled shutdown.
+        server.stop(60)
         click.echo("gRPC Server stopped.")
 
 
