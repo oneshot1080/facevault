@@ -73,6 +73,14 @@
                     </StackPanel>
                 </Border>
 
+                <Border Background="{ThemeResource PanelBackgroundBrush}" BorderBrush="{ThemeResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="16">
+                    <StackPanel Spacing="8">
+                        <TextBlock Text="Refinement and Merge Controls" Style="{ThemeResource SubtitleTextBlockStyle}" Foreground="{ThemeResource AccentLightPurpleBrush}" FontWeight="SemiBold"/>
+                        <TextBox x:Name="RefineTriggerCountTextBox" PlaceholderText="Refinement trigger count" Width="220" HorizontalAlignment="Left" Background="#1A1A2E" Foreground="White" BorderBrush="{ThemeResource BorderBrush}"/>
+                        <TextBox x:Name="PersonMergeThresholdTextBox" PlaceholderText="Person merge threshold" Width="220" HorizontalAlignment="Left" Background="#1A1A2E" Foreground="White" BorderBrush="{ThemeResource BorderBrush}"/>
+                    </StackPanel>
+                </Border>
+
             </StackPanel>
         </ScrollViewer>
 

@@ -48,6 +48,9 @@ namespace FaceVault.Views
                     MaxHistoryTextBox.Text = maxHistory;
                 }
 
+                RefineTriggerCountTextBox.Text = settings.TryGetValue("refine_trigger_count", out string refineCount) ? refineCount : "200";
+                PersonMergeThresholdTextBox.Text = settings.TryGetValue("person_merge_threshold", out string mergeThreshold) ? mergeThreshold : "0.32";
+
                 if (settings.TryGetValue("k_factor", out string kFactorStr) && double.TryParse(kFactorStr, NumberStyles.Any, CultureInfo.InvariantCulture, out double kFactor))
                 {
                     KFactorSlider.Value = kFactor;
@@ -124,6 +127,8 @@ namespace FaceVault.Views
                     { "review_margin", ReviewMarginSlider.Value.ToString("F2", CultureInfo.InvariantCulture) },
                     { "gpu_execution", GpuExecutionToggle.IsOn ? "true" : "false" },
                     { "gpu_backend", GpuExecutionToggle.IsOn ? "directml" : "cpu" }
+                    ,{ "refine_trigger_count", RefineTriggerCountTextBox.Text ?? "200" }
+                    ,{ "person_merge_threshold", PersonMergeThresholdTextBox.Text ?? "0.32" }
                 };
 
                 var response = await _grpcService.UpdateConfigAsync(settings);
