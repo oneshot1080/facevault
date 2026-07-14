@@ -181,13 +181,32 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
                                     bbox_h=f.bbox_h or 0.0
                                 ))
 
+                active_dyn = p.dynamic_threshold
+                if not active_dyn or active_dyn <= 0.0:
+                    from facevault.core.threshold import compute_accept_threshold, DEFAULT_THRESHOLD
+                    if sub_ids:
+                        prim_sub_id = p.primary_subcluster_id
+                        sub_to_use = None
+                        if prim_sub_id:
+                            sub_to_use = next((s for s in subclusters if s.subcluster_id == prim_sub_id), None)
+                        if not sub_to_use and subclusters:
+                            sub_to_use = subclusters[0]
+                        if sub_to_use:
+                            active_dyn = compute_accept_threshold(
+                                sub_to_use.member_count or 0, 
+                                sub_to_use.intra_mean or 0.0, 
+                                sub_to_use.intra_std or 0.0
+                            )
+                    if not active_dyn or active_dyn <= 0.0:
+                        active_dyn = DEFAULT_THRESHOLD
+
                 items.append(photomgmt_pb2.PersonItem(
                     id=p.person_id,
                     name=p.display_name or "",
                     sample_count=sample_count,
                     average_similarity=p.average_similarity or 0.0,
                     custom_threshold=p.custom_threshold if p.custom_threshold is not None else -1.0,
-                    dynamic_threshold=p.dynamic_threshold or 0.0,
+                    dynamic_threshold=active_dyn,
                     photo_paths=photo_paths,
                     faces=faces_list
                 ))
@@ -307,7 +326,8 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
                     
                     # Analyze and assign
                     from facevault.engine.face_engine import FaceEngine
-                    face_engine = FaceEngine()
+                    cfg = Config(uow.session)
+                    face_engine = FaceEngine(backend=cfg.gpu_backend, device_id=cfg.gpu_device_id)
                     face_engine.initialize()
                     res = face_engine.analyze_image(str(dest_file))
                     if res.has_face and res.embedding is not None:
@@ -398,7 +418,8 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
                 dest_file = dest_dir / Path(request.sample_path).name
                 shutil.copy2(request.sample_path, dest_file)
                 
-                face_engine = FaceEngine()
+                cfg = Config(uow.session)
+                face_engine = FaceEngine(backend=cfg.gpu_backend, device_id=cfg.gpu_device_id)
                 face_engine.initialize()
                 res = face_engine.analyze_image(str(dest_file))
                 if not res.has_face or res.embedding is None:
@@ -658,16 +679,31 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
         import os
         
         # 1. Collect all files from provided paths
+        from facevault.engine.sync import is_excluded
+        session = get_session()
+        try:
+            cfg = Config(session)
+            exclude_str = cfg.get("exclude_folders") or ""
+            exclude_paths = [Path(e.strip()).resolve() for e in exclude_str.split(",") if e.strip()]
+        finally:
+            session.close()
+
         files_to_ingest = []
         for path_str in request.paths:
             p = Path(path_str)
+            if is_excluded(p, exclude_paths):
+                continue
             if p.is_file():
                 files_to_ingest.append(p)
             elif p.is_dir():
-                for root, _, files in os.walk(p):
+                for root, dirs, files in os.walk(p):
+                    dirs[:] = [d for d in dirs if not is_excluded(Path(root) / d, exclude_paths)]
                     for file in files:
+                        file_path = Path(root) / file
+                        if is_excluded(file_path, exclude_paths):
+                            continue
                         if file.lower().endswith(('.png', '.jpg', '.jpeg')):
-                            files_to_ingest.append(Path(root) / file)
+                            files_to_ingest.append(file_path)
                             
         total = len(files_to_ingest)
         if total == 0:
@@ -681,7 +717,8 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
         from facevault.engine.face_engine import FaceEngine
         from facevault.engine.yolo_engine import YoloEngine
         
-        face_engine = FaceEngine()
+        cfg = Config(uow.session)
+        face_engine = FaceEngine(backend=cfg.gpu_backend, device_id=cfg.gpu_device_id)
         yolo_engine = YoloEngine()
         
         svc = IngestionService(uow, face_engine=face_engine, yolo_engine=yolo_engine)

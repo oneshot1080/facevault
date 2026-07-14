@@ -459,7 +459,14 @@ def main():
 
     plot(sphere_coords, names, paths, sub_labels, args.subclusters, args.out)
     webbrowser.open(str(args.out))
+    import time
+    time.sleep(2)
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        input("\n[ERR] An error occurred. Press Enter to exit...")
