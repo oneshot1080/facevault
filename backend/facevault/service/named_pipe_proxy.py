@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import socket
 import threading
+import time
 
 PIPE_NAME = "FaceVault"
 PIPE_PATH = rf"\\.\pipe\{PIPE_NAME}"
@@ -63,6 +64,15 @@ class NamedPipeProxy:
                         raise
                 if self._stop.is_set():
                     break
+                # Synchronous reads on a duplex handle can block a concurrent
+                # WriteFile. Non-blocking polling keeps both stream directions
+                # live for gRPC's bidirectional byte stream.
+                win32pipe.SetNamedPipeHandleState(
+                    handle,
+                    win32pipe.PIPE_READMODE_BYTE | win32pipe.PIPE_NOWAIT,
+                    None,
+                    None,
+                )
                 self._forward(handle, win32file)
             except Exception:
                 pass
@@ -81,7 +91,13 @@ class NamedPipeProxy:
         def pipe_to_socket():
             try:
                 while not self._stop.is_set():
-                    _, data = win32file.ReadFile(handle, 65536)
+                    try:
+                        _, data = win32file.ReadFile(handle, 65536)
+                    except Exception as exc:
+                        if getattr(exc, "winerror", None) == 232:  # ERROR_NO_DATA
+                            time.sleep(0.01)
+                            continue
+                        raise
                     if not data:
                         break
                     sock.sendall(data)
