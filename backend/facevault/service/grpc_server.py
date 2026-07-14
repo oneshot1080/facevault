@@ -787,6 +787,7 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
         
         cfg = Config(uow.session)
         face_engine = FaceEngine(backend=cfg.gpu_backend, device_id=cfg.gpu_device_id)
+        face_engine.initialize()
         yolo_engine = YoloEngine()
         
         svc = IngestionService(uow, face_engine=face_engine, yolo_engine=yolo_engine)
