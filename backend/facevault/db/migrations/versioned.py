@@ -1,0 +1,102 @@
+"""Safe schema migrations for the specification-compliant database."""
+
+from __future__ import annotations
+
+import shutil
+from datetime import datetime
+from pathlib import Path
+
+from sqlalchemy import Engine, inspect, text
+
+CURRENT_SCHEMA_VERSION = 1
+
+
+def backup_database(path: Path) -> Path:
+    """Create a timestamped backup next to an existing SQLite database."""
+    path = Path(path)
+    if not path.exists():
+        raise FileNotFoundError(path)
+    stamp = datetime.utcnow().strftime("%Y%m%d%H%M%S")
+    backup = path.with_name(f"{path.name}.backup-{stamp}")
+    shutil.copy2(path, backup)
+    return backup
+
+
+def apply_migrations(engine: Engine) -> None:
+    """Apply idempotent migrations without deleting existing application data."""
+    inspector = inspect(engine)
+    if "schema_versions" not in inspector.get_table_names():
+        with engine.begin() as conn:
+            conn.execute(text(
+                "CREATE TABLE IF NOT EXISTS schema_versions "
+                "(version INTEGER PRIMARY KEY, applied_at DATETIME NOT NULL)"
+            ))
+
+    with engine.begin() as conn:
+        def add_missing_columns(table: str, columns: dict[str, str]) -> None:
+            existing = {
+                column["name"]
+                for column in inspect(conn).get_columns(table)
+            } if table in inspect(conn).get_table_names() else set()
+            for name, definition in columns.items():
+                if name not in existing:
+                    conn.execute(text(
+                        f"ALTER TABLE {table} ADD COLUMN {name} {definition}"
+                    ))
+
+        add_missing_columns("photos", {
+            "taken_at": "DATETIME",
+            "width": "INTEGER",
+            "height": "INTEGER",
+            "import_batch_id": "TEXT",
+        })
+        add_missing_columns("event_log", {
+            "batch_id": "TEXT",
+        })
+
+        applied = {
+            row[0]
+            for row in conn.execute(text("SELECT version FROM schema_versions"))
+        }
+
+        if 1 not in applied:
+            conn.execute(text(
+                "CREATE TABLE IF NOT EXISTS background_jobs ("
+                "job_id VARCHAR PRIMARY KEY, job_type VARCHAR NOT NULL, "
+                "status VARCHAR NOT NULL DEFAULT 'pending', progress FLOAT NOT NULL DEFAULT 0.0, "
+                "payload_json TEXT NOT NULL DEFAULT '{}', error_message TEXT, request_id VARCHAR, "
+                "created_at DATETIME NOT NULL, started_at DATETIME, completed_at DATETIME)"
+            ))
+            conn.execute(text(
+                "CREATE INDEX IF NOT EXISTS ix_background_jobs_status "
+                "ON background_jobs(status)"
+            ))
+            conn.execute(text(
+                "CREATE INDEX IF NOT EXISTS ix_event_log_target "
+                "ON event_log(target_type, target_id, ts)"
+            ))
+            conn.execute(text(
+                "CREATE INDEX IF NOT EXISTS ix_event_log_batch "
+                "ON event_log(batch_id)"
+            ))
+            conn.execute(text(
+                "CREATE INDEX IF NOT EXISTS ix_staging_resolution "
+                "ON staging_items(resolution, created_at)"
+            ))
+            conn.execute(text(
+                "CREATE INDEX IF NOT EXISTS ix_faces_model_version "
+                "ON faces(model_version_id)"
+            ))
+            conn.execute(text(
+                "INSERT INTO schema_versions(version, applied_at) VALUES (1, :ts)"
+            ), {"ts": datetime.utcnow()})
+            conn.execute(text(
+                "INSERT INTO event_log(ts, event_type, actor, target_type, target_id, "
+                "before_state, after_state, trigger_reason) "
+                "VALUES (:ts, 'schema_migration', 'system', 'photo', 0, :before, :after, :reason)"
+            ), {
+                "ts": datetime.utcnow(),
+                "before": "{}",
+                "after": '{"schema_version": 1}',
+                "reason": '{"algorithm":"versioned_migration","version":1}',
+            })

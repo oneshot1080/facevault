@@ -55,6 +55,9 @@ def init_db(db_path: Path | None = None) -> None:
 
     Base.metadata.create_all(_engine)
 
+    from facevault.db.migrations import apply_migrations
+    apply_migrations(_engine)
+
     # Run automatic schema migration if persons table exists
     from sqlalchemy import inspect, text
     inspector = inspect(_engine)
