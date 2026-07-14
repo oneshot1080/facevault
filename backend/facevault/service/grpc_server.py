@@ -376,7 +376,8 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
                 target_id=src.person_id,
                 before_state=json.dumps(before),
                 after_state=json.dumps({"person_id": src.person_id, "status": "merged"}),
-                trigger_reason=json.dumps({"merged_into": tgt.person_id})
+                trigger_reason=json.dumps({"merged_into": tgt.person_id}),
+                batch_id=request.batch_id or None,
             )
             session.add(log_entry)
             session.commit()
@@ -1003,6 +1004,7 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
             return self.MergePersons(photomgmt_pb2.MergeRequest(
                 source_person_id=request.source_person_id,
                 target_person_id=request.target_person_id,
+                batch_id=request.request_id or "",
             ), context)
         return photomgmt_pb2.ActionResponse(success=False, message="Unsupported composite action")
 
