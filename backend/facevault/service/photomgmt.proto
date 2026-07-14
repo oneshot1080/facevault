@@ -9,6 +9,7 @@ service PhotoManagement {
   rpc IngestPhotos(IngestRequest) returns (stream ProgressUpdate);
   rpc GetScanProgress(Empty) returns (ScanProgressResponse);
   rpc StopScan(Empty) returns (ActionResponse);
+  rpc TriggerRefinement(RefineRequest) returns (stream ProgressUpdate);
 
   // Staging Area management
   rpc GetStagingItems(GetStagingRequest) returns (stream StagingItem);
@@ -57,6 +58,12 @@ message Pong {
 message ActionResponse {
   bool success = 1;
   string message = 2;
+}
+
+message RefineRequest {
+  int32 max_candidates = 1;
+  string request_id = 2;
+  int64 since_unix = 3;
 }
 
 message IngestRequest {

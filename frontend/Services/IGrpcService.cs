@@ -24,6 +24,7 @@ namespace FaceVault.Services
         Task<ActionResponse> UndoAsync(int eventId);
         Task<ActionResponse> ResetDatabaseAsync();
         IAsyncEnumerable<ProgressUpdate> IngestPhotosAsync(List<string> paths);
+        IAsyncEnumerable<ProgressUpdate> TriggerRefinementAsync(int maxCandidates = 5000, string requestId = "");
         Task<ScanProgressResponse> GetScanProgressAsync();
         Task<ActionResponse> StopScanAsync();
         Task<FoldersResponse> GetFoldersAsync();
