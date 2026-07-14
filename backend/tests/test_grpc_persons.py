@@ -32,6 +32,9 @@ def test_person_management_grpc(grpc_client):
     session.commit()
     session.close()
 
+    threshold = grpc_client.UpdatePersonThreshold(photomgmt_pb2.UpdateThresholdRequest(person_id=1, threshold=0.36))
+    assert threshold.success is True
+
     # Rename Person
     resp = grpc_client.RenamePerson(photomgmt_pb2.RenameRequest(person_id=1, new_name="New Name"))
     assert resp.success is True
@@ -54,6 +57,7 @@ def test_person_management_grpc(grpc_client):
     # Query event logs stream
     logs = list(grpc_client.GetEventLog(photomgmt_pb2.GetLogRequest(limit=10, offset=0, filter_actor="all")))
     assert len(logs) >= 2 # Rename + Merge events
+    assert any(log.event_type == "user_correction" and "threshold" in log.trigger_reason for log in logs)
 
 
 def test_config_update_is_event_logged(grpc_client):

@@ -303,7 +303,13 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
                 p.custom_threshold = None
             else:
                 p.custom_threshold = request.threshold
-            
+            from facevault.core.event_log_repo import EventLogRepository
+            EventLogRepository(session).add_log(
+                "user_correction", "user", "person", p.person_id,
+                {"reason": "person_threshold_update", "old": before_val, "new": p.custom_threshold},
+                before_state={"custom_threshold": before_val},
+                after_state={"custom_threshold": p.custom_threshold},
+            )
             session.commit()
             return photomgmt_pb2.ActionResponse(success=True, message=f"Updated threshold for person {p.person_id} from {before_val} to {p.custom_threshold}")
         except Exception as e:
@@ -355,7 +361,11 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
             for sub in subclusters:
                 sub.person_id = tgt.person_id
             
-            before = {"person_id": src.person_id, "status": src.status}
+            before = {
+                "person_id": src.person_id,
+                "status": src.status,
+                "subcluster_person_ids": {str(sub.subcluster_id): src.person_id for sub in subclusters},
+            }
             src.status = "merged"
             
             from facevault.db.models import EventLog
