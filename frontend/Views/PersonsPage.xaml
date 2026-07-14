@@ -28,7 +28,7 @@
                 <Button x:Name="AddPersonButton" Content="+ Add Person" Click="AddPersonButton_Click" Background="{ThemeResource AccentPurpleBrush}" Foreground="White" BorderBrush="Transparent"/>
                 <Button x:Name="DeletePersonButton" Content="🗑 Delete" Click="DeletePersonButton_Click" IsEnabled="False" Background="#ef4444" Foreground="White" BorderBrush="Transparent"/>
                 <Button x:Name="AddSampleButton" Content="+ Add Sample" Click="AddSampleButton_Click" IsEnabled="False" Background="{ThemeResource NavActiveBrush}" Foreground="{ThemeResource AccentLightPurpleBrush}" BorderBrush="{ThemeResource BorderBrush}"/>
-                <Button x:Name="SyncFoldersButton" Content="🔄 Sync Folders" Click="SyncFoldersButton_Click" Background="{ThemeResource NavActiveBrush}" Foreground="{ThemeResource AccentLightPurpleBrush}" BorderBrush="{ThemeResource BorderBrush}"/>
+                <Button x:Name="SyncFoldersButton" Content="🔄 Scan &amp; Retrain" Click="SyncFoldersButton_Click" Background="{ThemeResource NavActiveBrush}" Foreground="{ThemeResource AccentLightPurpleBrush}" BorderBrush="{ThemeResource BorderBrush}"/>
             </StackPanel>
         </StackPanel>
 

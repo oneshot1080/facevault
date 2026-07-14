@@ -57,7 +57,7 @@
                     <ColumnDefinition Width="*"/>
                 </Grid.ColumnDefinitions>
 
-                <Button Grid.Column="0" x:Name="SyncButton" Content="Sync Photos" Click="SyncButton_Click" Style="{ThemeResource AccentButtonStyle}" CornerRadius="6" Padding="16,8"/>
+                <Button Grid.Column="0" x:Name="SyncButton" Content="🔄 Scan &amp; Retrain" Click="SyncButton_Click" Style="{ThemeResource AccentButtonStyle}" CornerRadius="6" Padding="16,8"/>
 
                 <TextBlock Grid.Column="1" x:Name="DbSizeText" Text="" Foreground="{ThemeResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="8,0,0,0"/>
             </Grid>
