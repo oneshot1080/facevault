@@ -73,6 +73,7 @@
             <ListView.ItemTemplate>
                 <DataTemplate x:DataType="proto:EventLogEntry">
                     <Border Background="{ThemeResource PanelBackgroundBrush}" BorderBrush="{ThemeResource BorderBrush}" BorderThickness="1" CornerRadius="4" Padding="16,10">
+                        <StackPanel>
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="80"/>
@@ -89,6 +90,9 @@
                             <TextBlock Grid.Column="4" Text="{x:Bind TargetType}" Foreground="#10B981" VerticalAlignment="Center"/>
                             <TextBlock Grid.Column="5" Text="{x:Bind TriggerReason}" Foreground="{ThemeResource TextPrimaryBrush}" TextWrapping="WrapWholeWords" VerticalAlignment="Center"/>
                         </Grid>
+                        <TextBlock Text="Before: {x:Bind BeforeState}" Foreground="{ThemeResource TextSecondaryBrush}" TextWrapping="WrapWholeWords" Margin="0,8,0,0"/>
+                        <TextBlock Text="After: {x:Bind AfterState}" Foreground="{ThemeResource TextSecondaryBrush}" TextWrapping="WrapWholeWords"/>
+                        </StackPanel>
                     </Border>
                 </DataTemplate>
             </ListView.ItemTemplate>
