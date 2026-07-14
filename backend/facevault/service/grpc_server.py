@@ -856,7 +856,8 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
         from datetime import datetime, timezone
         from facevault.core.refinement_candidates import build_candidate_set
         from facevault.core.refinement_service import RefinementService
-        from facevault.db.models import Embedding, Face
+        from facevault.db.models import Embedding, Face, ModelVersion
+        from facevault.infrastructure.vector_index import VectorIndex
 
         session = get_session()
         try:
@@ -864,7 +865,16 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
             if request.since_unix:
                 since = datetime.fromtimestamp(request.since_unix, tz=timezone.utc).replace(tzinfo=None)
             max_candidates = request.max_candidates or 5000
-            candidate_ids = build_candidate_set(session, max_batch=min(max_candidates, 5000), since=since)
+            active_model = session.query(ModelVersion).filter(
+                ModelVersion.activated_at.is_not(None), ModelVersion.deprecated_at.is_(None)
+            ).order_by(ModelVersion.model_version_id.desc()).first()
+            candidate_ids = build_candidate_set(
+                session,
+                max_batch=min(max_candidates, 5000),
+                since=since,
+                vector_index=VectorIndex(session) if active_model else None,
+                model_version_id=active_model.model_version_id if active_model else None,
+            )
             embeddings = {}
             for face_id in candidate_ids:
                 face = session.get(Face, face_id)
