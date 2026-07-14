@@ -17,7 +17,7 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from sqlalchemy.orm import Session
 from facevault.db.database import get_session as _get_session, init_db as _init_db
-from facevault.db.models import Person, Photo, Face, Subcluster, SubclusterMember, EventLog, StagingItem, PersonSample
+from facevault.db.models import Person, Photo, Face, Subcluster, SubclusterMember, EventLog, StagingItem, Embedding
 
 def init_database(db_path: Path | None = None) -> None:
     """Initializes the database connection."""
@@ -53,16 +53,22 @@ def get_person_photos(session: Session, person_id: int) -> list[str]:
 
 def get_person_embeddings(session: Session, person_id: int) -> list[list[float]]:
     """Retrieves all face embedding vectors associated with a person's samples."""
-    samples = session.query(PersonSample).filter(PersonSample.person_id == person_id).all()
+    results = (
+        session.query(Embedding.vector)
+        .join(Face, Embedding.embedding_id == Face.embedding_id)
+        .join(SubclusterMember, Face.face_id == SubclusterMember.face_id)
+        .join(Subcluster, SubclusterMember.subcluster_id == Subcluster.subcluster_id)
+        .filter(Subcluster.person_id == person_id)
+        .all()
+    )
     embeddings = []
-    for s in samples:
-        if s.embedding:
-            try:
-                emb = json.loads(s.embedding)
-                if isinstance(emb, list):
-                    embeddings.append(emb)
-            except Exception:
-                pass
+    for r in results:
+        try:
+            import numpy as np
+            vec = np.frombuffer(r[0], dtype=np.float32).tolist()
+            embeddings.append(vec)
+        except Exception:
+            pass
     return embeddings
 
 def get_event_logs(session: Session, filter_actor: str | None = None) -> list[EventLog]:

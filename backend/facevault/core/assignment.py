@@ -95,43 +95,28 @@ def assign_face_to_subclusters(
             )
             return
 
-    # Create new subcluster & person (if best_subcluster is None or distance > review_thresh)
-    new_person = Person(
-        display_name=f"Person_{face_id}",
-        status="active"
+    # Create staging item instead of new person immediately
+    from facevault.db.models import Face
+    face_obj = uow.session.query(Face).filter_by(face_id=face_id).first()
+    payload = {
+        "face_id": face_id,
+        "photo_id": face_obj.photo_id if face_obj else None,
+        "distance": float(best_distance) if best_subcluster else 1.0,
+        "status": "unmatched"
+    }
+    item = StagingItem(
+        item_type="unmatched_face",
+        payload_json=json.dumps(payload)
     )
-    uow.session.add(new_person)
-    uow.session.flush() # Populate new_person.person_id
-    
-    new_sub = Subcluster(
-        person_id=new_person.person_id,
-        exemplar_face_ids=json.dumps([face_id]),
-        centroid_vector=embedding.tobytes(),
-        member_count=1,
-        intra_mean=0.0,
-        intra_std=0.0,
-        status="active"
-    )
-    uow.session.add(new_sub)
-    uow.session.flush() # Populate new_sub.subcluster_id
-    
-    new_person.primary_subcluster_id = new_sub.subcluster_id
-    
-    member = SubclusterMember(
-        subcluster_id=new_sub.subcluster_id,
-        face_id=face_id,
-        distance_to_nearest_exemplar=0.0,
-        assignment_method="auto"
-    )
-    uow.session.add(member)
+    uow.session.add(item)
     
     uow.event_log.add_log(
-        event_type="new_subcluster_created",
+        event_type="face_unmatched_staged",
         actor="system",
-        target_type="subcluster",
-        target_id=new_sub.subcluster_id,
+        target_type="face",
+        target_id=face_id,
         trigger_reason={
-            "reason": "no_matching_subcluster",
-            "distance": best_distance if best_subcluster else 1.0
+            "reason": "no_matching_subcluster_staged",
+            "distance": float(best_distance) if best_subcluster else 1.0
         }
     )
