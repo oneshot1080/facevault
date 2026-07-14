@@ -1142,6 +1142,12 @@ def serve(address=None):
         raise e
 
     server.start()
+    from facevault.core.refinement_scheduler_runner import RefinementSchedulerRunner
+    from facevault.core.refinement_service import RefinementService
+    server._refinement_scheduler_runner = RefinementSchedulerRunner(
+        get_session,
+        lambda: RefinementService(get_session),
+    ).start()
     if os.name == "nt" and os.environ.get("FACEVAULT_DISABLE_NAMED_PIPE") != "1":
         from facevault.service.named_pipe_proxy import NamedPipeProxy
         server._named_pipe_proxy = NamedPipeProxy(target_port=50051).start()
