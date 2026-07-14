@@ -23,6 +23,7 @@
 
   <ItemGroup>
     <Compile Include="..\frontend\Services\IGrpcService.cs" Link="Services\IGrpcService.cs" />
+    <Compile Include="..\frontend\Services\GrpcService.cs" Link="Services\GrpcService.cs" />
     <Compile Include="..\frontend\Services\UserActionCommands.cs" Link="Services\UserActionCommands.cs" />
     <Compile Include="..\frontend\Services\BackendRestartPolicy.cs" Link="Services\BackendRestartPolicy.cs" />
     <Compile Include="..\frontend\Services\BackendStartupCoordinator.cs" Link="Services\BackendStartupCoordinator.cs" />

@@ -16,6 +16,12 @@ namespace FaceVault.Tests.Services
         private readonly IGrpcService _mockService = Substitute.For<IGrpcService>();
 
         [Fact]
+        public void DefaultEndpoint_UsesLoopbackTcp()
+        {
+            GrpcService.DefaultEndpoint.Should().Be("http://127.0.0.1:50051");
+        }
+
+        [Fact]
         public async Task GetDashboardAsync_ReturnsData_WhenBackendIsOnline()
         {
             // Arrange

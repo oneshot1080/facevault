@@ -13,6 +13,7 @@ namespace FaceVault.Services
 {
     public class GrpcService : IGrpcService
     {
+        public const string DefaultEndpoint = "http://127.0.0.1:50051";
         private readonly PhotoManagement.PhotoManagementClient _client;
         private static readonly object CircuitLock = new object();
         private static int _consecutiveFailures;
@@ -20,7 +21,7 @@ namespace FaceVault.Services
 
         public GrpcService()
         {
-            var endpoint = Environment.GetEnvironmentVariable("FACEVAULT_GRPC_ENDPOINT") ?? "npipe:////./pipe/FaceVault";
+            var endpoint = Environment.GetEnvironmentVariable("FACEVAULT_GRPC_ENDPOINT") ?? DefaultEndpoint;
             if (endpoint.StartsWith("npipe://", StringComparison.OrdinalIgnoreCase))
             {
                 var handler = new SocketsHttpHandler
