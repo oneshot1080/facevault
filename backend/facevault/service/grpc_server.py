@@ -858,6 +858,103 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
         finally:
             session.close()
 
+    def UndoBatch(self, request, context):
+        session = get_session()
+        try:
+            from facevault.core.event_log_repo import EventLogRepository
+            from facevault.core.undo_service import UndoService
+            result = UndoService(session, EventLogRepository(session)).undo_batch(request.batch_id)
+            session.commit()
+            return photomgmt_pb2.ActionResponse(
+                success=True,
+                message=f"Undid {len(result)} event(s) in batch {request.batch_id}",
+            )
+        except Exception as exc:
+            session.rollback()
+            return photomgmt_pb2.ActionResponse(success=False, message=str(exc))
+        finally:
+            session.close()
+
+    def AssignFaces(self, request, context):
+        session = get_session()
+        try:
+            from facevault.db.models import Face, Subcluster, SubclusterMember
+            subcluster = session.get(Subcluster, request.subcluster_id) if request.subcluster_id else None
+            if subcluster is None and request.person_id:
+                subcluster = session.query(Subcluster).filter_by(
+                    person_id=request.person_id, status="active"
+                ).first()
+            if subcluster is None:
+                return photomgmt_pb2.ActionResponse(success=False, message="Target subcluster not found")
+            assigned = 0
+            for face_id in request.face_ids:
+                if session.get(Face, face_id) is None:
+                    continue
+                exists = session.query(SubclusterMember).filter_by(
+                    subcluster_id=subcluster.subcluster_id, face_id=face_id
+                ).first()
+                if exists is None:
+                    session.add(SubclusterMember(
+                        subcluster_id=subcluster.subcluster_id,
+                        face_id=face_id,
+                        distance_to_nearest_exemplar=0.0,
+                        assignment_method="manual",
+                    ))
+                    assigned += 1
+            subcluster.member_count = (subcluster.member_count or 0) + assigned
+            session.commit()
+            return photomgmt_pb2.ActionResponse(success=True, message=f"Assigned {assigned} face(s)")
+        except Exception as exc:
+            session.rollback()
+            return photomgmt_pb2.ActionResponse(success=False, message=str(exc))
+        finally:
+            session.close()
+
+    def GetOperationProgress(self, request, context):
+        session = get_session()
+        try:
+            from facevault.db.models import BackgroundJob
+            job = session.get(BackgroundJob, request.job_id)
+            if job is None:
+                context.abort(grpc.StatusCode.NOT_FOUND, "Operation not found")
+            yield photomgmt_pb2.ProgressUpdate(
+                total=100,
+                processed=int((job.progress or 0.0) * 100),
+                finished=job.status in {"completed", "failed"},
+                status_message=job.error_message or job.status,
+            )
+        finally:
+            session.close()
+
+    def PreviewCompositeAction(self, request, context):
+        session = get_session()
+        try:
+            from facevault.db.models import Person
+            if request.action_type == "merge_persons":
+                source = session.get(Person, request.source_person_id)
+                target = session.get(Person, request.target_person_id)
+                allowed = source is not None and target is not None and source.person_id != target.person_id
+                preview = {"action": request.action_type, "source": request.source_person_id,
+                           "target": request.target_person_id}
+            else:
+                allowed = False
+                preview = {"action": request.action_type, "target_ids": list(request.target_ids)}
+            return photomgmt_pb2.CompositeActionPreview(
+                allowed=allowed,
+                preview_json=json.dumps(preview, sort_keys=True),
+                message="Ready to apply" if allowed else "Unsupported or invalid action",
+            )
+        finally:
+            session.close()
+
+    def ApplyCompositeAction(self, request, context):
+        if request.action_type == "merge_persons":
+            return self.MergePersons(photomgmt_pb2.MergeRequest(
+                source_person_id=request.source_person_id,
+                target_person_id=request.target_person_id,
+            ), context)
+        return photomgmt_pb2.ActionResponse(success=False, message="Unsupported composite action")
+
         yield photomgmt_pb2.ProgressUpdate(
             total=len(embeddings),
             processed=0,

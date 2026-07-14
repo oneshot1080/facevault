@@ -2,6 +2,10 @@
 using System;
 using System.Threading.Tasks;
 using System.Collections.Generic;
+using System.Linq;
+using System.IO.Pipes;
+using System.Net.Http;
+using Grpc.Core;
 using Grpc.Net.Client;
 using FaceVault.Proto;
 
@@ -13,8 +17,39 @@ namespace FaceVault.Services
 
         public GrpcService()
         {
-            var channel = GrpcChannel.ForAddress("http://localhost:50051");
-            _client = new PhotoManagement.PhotoManagementClient(channel);
+            var endpoint = Environment.GetEnvironmentVariable("FACEVAULT_GRPC_ENDPOINT") ?? "http://localhost:50051";
+            if (endpoint.StartsWith("npipe://", StringComparison.OrdinalIgnoreCase))
+            {
+                var handler = new SocketsHttpHandler
+                {
+                    ConnectCallback = async (context, cancellationToken) =>
+                    {
+                        var pipeName = endpoint[(endpoint.LastIndexOf('/') + 1)..];
+                        var stream = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
+                        await stream.ConnectAsync(cancellationToken);
+                        return stream;
+                    }
+                };
+                _client = new PhotoManagement.PhotoManagementClient(
+                    GrpcChannel.ForAddress("http://localhost", new GrpcChannelOptions { HttpHandler = handler }));
+                return;
+            }
+            _client = new PhotoManagement.PhotoManagementClient(GrpcChannel.ForAddress(endpoint));
+        }
+
+        private static async Task<T> WithRetry<T>(Func<Task<T>> operation)
+        {
+            RpcException last = null;
+            for (var attempt = 0; attempt < 3; attempt++)
+            {
+                try { return await operation(); }
+                catch (RpcException ex) when (ex.StatusCode == StatusCode.Unavailable || ex.StatusCode == StatusCode.DeadlineExceeded)
+                {
+                    last = ex;
+                    await Task.Delay(TimeSpan.FromMilliseconds(100 * (attempt + 1)));
+                }
+            }
+            throw last ?? new RpcException(new Status(StatusCode.Unavailable, "RPC failed"));
         }
 
         public async Task<Pong> PingAsync()
@@ -131,6 +166,11 @@ namespace FaceVault.Services
             }
         }
 
+        public async Task<ActionResponse> UndoBatchAsync(string batchId)
+        {
+            return await WithRetry(() => _client.UndoBatchAsync(new UndoBatchRequest { BatchId = batchId ?? "" }).ResponseAsync);
+        }
+
         public async IAsyncEnumerable<ProgressUpdate> TriggerRefinementAsync(int maxCandidates = 5000, string requestId = "")
         {
             var request = new RefineRequest { MaxCandidates = maxCandidates, RequestId = requestId ?? "" };
@@ -139,6 +179,35 @@ namespace FaceVault.Services
             {
                 yield return call.ResponseStream.Current;
             }
+        }
+
+        public async Task<ActionResponse> AssignFacesAsync(IEnumerable<int> faceIds, int personId = 0, int subclusterId = 0, string requestId = "")
+        {
+            var request = new AssignFacesRequest { PersonId = personId, SubclusterId = subclusterId, RequestId = requestId ?? "" };
+            request.FaceIds.AddRange(faceIds ?? Enumerable.Empty<int>());
+            return await WithRetry(() => _client.AssignFacesAsync(request).ResponseAsync);
+        }
+
+        public async IAsyncEnumerable<ProgressUpdate> GetOperationProgressAsync(string jobId)
+        {
+            using var call = _client.GetOperationProgress(new OperationRequest { JobId = jobId ?? "" });
+            while (await call.ResponseStream.MoveNext(default)) yield return call.ResponseStream.Current;
+        }
+
+        public async Task<CompositeActionPreview> PreviewCompositeActionAsync(string actionType, int sourcePersonId = 0, int targetPersonId = 0)
+        {
+            return await WithRetry(() => _client.PreviewCompositeActionAsync(new CompositeActionRequest
+            {
+                ActionType = actionType ?? "", SourcePersonId = sourcePersonId, TargetPersonId = targetPersonId
+            }).ResponseAsync);
+        }
+
+        public async Task<ActionResponse> ApplyCompositeActionAsync(string actionType, int sourcePersonId = 0, int targetPersonId = 0, string requestId = "")
+        {
+            return await WithRetry(() => _client.ApplyCompositeActionAsync(new CompositeActionRequest
+            {
+                ActionType = actionType ?? "", SourcePersonId = sourcePersonId, TargetPersonId = targetPersonId, RequestId = requestId ?? ""
+            }).ResponseAsync);
         }
 
         public async Task<ScanProgressResponse> GetScanProgressAsync()

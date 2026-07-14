@@ -10,6 +10,10 @@ service PhotoManagement {
   rpc GetScanProgress(Empty) returns (ScanProgressResponse);
   rpc StopScan(Empty) returns (ActionResponse);
   rpc TriggerRefinement(RefineRequest) returns (stream ProgressUpdate);
+  rpc AssignFaces(AssignFacesRequest) returns (ActionResponse);
+  rpc GetOperationProgress(OperationRequest) returns (stream ProgressUpdate);
+  rpc PreviewCompositeAction(CompositeActionRequest) returns (CompositeActionPreview);
+  rpc ApplyCompositeAction(CompositeActionRequest) returns (ActionResponse);
 
   // Staging Area management
   rpc GetStagingItems(GetStagingRequest) returns (stream StagingItem);
@@ -27,6 +31,7 @@ service PhotoManagement {
   // History & Undo
   rpc GetEventLog(GetLogRequest) returns (stream EventLogEntry);
   rpc Undo(UndoRequest) returns (ActionResponse);
+  rpc UndoBatch(UndoBatchRequest) returns (ActionResponse);
 
   // Dashboard & Configuration
   rpc GetDashboard(Empty) returns (DashboardData);
@@ -64,6 +69,31 @@ message RefineRequest {
   int32 max_candidates = 1;
   string request_id = 2;
   int64 since_unix = 3;
+}
+
+message AssignFacesRequest {
+  repeated int32 face_ids = 1;
+  int32 person_id = 2;
+  int32 subcluster_id = 3;
+  string request_id = 4;
+}
+
+message OperationRequest {
+  string job_id = 1;
+}
+
+message CompositeActionRequest {
+  string action_type = 1;
+  repeated int32 target_ids = 2;
+  int32 source_person_id = 3;
+  int32 target_person_id = 4;
+  string request_id = 5;
+}
+
+message CompositeActionPreview {
+  bool allowed = 1;
+  string preview_json = 2;
+  string message = 3;
 }
 
 message IngestRequest {
@@ -184,6 +214,10 @@ message EventLogEntry {
 
 message UndoRequest {
   int32 event_id = 1;
+}
+
+message UndoBatchRequest {
+  string batch_id = 1;
 }
 
 message DashboardData {

@@ -54,6 +54,26 @@ class PhotoManagementStub:
                 request_serializer=photomgmt__pb2.RefineRequest.SerializeToString,
                 response_deserializer=photomgmt__pb2.ProgressUpdate.FromString,
                 _registered_method=True)
+        self.AssignFaces = channel.unary_unary(
+                '/facevault.PhotoManagement/AssignFaces',
+                request_serializer=photomgmt__pb2.AssignFacesRequest.SerializeToString,
+                response_deserializer=photomgmt__pb2.ActionResponse.FromString,
+                _registered_method=True)
+        self.GetOperationProgress = channel.unary_stream(
+                '/facevault.PhotoManagement/GetOperationProgress',
+                request_serializer=photomgmt__pb2.OperationRequest.SerializeToString,
+                response_deserializer=photomgmt__pb2.ProgressUpdate.FromString,
+                _registered_method=True)
+        self.PreviewCompositeAction = channel.unary_unary(
+                '/facevault.PhotoManagement/PreviewCompositeAction',
+                request_serializer=photomgmt__pb2.CompositeActionRequest.SerializeToString,
+                response_deserializer=photomgmt__pb2.CompositeActionPreview.FromString,
+                _registered_method=True)
+        self.ApplyCompositeAction = channel.unary_unary(
+                '/facevault.PhotoManagement/ApplyCompositeAction',
+                request_serializer=photomgmt__pb2.CompositeActionRequest.SerializeToString,
+                response_deserializer=photomgmt__pb2.ActionResponse.FromString,
+                _registered_method=True)
         self.GetStagingItems = channel.unary_stream(
                 '/facevault.PhotoManagement/GetStagingItems',
                 request_serializer=photomgmt__pb2.GetStagingRequest.SerializeToString,
@@ -107,6 +127,11 @@ class PhotoManagementStub:
         self.Undo = channel.unary_unary(
                 '/facevault.PhotoManagement/Undo',
                 request_serializer=photomgmt__pb2.UndoRequest.SerializeToString,
+                response_deserializer=photomgmt__pb2.ActionResponse.FromString,
+                _registered_method=True)
+        self.UndoBatch = channel.unary_unary(
+                '/facevault.PhotoManagement/UndoBatch',
+                request_serializer=photomgmt__pb2.UndoBatchRequest.SerializeToString,
                 response_deserializer=photomgmt__pb2.ActionResponse.FromString,
                 _registered_method=True)
         self.GetDashboard = channel.unary_unary(
@@ -189,6 +214,30 @@ class PhotoManagementServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def AssignFaces(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def GetOperationProgress(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def PreviewCompositeAction(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ApplyCompositeAction(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
     def GetStagingItems(self, request, context):
         """Staging Area management
         """
@@ -253,6 +302,12 @@ class PhotoManagementServicer:
         raise NotImplementedError('Method not implemented!')
 
     def Undo(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def UndoBatch(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -344,6 +399,26 @@ def add_PhotoManagementServicer_to_server(servicer, server):
                     request_deserializer=photomgmt__pb2.RefineRequest.FromString,
                     response_serializer=photomgmt__pb2.ProgressUpdate.SerializeToString,
             ),
+            'AssignFaces': grpc.unary_unary_rpc_method_handler(
+                    servicer.AssignFaces,
+                    request_deserializer=photomgmt__pb2.AssignFacesRequest.FromString,
+                    response_serializer=photomgmt__pb2.ActionResponse.SerializeToString,
+            ),
+            'GetOperationProgress': grpc.unary_stream_rpc_method_handler(
+                    servicer.GetOperationProgress,
+                    request_deserializer=photomgmt__pb2.OperationRequest.FromString,
+                    response_serializer=photomgmt__pb2.ProgressUpdate.SerializeToString,
+            ),
+            'PreviewCompositeAction': grpc.unary_unary_rpc_method_handler(
+                    servicer.PreviewCompositeAction,
+                    request_deserializer=photomgmt__pb2.CompositeActionRequest.FromString,
+                    response_serializer=photomgmt__pb2.CompositeActionPreview.SerializeToString,
+            ),
+            'ApplyCompositeAction': grpc.unary_unary_rpc_method_handler(
+                    servicer.ApplyCompositeAction,
+                    request_deserializer=photomgmt__pb2.CompositeActionRequest.FromString,
+                    response_serializer=photomgmt__pb2.ActionResponse.SerializeToString,
+            ),
             'GetStagingItems': grpc.unary_stream_rpc_method_handler(
                     servicer.GetStagingItems,
                     request_deserializer=photomgmt__pb2.GetStagingRequest.FromString,
@@ -397,6 +472,11 @@ def add_PhotoManagementServicer_to_server(servicer, server):
             'Undo': grpc.unary_unary_rpc_method_handler(
                     servicer.Undo,
                     request_deserializer=photomgmt__pb2.UndoRequest.FromString,
+                    response_serializer=photomgmt__pb2.ActionResponse.SerializeToString,
+            ),
+            'UndoBatch': grpc.unary_unary_rpc_method_handler(
+                    servicer.UndoBatch,
+                    request_deserializer=photomgmt__pb2.UndoBatchRequest.FromString,
                     response_serializer=photomgmt__pb2.ActionResponse.SerializeToString,
             ),
             'GetDashboard': grpc.unary_unary_rpc_method_handler(
@@ -558,6 +638,114 @@ class PhotoManagement:
             '/facevault.PhotoManagement/TriggerRefinement',
             photomgmt__pb2.RefineRequest.SerializeToString,
             photomgmt__pb2.ProgressUpdate.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def AssignFaces(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/facevault.PhotoManagement/AssignFaces',
+            photomgmt__pb2.AssignFacesRequest.SerializeToString,
+            photomgmt__pb2.ActionResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetOperationProgress(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_stream(
+            request,
+            target,
+            '/facevault.PhotoManagement/GetOperationProgress',
+            photomgmt__pb2.OperationRequest.SerializeToString,
+            photomgmt__pb2.ProgressUpdate.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def PreviewCompositeAction(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/facevault.PhotoManagement/PreviewCompositeAction',
+            photomgmt__pb2.CompositeActionRequest.SerializeToString,
+            photomgmt__pb2.CompositeActionPreview.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ApplyCompositeAction(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/facevault.PhotoManagement/ApplyCompositeAction',
+            photomgmt__pb2.CompositeActionRequest.SerializeToString,
+            photomgmt__pb2.ActionResponse.FromString,
             options,
             channel_credentials,
             insecure,
@@ -854,6 +1042,33 @@ class PhotoManagement:
             target,
             '/facevault.PhotoManagement/Undo',
             photomgmt__pb2.UndoRequest.SerializeToString,
+            photomgmt__pb2.ActionResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def UndoBatch(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/facevault.PhotoManagement/UndoBatch',
+            photomgmt__pb2.UndoBatchRequest.SerializeToString,
             photomgmt__pb2.ActionResponse.FromString,
             options,
             channel_credentials,
