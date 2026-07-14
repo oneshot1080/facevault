@@ -886,19 +886,17 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
             for _ in range(3):
                 engine._app.get(dummy_img)
                 
-            # Benchmark for at least 3 seconds to ensure Task Manager captures the GPU utilization
-            # Add time.sleep(0.01) to yield GIL and prevent gRPC connection starvation/timeouts
+            # Benchmark 10 iterations with 50ms sleep between each to keep CPU utilization low
             start_time = time.perf_counter()
-            iterations = 0
-            while time.perf_counter() - start_time < 3.0:
+            for _ in range(10):
                 engine._app.get(dummy_img)
-                iterations += 1
-                time.sleep(0.01)
+                time.sleep(0.05)
             end_time = time.perf_counter()
             
-            total_time = end_time - start_time
-            avg_time = total_time / iterations if iterations > 0 else 0.0
-            iters_per_sec = iterations / total_time if total_time > 0 else 0.0
+            # Exclude sleep time from the throughput calculation to represent true hardware performance
+            net_time = (end_time - start_time) - (10 * 0.05)
+            avg_time = net_time / 10.0 if net_time > 0 else 0.001
+            iters_per_sec = 1.0 / avg_time
             
             # 3. Retrieve system GPU name
             try:
