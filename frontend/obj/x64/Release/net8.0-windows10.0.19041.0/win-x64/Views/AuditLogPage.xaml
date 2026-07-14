@@ -1,0 +1,80 @@
+﻿<!-- FaceVault/Views/AuditLogPage.xaml -->
+<Page
+    x:Class="FaceVault.Views.AuditLogPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    xmlns:proto="using:FaceVault.Proto"
+    mc:Ignorable="d">
+
+    <Grid Margin="24">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- Header -->
+        <TextBlock Grid.Row="0" Text="System Audit Logs" Style="{ThemeResource TitleTextBlockStyle}" Foreground="{ThemeResource AccentLightPurpleBrush}" Margin="0,0,0,24"/>
+
+        <!-- Controls -->
+        <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="12" Margin="0,0,0,16">
+            <Button x:ConnectionId='8' x:Name="RefreshButton" Content="Refresh Logs"                             Background="{ThemeResource AccentPurpleBrush}" Foreground="White" BorderBrush="Transparent"/>
+            <TextBlock x:ConnectionId='9' x:Name="LogCountText" Text="Showing 0 recent entries" VerticalAlignment="Center" Foreground="{ThemeResource TextSecondaryBrush}"/>
+        </StackPanel>
+
+        <!-- Logs ListView -->
+        <Border Grid.Row="2" Background="{ThemeResource PanelBackgroundBrush}" BorderBrush="{ThemeResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="12">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
+                <!-- Column Headers -->
+                <Grid Grid.Row="0" Background="#181824" Padding="12,8" Margin="0,0,0,8" CornerRadius="4">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="60"/>
+                        <ColumnDefinition Width="150"/>
+                        <ColumnDefinition Width="150"/>
+                        <ColumnDefinition Width="100"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Text="ID" FontWeight="Bold" Foreground="{ThemeResource AccentLightPurpleBrush}"/>
+                    <TextBlock Grid.Column="1" Text="Timestamp" FontWeight="Bold" Foreground="{ThemeResource AccentLightPurpleBrush}"/>
+                    <TextBlock Grid.Column="2" Text="Event Type" FontWeight="Bold" Foreground="{ThemeResource AccentLightPurpleBrush}"/>
+                    <TextBlock Grid.Column="3" Text="Actor" FontWeight="Bold" Foreground="{ThemeResource AccentLightPurpleBrush}"/>
+                    <TextBlock Grid.Column="4" Text="Details / Reason" FontWeight="Bold" Foreground="{ThemeResource AccentLightPurpleBrush}"/>
+                </Grid>
+                
+                <ListView x:ConnectionId='3' Grid.Row="1" x:Name="LogsListView" SelectionMode="Single" Background="Transparent">
+                    <ListView.ItemTemplate>
+                        <DataTemplate                                 >
+                            <Grid x:ConnectionId='5' Padding="4,8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="60"/>
+                                    <ColumnDefinition Width="150"/>
+                                    <ColumnDefinition Width="150"/>
+                                    <ColumnDefinition Width="100"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="{Binding EventId}" Foreground="{ThemeResource TextPrimaryBrush}"/>
+                                <TextBlock Grid.Column="1" Text="{Binding Timestamp}" Foreground="{ThemeResource TextSecondaryBrush}"/>
+                                <TextBlock Grid.Column="2" Text="{Binding EventType}" Foreground="{ThemeResource TextPrimaryBrush}" FontWeight="SemiBold"/>
+                                <TextBlock x:ConnectionId='6' Grid.Column="3"                       Foreground="{ThemeResource AccentLightPurpleBrush}"/>
+                                <TextBlock x:ConnectionId='7' Grid.Column="4"                               Foreground="{ThemeResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis"/>
+                            </Grid>
+                        </DataTemplate>
+                    </ListView.ItemTemplate>
+                </ListView>
+            </Grid>
+        </Border>
+
+        <!-- Status -->
+        <Grid Grid.Row="3" Margin="0,16,0,0">
+            <TextBlock x:ConnectionId='2' x:Name="StatusText" Text="Ready" Foreground="{ThemeResource TextSecondaryBrush}"/>
+        </Grid>
+    </Grid>
+</Page>
+
