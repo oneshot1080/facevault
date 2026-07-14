@@ -63,3 +63,73 @@ def test_named_pipe_proxy_forwards_bytes_to_loopback_server():
         proxy.stop()
         listener.close()
         server_thread.join(timeout=2)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Named Pipe transport is Windows-only")
+def test_named_pipe_proxy_accepts_two_concurrent_clients():
+    import pywintypes
+    import win32con
+    import win32file
+
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(2)
+
+    def echo_server():
+        workers = []
+        for _ in range(2):
+            try:
+                connection, _ = listener.accept()
+            except OSError:
+                return
+            worker = threading.Thread(
+                target=lambda conn: (conn.sendall(conn.recv(4)), conn.close()),
+                args=(connection,),
+                daemon=True,
+            )
+            workers.append(worker)
+            worker.start()
+        for worker in workers:
+            worker.join(timeout=2)
+
+    server_thread = threading.Thread(target=echo_server, daemon=True)
+    server_thread.start()
+    proxy = NamedPipeProxy(target_port=listener.getsockname()[1]).start()
+    handles = []
+    try:
+        deadline = time.time() + 5
+        while len(handles) < 2 and time.time() < deadline:
+            try:
+                handles.append(win32file.CreateFile(
+                    r"\\.\pipe\FaceVault",
+                    win32con.GENERIC_READ | win32con.GENERIC_WRITE,
+                    0, None, win32con.OPEN_EXISTING, 0, None,
+                ))
+            except pywintypes.error as exc:
+                if exc.winerror not in (2, 231):
+                    raise
+                time.sleep(0.05)
+
+        assert len(handles) == 2
+        for handle in handles:
+            win32file.WriteFile(handle, b"ping")
+        responses = []
+        readers = [
+            threading.Thread(
+                target=lambda handle: responses.append(win32file.ReadFile(handle, 4)[1]),
+                args=(handle,),
+            )
+            for handle in handles
+        ]
+        for reader in readers:
+            reader.start()
+        for reader in readers:
+            reader.join(timeout=3)
+        assert not any(reader.is_alive() for reader in readers)
+        assert responses == [b"ping", b"ping"]
+    finally:
+        for handle in handles:
+            win32file.CloseHandle(handle)
+        proxy.stop()
+        listener.close()
+        server_thread.join(timeout=2)

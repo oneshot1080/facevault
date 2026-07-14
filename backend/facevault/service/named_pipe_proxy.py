@@ -17,6 +17,7 @@ class NamedPipeProxy:
         self._stop = threading.Event()
         self._thread = None
         self._handles = set()
+        self._workers = set()
 
     def start(self):
         if self._thread and self._thread.is_alive():
@@ -27,14 +28,26 @@ class NamedPipeProxy:
 
     def stop(self):
         self._stop.set()
-        for handle in list(self._handles):
-            try:
-                import win32file
-                win32file.CloseHandle(handle)
-            except Exception:
-                pass
+        try:
+            import win32con
+            import win32file
+
+            wake_handle = win32file.CreateFile(
+                PIPE_PATH,
+                win32con.GENERIC_READ | win32con.GENERIC_WRITE,
+                0,
+                None,
+                win32con.OPEN_EXISTING,
+                0,
+                None,
+            )
+            win32file.CloseHandle(wake_handle)
+        except Exception:
+            pass
         if self._thread:
             self._thread.join(timeout=2)
+        for worker in list(self._workers):
+            worker.join(timeout=2)
 
     def _run(self):
         try:
@@ -49,7 +62,7 @@ class NamedPipeProxy:
                 PIPE_PATH,
                 win32pipe.PIPE_ACCESS_DUPLEX,
                 win32pipe.PIPE_TYPE_BYTE | win32pipe.PIPE_READMODE_BYTE | win32pipe.PIPE_WAIT,
-                1,
+                win32pipe.PIPE_UNLIMITED_INSTANCES,
                 65536,
                 65536,
                 0,
@@ -64,25 +77,43 @@ class NamedPipeProxy:
                         raise
                 if self._stop.is_set():
                     break
-                # Synchronous reads on a duplex handle can block a concurrent
-                # WriteFile. Non-blocking polling keeps both stream directions
-                # live for gRPC's bidirectional byte stream.
-                win32pipe.SetNamedPipeHandleState(
-                    handle,
-                    win32pipe.PIPE_READMODE_BYTE | win32pipe.PIPE_NOWAIT,
-                    None,
-                    None,
+                worker = threading.Thread(
+                    target=self._serve_connection,
+                    args=(handle, win32file, win32pipe),
+                    daemon=True,
                 )
-                self._forward(handle, win32file)
+                self._workers.add(worker)
+                worker.start()
+                handle = None
             except Exception:
                 pass
             finally:
-                self._handles.discard(handle)
-                try:
-                    win32pipe.DisconnectNamedPipe(handle)
-                    win32file.CloseHandle(handle)
-                except Exception:
-                    pass
+                if handle is not None:
+                    self._close_handle(handle, win32file, win32pipe)
+
+    def _serve_connection(self, handle, win32file, win32pipe):
+        try:
+            # Synchronous reads on a duplex handle can block a concurrent
+            # WriteFile. Non-blocking polling keeps both stream directions
+            # live for gRPC's bidirectional byte stream.
+            win32pipe.SetNamedPipeHandleState(
+                handle,
+                win32pipe.PIPE_READMODE_BYTE | win32pipe.PIPE_NOWAIT,
+                None,
+                None,
+            )
+            self._forward(handle, win32file)
+        finally:
+            self._close_handle(handle, win32file, win32pipe)
+            self._workers.discard(threading.current_thread())
+
+    def _close_handle(self, handle, win32file, win32pipe):
+        self._handles.discard(handle)
+        try:
+            win32pipe.DisconnectNamedPipe(handle)
+            win32file.CloseHandle(handle)
+        except Exception:
+            pass
 
     def _forward(self, handle, win32file):
         sock = socket.create_connection((self.target_host, self.target_port), timeout=5)
