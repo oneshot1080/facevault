@@ -39,6 +39,11 @@ class IngestionService:
         return h.hexdigest()
 
     def ingest_file(self, file_path: str, batch_id: str = None) -> Optional[Photo]:
+        with self.uow:
+            existing = self.uow.session.query(Photo).filter_by(file_path=file_path).first()
+            if existing:
+                return None
+
         file_hash = self._hash_file(file_path)
         
         with self.uow:
