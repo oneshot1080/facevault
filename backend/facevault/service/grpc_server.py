@@ -886,15 +886,17 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
             for _ in range(3):
                 engine._app.get(dummy_img)
                 
-            # Benchmark 10 iterations
+            # Benchmark for at least 3 seconds to ensure Task Manager captures the GPU utilization
             start_time = time.perf_counter()
-            for _ in range(10):
+            iterations = 0
+            while time.perf_counter() - start_time < 3.0:
                 engine._app.get(dummy_img)
+                iterations += 1
             end_time = time.perf_counter()
             
             total_time = end_time - start_time
-            avg_time = total_time / 10.0
-            iters_per_sec = 1.0 / avg_time if avg_time > 0 else 0.0
+            avg_time = total_time / iterations if iterations > 0 else 0.0
+            iters_per_sec = iterations / total_time if total_time > 0 else 0.0
             
             # 3. Retrieve system GPU name
             try:
