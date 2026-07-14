@@ -1,9 +1,12 @@
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.IO;
 using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
@@ -35,8 +38,8 @@ namespace FaceVault.Views
             foreach (var key in new[] { "quality_score", "detection_confidence", "distance", "confidence", "signal", "occurrence_count" })
                 if (Payload.TryGetProperty(key, out var value)) metrics.Add($"{key.Replace('_', ' ')}: {value}");
             Metrics = string.Join(" • ", metrics);
-            var path = GetString("preview_path");
-            if (!string.IsNullOrWhiteSpace(path)) { try { Preview = new BitmapImage(new Uri(path)); } catch { } }
+            var previewUri = StagingPreview.GetFileUri(GetString("preview_path"));
+            if (previewUri is not null) Preview = new BitmapImage(previewUri);
         }
         public StagingItem Item { get; }
         public JsonElement Payload { get; }
@@ -46,6 +49,10 @@ namespace FaceVault.Views
         public string PrimaryAction { get; }
         public string SecondaryAction { get; }
         public BitmapImage? Preview { get; }
+        public bool HasPreview => Preview is not null;
+        public string PreviewHint => HasPreview ? "Double-click to view the full image" : "Original image is unavailable";
+        public Visibility PreviewVisibility => HasPreview ? Visibility.Visible : Visibility.Collapsed;
+        public Visibility MissingPreviewVisibility => HasPreview ? Visibility.Collapsed : Visibility.Visible;
         public Visibility PrimaryVisibility => string.IsNullOrEmpty(PrimaryAction) ? Visibility.Collapsed : Visibility.Visible;
         public Visibility SecondaryVisibility => string.IsNullOrEmpty(SecondaryAction) ? Visibility.Collapsed : Visibility.Visible;
         public string GetString(string name) => Payload.TryGetProperty(name, out var value) ? value.ToString() : "";
@@ -67,6 +74,80 @@ namespace FaceVault.Views
             StagingListView.ItemsSource = _items;
         }
         private async void Page_Loaded(object sender, RoutedEventArgs e) => await LoadItemsAsync();
+        private async void RepairRescanButton_Click(object sender, RoutedEventArgs e)
+        {
+            var originalContent = RepairRescanButton.Content;
+            RepairRescanButton.IsEnabled = false;
+            try
+            {
+                var folders = await _grpcService.GetFoldersAsync();
+                var config = await _grpcService.GetConfigAsync();
+                config.Settings.TryGetValue("output_dir", out var outputDirectory);
+                var outputPath = string.IsNullOrWhiteSpace(outputDirectory) ? "" : Path.GetFullPath(outputDirectory);
+                var sources = folders.WatchedFolders
+                    .Where(path => !string.IsNullOrWhiteSpace(path) && Directory.Exists(path))
+                    .Where(path => string.IsNullOrWhiteSpace(outputPath) || !string.Equals(Path.GetFullPath(path), outputPath, StringComparison.OrdinalIgnoreCase))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+                if (sources.Count == 0)
+                {
+                    await new ContentDialog
+                    {
+                        Title = "No source folders to scan",
+                        Content = "Add an existing source folder in Folders before repairing staging paths.",
+                        CloseButtonText = "Close",
+                        XamlRoot = XamlRoot,
+                    }.ShowAsync();
+                    return;
+                }
+
+                ProgressUpdate? finalProgress = null;
+                await foreach (var progress in _grpcService.IngestPhotosAsync(sources))
+                {
+                    finalProgress = progress;
+                    RepairRescanButton.Content = $"Repairing: {progress.Processed}/{progress.Total}";
+                }
+                await LoadItemsAsync();
+                var errors = finalProgress?.Errors ?? 0;
+                await new ContentDialog
+                {
+                    Title = "Repair & rescan complete",
+                    Content = errors == 0
+                        ? "Source paths were checked and the staging list was refreshed."
+                        : $"Source paths were checked. {errors} files could not be processed.",
+                    CloseButtonText = "Close",
+                    XamlRoot = XamlRoot,
+                }.ShowAsync();
+            }
+            catch (Exception ex)
+            {
+                await new ContentDialog
+                {
+                    Title = "Repair & rescan failed",
+                    Content = ex.Message,
+                    CloseButtonText = "Close",
+                    XamlRoot = XamlRoot,
+                }.ShowAsync();
+            }
+            finally
+            {
+                RepairRescanButton.Content = originalContent;
+                RepairRescanButton.IsEnabled = true;
+            }
+        }
+        private async void Preview_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
+        {
+            if (sender is not FrameworkElement { DataContext: StagingCard card } || card.Preview is null) return;
+            var image = new Image { Source = card.Preview, Stretch = Stretch.Uniform, MaxWidth = 1000, MaxHeight = 700 };
+            var dialog = new ContentDialog
+            {
+                Title = card.Title,
+                Content = new ScrollViewer { Content = image, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Auto },
+                CloseButtonText = "Close",
+                XamlRoot = XamlRoot,
+            };
+            await dialog.ShowAsync();
+        }
         private async Task LoadItemsAsync()
         {
             _items.Clear();
@@ -90,15 +171,39 @@ namespace FaceVault.Views
             var picker = new ComboBox { ItemsSource = _persons, DisplayMemberPath = "Name", PlaceholderText = "Choose a person" };
             var dialog = new ContentDialog { Title = create ? "Create person" : "Assign person", Content = create ? input : picker, PrimaryButtonText = "Confirm", CloseButtonText = "Cancel", XamlRoot = XamlRoot };
             if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
-            var resolution = create ? $"create:{input.Text.Trim()}" : picker.SelectedItem is PersonItem person ? $"assign:{person.Id}" : "";
-            if (string.IsNullOrWhiteSpace(resolution)) return;
+            if (!StagingResolutionPolicy.TryBuildPersonResolution(
+                    create,
+                    input.Text,
+                    picker.SelectedItem as PersonItem,
+                    out var resolution,
+                    out var validationError))
+            {
+                await new ContentDialog
+                {
+                    Title = "Cannot confirm assignment",
+                    Content = validationError,
+                    CloseButtonText = "Close",
+                    XamlRoot = XamlRoot,
+                }.ShowAsync();
+                return;
+            }
             if (card.Item.ItemType == "bulk_import_onboarding" && !create && picker.SelectedItem is PersonItem target)
             {
                 var faceIds = card.Payload.TryGetProperty("face_ids", out var faces)
                     ? faces.EnumerateArray().Where(face => face.TryGetInt32(out _)).Select(face => face.GetInt32())
                     : Enumerable.Empty<int>();
                 var assigned = await _grpcService.AssignFacesAsync(faceIds, target.Id);
-                if (!assigned.Success) return;
+                if (!assigned.Success)
+                {
+                    await new ContentDialog
+                    {
+                        Title = "Assignment failed",
+                        Content = StagingResolutionPolicy.FailureMessage(assigned),
+                        CloseButtonText = "Close",
+                        XamlRoot = XamlRoot,
+                    }.ShowAsync();
+                    return;
+                }
                 await ResolveAsync(card, "accepted");
                 return;
             }
@@ -131,7 +236,20 @@ namespace FaceVault.Views
         private async Task ResolveAsync(StagingCard card, string resolution)
         {
             var response = await _commandBus.ExecuteAsync(new ResolveStagingCommand(card.Item.Id, resolution));
-            if (response.Success) await LoadItemsAsync();
+            if (!StagingResolutionPolicy.ShouldRemoveCard(response))
+            {
+                await new ContentDialog
+                {
+                    Title = "Could not resolve staging item",
+                    Content = StagingResolutionPolicy.FailureMessage(response),
+                    CloseButtonText = "Close",
+                    XamlRoot = XamlRoot,
+                }.ShowAsync();
+                return;
+            }
+
+            _items.Remove(card);
+            await LoadItemsAsync();
         }
     }
 }

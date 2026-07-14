@@ -10,7 +10,10 @@
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
-        <TextBlock Text="Staging Area Review" Style="{ThemeResource TitleTextBlockStyle}" Foreground="{ThemeResource AccentLightPurpleBrush}" />
+        <Grid>
+            <TextBlock Text="Staging Area Review" Style="{ThemeResource TitleTextBlockStyle}" Foreground="{ThemeResource AccentLightPurpleBrush}" />
+            <Button x:Name="RepairRescanButton" Content="Repair paths &amp; rescan sources" HorizontalAlignment="Right" Click="RepairRescanButton_Click" />
+        </Grid>
         <TextBlock Grid.Row="1" Text="Review each suggestion with its image, reason, and safe next action." Foreground="{ThemeResource TextSecondaryBrush}" />
         <ListView x:Name="StagingListView" Grid.Row="2" Margin="0,8,0,0" SelectionMode="None" Background="Transparent">
             <ListView.ItemContainerStyle>
@@ -24,10 +27,17 @@
                 <DataTemplate>
                     <Border Background="{ThemeResource PanelBackgroundBrush}" BorderBrush="{ThemeResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="14">
                         <Grid ColumnSpacing="14">
-                            <Grid.ColumnDefinitions><ColumnDefinition Width="124" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                            <Border Width="120" Height="120" CornerRadius="6" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}">
-                                <Image Source="{Binding Preview}" Stretch="UniformToFill" />
-                            </Border>
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="234" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                            <Grid Width="220" Height="220" DoubleTapped="Preview_DoubleTapped" ToolTipService.ToolTip="{Binding PreviewHint}">
+                                <Border CornerRadius="6" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}">
+                                    <Image Source="{Binding Preview}" Stretch="UniformToFill" Visibility="{Binding PreviewVisibility}" />
+                                </Border>
+                                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="6" Visibility="{Binding MissingPreviewVisibility}">
+                                    <SymbolIcon Symbol="Pictures" HorizontalAlignment="Center" Foreground="{ThemeResource TextSecondaryBrush}" />
+                                    <TextBlock Text="Image unavailable" HorizontalAlignment="Center" Foreground="{ThemeResource TextSecondaryBrush}" />
+                                    <TextBlock Text="Original file cannot be found" FontSize="12" HorizontalAlignment="Center" Foreground="{ThemeResource TextSecondaryBrush}" />
+                                </StackPanel>
+                            </Grid>
                             <StackPanel Grid.Column="1" Spacing="6">
                                 <TextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="17" />
                                 <TextBlock Text="{Binding Description}" TextWrapping="Wrap" Foreground="{ThemeResource TextSecondaryBrush}" />

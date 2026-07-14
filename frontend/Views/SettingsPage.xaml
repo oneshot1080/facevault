@@ -30,6 +30,20 @@
                     </StackPanel>
                 </Border>
 
+                <Border Background="{ThemeResource PanelBackgroundBrush}" BorderBrush="{ThemeResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="16">
+                    <StackPanel Spacing="8">
+                        <TextBlock Text="Scan Depth" Style="{ThemeResource SubtitleTextBlockStyle}" Foreground="{ThemeResource AccentLightPurpleBrush}" FontWeight="SemiBold"/>
+                        <TextBlock Text="How many subfolder levels are included when scanning a selected folder. Choose Unlimited to scan the whole tree." Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextSecondaryBrush}" TextWrapping="Wrap"/>
+                        <ComboBox x:Name="ScanDepthComboBox" IsEditable="True" Width="240" HorizontalAlignment="Left">
+                            <x:String>This folder only (0)</x:String>
+                            <x:String>1 subfolder level</x:String>
+                            <x:String>2 subfolder levels</x:String>
+                            <x:String>3 subfolder levels</x:String>
+                            <x:String>Unlimited</x:String>
+                        </ComboBox>
+                    </StackPanel>
+                </Border>
+
                 <!-- Recognition Thresholds - k Factor -->
                 <Border Background="{ThemeResource PanelBackgroundBrush}" BorderBrush="{ThemeResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="16">
                     <StackPanel Spacing="4">
