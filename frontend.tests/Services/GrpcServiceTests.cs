@@ -104,5 +104,18 @@ namespace FaceVault.Tests.Services
             await _mockService.Received(1).PreviewCompositeActionAsync("merge_persons", 3, 4);
             await _mockService.Received(1).ApplyCompositeActionAsync("merge_persons", 3, 4, "batch-1");
         }
+
+        [Fact]
+        public void BackendRestartPolicy_AllowsOnlyTwoRestartsUntilHeartbeatSucceeds()
+        {
+            var policy = new BackendRestartPolicy();
+
+            policy.TryAcquireRestart().Should().BeTrue();
+            policy.TryAcquireRestart().Should().BeTrue();
+            policy.TryAcquireRestart().Should().BeFalse();
+
+            policy.RecordHeartbeatSuccess();
+            policy.TryAcquireRestart().Should().BeTrue();
+        }
     }
 }
