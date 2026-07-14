@@ -375,6 +375,12 @@ namespace FaceVault.Views
 
         private void MergeCheckBox_Changed(object sender, RoutedEventArgs e)
         {
+            // Keep the view-model selection state authoritative. The Checked /
+            // Unchecked event can run before x:Bind propagates IsChecked, so
+            // relying on the generated binding alone leaves Merge disabled.
+            if (sender is CheckBox checkBox && checkBox.DataContext is PersonViewModel person)
+                person.IsSelected = checkBox.IsChecked == true;
+
             UpdateMergeButtonState();
         }
 

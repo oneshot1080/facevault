@@ -17,6 +17,7 @@ This checklist records evidence from the current implementation worktree.
 - Heartbeat, retries, circuit breaker, restart limit, graceful shutdown, and application error logging are implemented.
 - Frontend user mutations are MediatR requests with dedicated handlers behind `UserActionCommandBus`; command dispatch is covered by frontend tests.
 - Person merge UI requests a typed composite preview, shows the exact JSON item list, requires explicit confirmation, and applies through a batch-id-bearing MediatR command.
+- Person selection records checkbox state directly in its view model, so `Merge Selected` enables only after exactly two persons are selected.
 - Staging mutations require confirmation; history renders before/after snapshots; settings expose spec controls.
 
 ## Verification results
@@ -31,9 +32,10 @@ This checklist records evidence from the current implementation worktree.
 - Packaged lifecycle smoke: closing the native window exits the frontend within 15 seconds; killing its gRPC backend child is followed by a new backend PID after the 8-second heartbeat window.
 - Packaged lifecycle regression: `AppWindow.Closing` now cancels the first close, waits for the backend Shutdown/grace period, then closes the window; the verified close leaves neither the frontend nor its backend child process orphaned.
 - Composite UI contract: `PersonsPage.MergeButton_Click` now follows preview → confirmation → apply, while the backend preview enumerates the source person and every moved subcluster with before/after states.
+- Packaged composite E2E: seeded two temporary Persons, selected both through native UI input, displayed the exact Person/subcluster preview, applied the merge, and confirmed two per-item events sharing one batch ID. Batch undo restored both persons/subclusters and created two revert events.
 - Frontend Release build: exit code 0; existing nullable/generated-source warnings remain.
 - GitNexus `detect_changes()` was run before each implementation commit.
 
-## Still requiring runtime evidence
+## Remaining release hygiene
 
-- Packaged UI multi-item merge runtime with populated persons remains the only runtime evidence gap; the code path and backend per-item/batch audit contract are covered by tests and static review.
+- Build-generated protobuf source and build/cache artifacts remain dirty by design; they are excluded from source commits.
