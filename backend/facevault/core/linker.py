@@ -28,3 +28,16 @@ def link_faces_to_bodies(faces: list[dict], bodies: list[dict], threshold: float
         if best_iou > threshold:
             links[face["id"]] = best_body_id
     return links
+
+
+def suppress_overlapping_faces(faces: list, threshold: float = 0.6) -> tuple[list, list]:
+    """Keep the highest-confidence detection for heavily overlapping boxes."""
+    kept = []
+    discarded = []
+    for candidate in sorted(faces, key=lambda face: float(face.det_score), reverse=True):
+        if any(compute_iou(tuple(candidate.bbox), tuple(existing.bbox)) > threshold for existing in kept):
+            discarded.append(candidate)
+        else:
+            kept.append(candidate)
+    kept_ids = {id(face) for face in kept}
+    return [face for face in faces if id(face) in kept_ids], discarded

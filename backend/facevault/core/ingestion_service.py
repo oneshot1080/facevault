@@ -10,11 +10,13 @@ from facevault.db.models import Photo, Face, Body, Embedding, StagingItem, Model
 from facevault.engine.face_engine import FaceEngine
 from facevault.engine.yolo_engine import YoloEngine
 from facevault.core.quality import calculate_quality_score
-from facevault.core.linker import link_faces_to_bodies
+from facevault.core.linker import link_faces_to_bodies, suppress_overlapping_faces
 from facevault.core.loader import load_active_subclusters_with_exemplars
 from facevault.core.assignment import assign_face_to_subclusters
 
 class IngestionService:
+    DETECT_CONF_MIN = 0.5
+    QUALITY_MIN = 0.3
     def __init__(
         self,
         uow: UnitOfWork,
@@ -86,6 +88,20 @@ class IngestionService:
                 elif hasattr(self.face_engine, "detect_faces"):
                     detected_faces = self.face_engine.detect_faces(image)
 
+            detected_faces, overlapping_faces = suppress_overlapping_faces(detected_faces)
+            for discarded in overlapping_faces:
+                self.uow.event_log.add_log(
+                    event_type="face_discarded_overlap",
+                    actor="system",
+                    target_type="photo",
+                    target_id=photo.photo_id,
+                    trigger_reason={
+                        "reason": "face_bbox_iou_above_limit",
+                        "iou_limit": 0.6,
+                        "detection_confidence": float(discarded.det_score),
+                    },
+                )
+
             # Get or create active ModelVersion for ArcFace embeddings
             model_ver_id = None
             if detected_faces:
@@ -104,6 +120,19 @@ class IngestionService:
             # Save faces and embeddings
             face_records = []
             for f in detected_faces:
+                if float(f.det_score) < self.DETECT_CONF_MIN:
+                    self.uow.event_log.add_log(
+                        event_type="face_discarded_detection",
+                        actor="system",
+                        target_type="photo",
+                        target_id=photo.photo_id,
+                        trigger_reason={
+                            "reason": "detection_confidence_below_minimum",
+                            "detection_confidence": float(f.det_score),
+                            "detect_conf_min": self.DETECT_CONF_MIN,
+                        },
+                    )
+                    continue
                 x1, y1, x2, y2 = f.bbox
                 bbox_w = x2 - x1
                 bbox_h = y2 - y1
@@ -116,7 +145,7 @@ class IngestionService:
 
                 embedding_id = None
                 # Filter low-quality faces (<0.3 score) -> stage in staging_items as 'uncertain_face' without embedding
-                if quality_score >= 0.3:
+                if quality_score >= self.QUALITY_MIN:
                     if hasattr(f, 'embedding') and f.embedding is not None:
                         vector_blob = f.embedding.astype(np.float32).tobytes()
                         embedding_record = Embedding(
@@ -144,7 +173,7 @@ class IngestionService:
                 self.uow.session.flush()
                 face_records.append(face_record)
 
-                if quality_score < 0.3:
+                if quality_score < self.QUALITY_MIN:
                     staging_item = StagingItem(
                         item_type="uncertain_face",
                         payload_json=json.dumps({

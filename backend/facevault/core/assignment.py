@@ -1,6 +1,6 @@
 import json
 import numpy as np
-from facevault.db.models import Subcluster, Person, StagingItem, SubclusterMember
+from facevault.db.models import Face, Subcluster, Person, StagingItem, SubclusterMember
 from facevault.core.uow import UnitOfWork
 from facevault.core.threshold import compute_accept_threshold
 from facevault.core.exemplars import cosine_distance, update_exemplars
@@ -95,28 +95,52 @@ def assign_face_to_subclusters(
             )
             return
 
-    # Create staging item instead of new person immediately
-    from facevault.db.models import Face
+    # No existing subcluster is close enough: create the first subcluster for
+    # this newly observed identity. Person_{face_id} is an intentionally
+    # provisional display name and remains editable from the UI.
     face_obj = uow.session.query(Face).filter_by(face_id=face_id).first()
-    payload = {
-        "face_id": face_id,
-        "photo_id": face_obj.photo_id if face_obj else None,
-        "distance": float(best_distance) if best_subcluster else 1.0,
-        "status": "unmatched"
-    }
-    item = StagingItem(
-        item_type="unmatched_face",
-        payload_json=json.dumps(payload)
+    if face_obj is None:
+        face_obj = Face(face_id=face_id, embedding_id=None)
+        uow.session.add(face_obj)
+        uow.session.flush()
+
+    person = Person(display_name=f"Person_{face_id}", status="active")
+    uow.session.add(person)
+    uow.session.flush()
+    subcluster = Subcluster(
+        person_id=person.person_id,
+        exemplar_face_ids=json.dumps([face_id]),
+        centroid_vector=embedding.astype(np.float32).tobytes(),
+        member_count=1,
+        intra_mean=0.0,
+        intra_std=0.0,
+        status="active",
     )
-    uow.session.add(item)
-    
+    uow.session.add(subcluster)
+    uow.session.flush()
+    person.primary_subcluster_id = subcluster.subcluster_id
+    uow.session.add(SubclusterMember(
+        subcluster_id=subcluster.subcluster_id,
+        face_id=face_id,
+        distance_to_nearest_exemplar=0.0,
+        assignment_method="auto",
+    ))
     uow.event_log.add_log(
-        event_type="face_unmatched_staged",
+        event_type="new_subcluster_created",
         actor="system",
-        target_type="face",
-        target_id=face_id,
+        target_type="subcluster",
+        target_id=subcluster.subcluster_id,
         trigger_reason={
-            "reason": "no_matching_subcluster_staged",
-            "distance": float(best_distance) if best_subcluster else 1.0
-        }
+            "algorithm": "online_assignment",
+            "reason": "no_matching_subcluster",
+            "distance_to_nearest_exemplar": float(best_distance) if best_subcluster else 1.0,
+            "accept_threshold_used": None,
+        },
+        after_state={
+            "person_id": person.person_id,
+            "subcluster_id": subcluster.subcluster_id,
+            "exemplar_face_ids": [face_id],
+            "member_count": 1,
+        },
     )
+    return
