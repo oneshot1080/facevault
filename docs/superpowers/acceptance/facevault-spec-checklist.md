@@ -14,7 +14,7 @@ This checklist records evidence from the current implementation worktree.
 - Body hints remain staging-only; same-day co-occurrence records bounded counts/confidence.
 - gRPC contract includes refinement, assignment, operation progress, composite preview/apply, and batch undo.
 - Frontend uses Named Pipe endpoint by default, with a Windows byte-stream proxy to loopback gRPC.
-- Heartbeat, retries, circuit breaker, restart limit, graceful shutdown, and application error logging are implemented.
+- Heartbeat, retries, circuit breaker, restart limit, graceful shutdown, and application error logging are implemented. Unhandled frontend errors display that the backend will restart and share the same two-attempt restart policy as heartbeat recovery.
 - Frontend user mutations are MediatR requests with dedicated handlers behind `UserActionCommandBus`; command dispatch is covered by frontend tests.
 - Person merge UI requests a typed composite preview, shows the exact JSON item list, requires explicit confirmation, and applies through a batch-id-bearing MediatR command.
 - Person selection records checkbox state directly in its view model, so `Merge Selected` enables only after exactly two persons are selected.
@@ -24,7 +24,7 @@ This checklist records evidence from the current implementation worktree.
 
 - Backend: `57 passed, 1 deselected` with the configured local Python environment, including the end-to-end service flow, exact composite preview, and Shutdown RPC.
 - Named Pipe transport: runtime pywin32 client/proxy/loopback smoke test passes; duplex deadlock is covered.
-- Frontend unit tests: `5 passed` on `net8.0`, including MediatR-backed command dispatch and composite preview/apply dispatch.
+- Frontend unit tests: `6 passed` on `net8.0`, including MediatR-backed command dispatch, composite preview/apply dispatch, and the two-attempt backend restart policy.
 - Backend lifecycle smoke: gRPC Shutdown request schedules graceful stop and the server termination event is observed after the grace handoff.
 - Production model smoke: local `buffalo_l` CPU + packaged `yolov8n.pt` ingested one image as `1 photo / 1 face / 1 embedding / 1 body` with `photo_ingested` audit event.
 - Opt-in production E2E: `test_production_models_ingest_refine_merge_undo` passes with local `buffalo_l` + YOLO weights.

@@ -15,7 +15,7 @@ namespace FaceVault
         private Window? m_window;
         private Process? _backendProcess;
         private DispatcherQueueTimer? _heartbeatTimer;
-        private int _restartAttempts;
+        private readonly BackendRestartPolicy _restartPolicy = new();
         private AppWindow? _appWindow;
         private bool _shutdownInProgress;
         private bool _shutdownComplete;
@@ -32,17 +32,20 @@ namespace FaceVault
             try
             {
                 var root = MainWindow?.Content as FrameworkElement;
-                if (root?.XamlRoot == null) return;
-                var dialog = new Microsoft.UI.Xaml.Controls.ContentDialog
+                if (root?.XamlRoot != null)
                 {
-                    Title = "FaceVault encountered an error",
-                    Content = e.Exception?.Message ?? "An unexpected error occurred.",
-                    CloseButtonText = "Close",
-                    XamlRoot = root.XamlRoot
-                };
-                await dialog.ShowAsync();
+                    var dialog = new Microsoft.UI.Xaml.Controls.ContentDialog
+                    {
+                        Title = "FaceVault encountered an error",
+                        Content = $"An unexpected error occurred. The backend will be restarted.\n\n{e.Exception?.Message}",
+                        CloseButtonText = "Close",
+                        XamlRoot = root.XamlRoot
+                    };
+                    await dialog.ShowAsync();
+                }
             }
             catch { }
+            finally { RestartBackendIfAllowed(); }
         }
 
         protected override void OnLaunched(LaunchActivatedEventArgs args)
@@ -72,19 +75,26 @@ namespace FaceVault
                 if (await Task.WhenAny(ping, Task.Delay(TimeSpan.FromSeconds(3))) != ping)
                     throw new TimeoutException("Backend heartbeat timed out");
                 await ping;
-                _restartAttempts = 0;
+                _restartPolicy.RecordHeartbeatSuccess();
             }
             catch
             {
-                if (_restartAttempts >= 2) return;
-                _restartAttempts++;
-                try
-                {
-                    if (_backendProcess != null && !_backendProcess.HasExited) _backendProcess.Kill();
-                }
-                catch { }
-                StartBackend();
+                RestartBackendIfAllowed();
             }
+        }
+
+        private void RestartBackendIfAllowed()
+        {
+            if (!_restartPolicy.TryAcquireRestart())
+                return;
+
+            try
+            {
+                if (_backendProcess != null && !_backendProcess.HasExited)
+                    _backendProcess.Kill();
+            }
+            catch { }
+            StartBackend();
         }
 
         private void StartBackend()
