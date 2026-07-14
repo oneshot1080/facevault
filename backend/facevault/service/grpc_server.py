@@ -126,12 +126,68 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
     def ResolveStagingItems(self, request, context):
         session = get_session()
         try:
-            from facevault.db.models import StagingItem
+            from facevault.db.models import StagingItem, Person, Subcluster, SubclusterMember, Face, Embedding
             for sid in request.staging_ids:
                 item = session.get(StagingItem, sid)
                 if item:
                     item.resolution = request.resolution
                     item.resolved_at = datetime.utcnow()
+                    
+                    # Execute database changes for manual resolution
+                    try:
+                        payload = json.loads(item.payload_json)
+                        face_id = payload.get("face_id")
+                        
+                        if request.resolution.startswith("create:") and face_id:
+                            display_name = request.resolution[7:].strip()
+                            person = session.query(Person).filter_by(display_name=display_name, status="active").first()
+                            if not person:
+                                person = Person(display_name=display_name, status="active")
+                                session.add(person)
+                                session.flush()
+                            
+                            face = session.get(Face, face_id)
+                            if face:
+                                emb = session.get(Embedding, face.embedding_id)
+                                vector_data = emb.vector if emb else b""
+                                
+                                sub = Subcluster(
+                                    person_id=person.person_id,
+                                    exemplar_face_ids=json.dumps([face_id]),
+                                    centroid_vector=vector_data,
+                                    member_count=1,
+                                    intra_mean=0.0,
+                                    intra_std=0.0,
+                                    status="active"
+                                )
+                                session.add(sub)
+                                session.flush()
+                                
+                                person.primary_subcluster_id = sub.subcluster_id
+                                
+                                member = SubclusterMember(
+                                    subcluster_id=sub.subcluster_id,
+                                    face_id=face_id,
+                                    distance_to_nearest_exemplar=0.0,
+                                    assignment_method="manual"
+                                )
+                                session.add(member)
+                        
+                        elif request.resolution.startswith("assign:") and face_id:
+                            person_id = int(request.resolution[7:])
+                            sub = session.query(Subcluster).filter_by(person_id=person_id).first()
+                            if sub:
+                                member = SubclusterMember(
+                                    subcluster_id=sub.subcluster_id,
+                                    face_id=face_id,
+                                    distance_to_nearest_exemplar=0.0,
+                                    assignment_method="manual"
+                                )
+                                session.add(member)
+                                sub.member_count += 1
+                    except Exception as parse_err:
+                        print(f"[WARN] Error executing staging resolution for item {sid}: {parse_err}")
+                        
             session.commit()
             return photomgmt_pb2.ActionResponse(success=True, message="Resolved staging items successfully.")
         except Exception as e:

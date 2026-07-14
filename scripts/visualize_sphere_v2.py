@@ -64,29 +64,38 @@ def _find_db() -> Path:
 # Load data
 # ─────────────────────────────────────────────────────────
 def load_data(session, top_n=None):
-    from facevault.db.models import Person, PersonSample
+    from facevault.db.models import Person, Photo, Face, Embedding, Subcluster, SubclusterMember
 
-    samples = session.query(PersonSample).join(Person).all()
-    if not samples:
+    query = (
+        session.query(Embedding.vector, Person.display_name)
+        .join(Face, Embedding.embedding_id == Face.embedding_id)
+        .join(SubclusterMember, Face.face_id == SubclusterMember.face_id)
+        .join(Subcluster, SubclusterMember.subcluster_id == Subcluster.subcluster_id)
+        .join(Person, Subcluster.person_id == Person.person_id)
+        .filter(Person.status != 'deleted')
+    )
+
+    rows = query.all()
+    if not rows:
         print("[ERR] No samples found.")
         sys.exit(1)
 
     if top_n:
         from collections import Counter
-        counts = Counter(s.person.name for s in samples)
+        counts = Counter(r[1] for r in rows)
         keep = {n for n, _ in counts.most_common(top_n)}
-        samples = [s for s in samples if s.person.name in keep]
+        rows = [r for r in rows if r[1] in keep]
 
     data: dict[str, list[np.ndarray]] = defaultdict(list)
     n_bad = 0
-    for s in samples:
+    for vec_bytes, name in rows:
         try:
-            v = np.array(json.loads(s.embedding), dtype=np.float32)
+            v = np.frombuffer(vec_bytes, dtype=np.float32)
             if v.shape[0] != 512:
                 n_bad += 1
                 continue
             v /= np.linalg.norm(v) + 1e-8
-            data[s.person.name].append(v)
+            data[name].append(v)
         except Exception:
             n_bad += 1
             continue

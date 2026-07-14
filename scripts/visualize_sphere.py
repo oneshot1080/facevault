@@ -60,29 +60,41 @@ def _find_db() -> Path:
 # 1. Load data
 # ─────────────────────────────────────────────────────────────
 def load_data(session, person_filter, top_n):
-    q = session.query(PersonSample).join(Person)
+    from facevault.db.models import Person, Photo, Face, Embedding, Subcluster, SubclusterMember
+
+    query = (
+        session.query(Embedding.vector, Person.display_name, Photo.file_path)
+        .join(Face, Embedding.embedding_id == Face.embedding_id)
+        .join(Photo, Face.photo_id == Photo.photo_id)
+        .join(SubclusterMember, Face.face_id == SubclusterMember.face_id)
+        .join(Subcluster, SubclusterMember.subcluster_id == Subcluster.subcluster_id)
+        .join(Person, Subcluster.person_id == Person.person_id)
+        .filter(Person.status != 'deleted')
+    )
+
     if person_filter:
-        q = q.filter(Person.name.in_(person_filter))
-    samples = q.all()
-    if not samples:
+        query = query.filter(Person.display_name.in_(person_filter))
+
+    rows = query.all()
+    if not rows:
         print("[ERR] No samples found.")
         sys.exit(1)
 
     if top_n:
         from collections import Counter
-        counts = Counter(s.person.name for s in samples)
+        counts = Counter(r[1] for r in rows)
         keep = {n for n, _ in counts.most_common(top_n)}
-        samples = [s for s in samples if s.person.name in keep]
+        rows = [r for r in rows if r[1] in keep]
 
     embs, names, paths = [], [], []
-    for s in samples:
+    for vec_bytes, name, file_path in rows:
         try:
-            v = np.array(json.loads(s.embedding), dtype=np.float32)
+            v = np.frombuffer(vec_bytes, dtype=np.float32)
             if v.shape[0] != 512:
                 continue
             embs.append(v)
-            names.append(s.person.name)
-            paths.append(Path(s.file_path).name)
+            names.append(name)
+            paths.append(Path(file_path).name)
         except Exception:
             continue
 

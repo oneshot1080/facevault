@@ -72,37 +72,47 @@ def load_embeddings(
       - labels      : list[str] tên người (độ dài N)
       - hover_texts : list[str] tooltip khi hover
     """
-    query = session.query(PersonSample).join(Person)
+    from facevault.db.models import Person, Photo, Face, Embedding, Subcluster, SubclusterMember
+
+    query = (
+        session.query(Embedding.vector, Person.display_name, Photo.file_path)
+        .join(Face, Embedding.embedding_id == Face.embedding_id)
+        .join(Photo, Face.photo_id == Photo.photo_id)
+        .join(SubclusterMember, Face.face_id == SubclusterMember.face_id)
+        .join(Subcluster, SubclusterMember.subcluster_id == Subcluster.subcluster_id)
+        .join(Person, Subcluster.person_id == Person.person_id)
+        .filter(Person.status != 'deleted')
+    )
 
     if person_filter:
-        query = query.filter(Person.name.in_(person_filter))
+        query = query.filter(Person.display_name.in_(person_filter))
 
-    samples = query.all()
+    rows = query.all()
 
-    if not samples:
+    if not rows:
         print("[ERR] Không có sample nào trong DB. Hãy chạy sync trước.")
         sys.exit(1)
 
     # Nếu top_n: giữ N người có nhiều sample nhất
     if top_n:
         from collections import Counter
-        counts = Counter(s.person.name for s in samples)
+        counts = Counter(r[1] for r in rows)
         top_names = {name for name, _ in counts.most_common(top_n)}
-        samples = [s for s in samples if s.person.name in top_names]
+        rows = [r for r in rows if r[1] in top_names]
 
     embeddings = []
     labels = []
     hover_texts = []
 
-    for s in samples:
+    for vec_bytes, name, file_path in rows:
         try:
-            vec = np.array(json.loads(s.embedding), dtype=np.float32)
+            vec = np.frombuffer(vec_bytes, dtype=np.float32)
             if vec.shape[0] != 512:
                 continue
             embeddings.append(vec)
-            labels.append(s.person.name)
-            fname = Path(s.file_path).name
-            hover_texts.append(f"<b>{s.person.name}</b><br>{fname}")
+            labels.append(name)
+            fname = Path(file_path).name
+            hover_texts.append(f"<b>{name}</b><br>{fname}")
         except Exception:
             continue
 
@@ -111,7 +121,7 @@ def load_embeddings(
         sys.exit(1)
 
     print(f"[INFO] Loaded {len(embeddings)} samples từ {len(set(labels))} người.")
-    return np.array(embeddings), labels, hover_texts
+    return np.array(embeddings, dtype=np.float32), labels, hover_texts
 
 
 # ─────────────────────────────────────────────
