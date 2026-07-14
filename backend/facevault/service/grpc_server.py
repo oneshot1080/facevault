@@ -834,6 +834,53 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
             message="Scanning stopped."
         )
 
+    def TriggerRefinement(self, request, context):
+        from datetime import datetime, timezone
+        from facevault.core.refinement_candidates import build_candidate_set
+        from facevault.core.refinement_service import RefinementService
+        from facevault.db.models import Embedding, Face
+
+        session = get_session()
+        try:
+            since = None
+            if request.since_unix:
+                since = datetime.fromtimestamp(request.since_unix, tz=timezone.utc).replace(tzinfo=None)
+            max_candidates = request.max_candidates or 5000
+            candidate_ids = build_candidate_set(session, max_batch=min(max_candidates, 5000), since=since)
+            embeddings = {}
+            for face_id in candidate_ids:
+                face = session.get(Face, face_id)
+                if face is None or face.embedding_id is None:
+                    continue
+                embedding = session.get(Embedding, face.embedding_id)
+                if embedding is not None:
+                    embeddings[face_id] = np.frombuffer(embedding.vector, dtype=np.float32)
+        finally:
+            session.close()
+
+        yield photomgmt_pb2.ProgressUpdate(
+            total=len(embeddings),
+            processed=0,
+            finished=False,
+            status_message=f"Refinement candidates: {len(embeddings)}",
+        )
+        if embeddings:
+            service = RefinementService(lambda: get_session())
+            job_id = service.run(embeddings, request_id=request.request_id or None)
+            yield photomgmt_pb2.ProgressUpdate(
+                total=len(embeddings),
+                processed=len(embeddings),
+                finished=True,
+                status_message=f"Refinement completed: {job_id}",
+            )
+        else:
+            yield photomgmt_pb2.ProgressUpdate(
+                total=0,
+                processed=0,
+                finished=True,
+                status_message="No refinement candidates found.",
+            )
+
     def GetFolders(self, request, context):
         session = get_session()
         try:

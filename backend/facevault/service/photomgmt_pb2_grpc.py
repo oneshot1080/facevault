@@ -3,7 +3,7 @@
 import grpc
 import warnings
 
-from facevault.service import photomgmt_pb2 as facevault_dot_service_dot_photomgmt__pb2
+from . import photomgmt_pb2 as photomgmt__pb2
 
 GRPC_GENERATED_VERSION = '1.82.1'
 GRPC_VERSION = grpc.__version__
@@ -18,7 +18,7 @@ except ImportError:
 if _version_not_supported:
     raise RuntimeError(
         f'The grpc package installed is at version {GRPC_VERSION},'
-        + ' but the generated code in facevault/service/photomgmt_pb2_grpc.py depends on'
+        + ' but the generated code in photomgmt_pb2_grpc.py depends on'
         + f' grpcio>={GRPC_GENERATED_VERSION}.'
         + f' Please upgrade your grpc module to grpcio>={GRPC_GENERATED_VERSION}'
         + f' or downgrade your generated code using grpcio-tools<={GRPC_VERSION}.'
@@ -36,123 +36,128 @@ class PhotoManagementStub:
         """
         self.IngestPhotos = channel.unary_stream(
                 '/facevault.PhotoManagement/IngestPhotos',
-                request_serializer=facevault_dot_service_dot_photomgmt__pb2.IngestRequest.SerializeToString,
-                response_deserializer=facevault_dot_service_dot_photomgmt__pb2.ProgressUpdate.FromString,
+                request_serializer=photomgmt__pb2.IngestRequest.SerializeToString,
+                response_deserializer=photomgmt__pb2.ProgressUpdate.FromString,
                 _registered_method=True)
         self.GetScanProgress = channel.unary_unary(
                 '/facevault.PhotoManagement/GetScanProgress',
-                request_serializer=facevault_dot_service_dot_photomgmt__pb2.Empty.SerializeToString,
-                response_deserializer=facevault_dot_service_dot_photomgmt__pb2.ScanProgressResponse.FromString,
+                request_serializer=photomgmt__pb2.Empty.SerializeToString,
+                response_deserializer=photomgmt__pb2.ScanProgressResponse.FromString,
                 _registered_method=True)
         self.StopScan = channel.unary_unary(
                 '/facevault.PhotoManagement/StopScan',
-                request_serializer=facevault_dot_service_dot_photomgmt__pb2.Empty.SerializeToString,
-                response_deserializer=facevault_dot_service_dot_photomgmt__pb2.ActionResponse.FromString,
+                request_serializer=photomgmt__pb2.Empty.SerializeToString,
+                response_deserializer=photomgmt__pb2.ActionResponse.FromString,
+                _registered_method=True)
+        self.TriggerRefinement = channel.unary_stream(
+                '/facevault.PhotoManagement/TriggerRefinement',
+                request_serializer=photomgmt__pb2.RefineRequest.SerializeToString,
+                response_deserializer=photomgmt__pb2.ProgressUpdate.FromString,
                 _registered_method=True)
         self.GetStagingItems = channel.unary_stream(
                 '/facevault.PhotoManagement/GetStagingItems',
-                request_serializer=facevault_dot_service_dot_photomgmt__pb2.GetStagingRequest.SerializeToString,
-                response_deserializer=facevault_dot_service_dot_photomgmt__pb2.StagingItem.FromString,
+                request_serializer=photomgmt__pb2.GetStagingRequest.SerializeToString,
+                response_deserializer=photomgmt__pb2.StagingItem.FromString,
                 _registered_method=True)
         self.ResolveStagingItems = channel.unary_unary(
                 '/facevault.PhotoManagement/ResolveStagingItems',
-                request_serializer=facevault_dot_service_dot_photomgmt__pb2.ResolveRequest.SerializeToString,
-                response_deserializer=facevault_dot_service_dot_photomgmt__pb2.ActionResponse.FromString,
+                request_serializer=photomgmt__pb2.ResolveRequest.SerializeToString,
+                response_deserializer=photomgmt__pb2.ActionResponse.FromString,
                 _registered_method=True)
         self.GetPersons = channel.unary_unary(
                 '/facevault.PhotoManagement/GetPersons',
-                request_serializer=facevault_dot_service_dot_photomgmt__pb2.Empty.SerializeToString,
-                response_deserializer=facevault_dot_service_dot_photomgmt__pb2.PersonsList.FromString,
+                request_serializer=photomgmt__pb2.Empty.SerializeToString,
+                response_deserializer=photomgmt__pb2.PersonsList.FromString,
                 _registered_method=True)
         self.UpdatePersonThreshold = channel.unary_unary(
                 '/facevault.PhotoManagement/UpdatePersonThreshold',
-                request_serializer=facevault_dot_service_dot_photomgmt__pb2.UpdateThresholdRequest.SerializeToString,
-                response_deserializer=facevault_dot_service_dot_photomgmt__pb2.ActionResponse.FromString,
+                request_serializer=photomgmt__pb2.UpdateThresholdRequest.SerializeToString,
+                response_deserializer=photomgmt__pb2.ActionResponse.FromString,
                 _registered_method=True)
         self.MergePersons = channel.unary_unary(
                 '/facevault.PhotoManagement/MergePersons',
-                request_serializer=facevault_dot_service_dot_photomgmt__pb2.MergeRequest.SerializeToString,
-                response_deserializer=facevault_dot_service_dot_photomgmt__pb2.ActionResponse.FromString,
+                request_serializer=photomgmt__pb2.MergeRequest.SerializeToString,
+                response_deserializer=photomgmt__pb2.ActionResponse.FromString,
                 _registered_method=True)
         self.RenamePerson = channel.unary_unary(
                 '/facevault.PhotoManagement/RenamePerson',
-                request_serializer=facevault_dot_service_dot_photomgmt__pb2.RenameRequest.SerializeToString,
-                response_deserializer=facevault_dot_service_dot_photomgmt__pb2.ActionResponse.FromString,
+                request_serializer=photomgmt__pb2.RenameRequest.SerializeToString,
+                response_deserializer=photomgmt__pb2.ActionResponse.FromString,
                 _registered_method=True)
         self.DeletePerson = channel.unary_unary(
                 '/facevault.PhotoManagement/DeletePerson',
-                request_serializer=facevault_dot_service_dot_photomgmt__pb2.DeleteRequest.SerializeToString,
-                response_deserializer=facevault_dot_service_dot_photomgmt__pb2.ActionResponse.FromString,
+                request_serializer=photomgmt__pb2.DeleteRequest.SerializeToString,
+                response_deserializer=photomgmt__pb2.ActionResponse.FromString,
                 _registered_method=True)
         self.CreatePerson = channel.unary_unary(
                 '/facevault.PhotoManagement/CreatePerson',
-                request_serializer=facevault_dot_service_dot_photomgmt__pb2.CreatePersonRequest.SerializeToString,
-                response_deserializer=facevault_dot_service_dot_photomgmt__pb2.ActionResponse.FromString,
+                request_serializer=photomgmt__pb2.CreatePersonRequest.SerializeToString,
+                response_deserializer=photomgmt__pb2.ActionResponse.FromString,
                 _registered_method=True)
         self.AddSample = channel.unary_unary(
                 '/facevault.PhotoManagement/AddSample',
-                request_serializer=facevault_dot_service_dot_photomgmt__pb2.AddSampleRequest.SerializeToString,
-                response_deserializer=facevault_dot_service_dot_photomgmt__pb2.ActionResponse.FromString,
+                request_serializer=photomgmt__pb2.AddSampleRequest.SerializeToString,
+                response_deserializer=photomgmt__pb2.ActionResponse.FromString,
                 _registered_method=True)
         self.GetEventLog = channel.unary_stream(
                 '/facevault.PhotoManagement/GetEventLog',
-                request_serializer=facevault_dot_service_dot_photomgmt__pb2.GetLogRequest.SerializeToString,
-                response_deserializer=facevault_dot_service_dot_photomgmt__pb2.EventLogEntry.FromString,
+                request_serializer=photomgmt__pb2.GetLogRequest.SerializeToString,
+                response_deserializer=photomgmt__pb2.EventLogEntry.FromString,
                 _registered_method=True)
         self.Undo = channel.unary_unary(
                 '/facevault.PhotoManagement/Undo',
-                request_serializer=facevault_dot_service_dot_photomgmt__pb2.UndoRequest.SerializeToString,
-                response_deserializer=facevault_dot_service_dot_photomgmt__pb2.ActionResponse.FromString,
+                request_serializer=photomgmt__pb2.UndoRequest.SerializeToString,
+                response_deserializer=photomgmt__pb2.ActionResponse.FromString,
                 _registered_method=True)
         self.GetDashboard = channel.unary_unary(
                 '/facevault.PhotoManagement/GetDashboard',
-                request_serializer=facevault_dot_service_dot_photomgmt__pb2.Empty.SerializeToString,
-                response_deserializer=facevault_dot_service_dot_photomgmt__pb2.DashboardData.FromString,
+                request_serializer=photomgmt__pb2.Empty.SerializeToString,
+                response_deserializer=photomgmt__pb2.DashboardData.FromString,
                 _registered_method=True)
         self.UpdateConfig = channel.unary_unary(
                 '/facevault.PhotoManagement/UpdateConfig',
-                request_serializer=facevault_dot_service_dot_photomgmt__pb2.ConfigUpdateRequest.SerializeToString,
-                response_deserializer=facevault_dot_service_dot_photomgmt__pb2.ConfigResponse.FromString,
+                request_serializer=photomgmt__pb2.ConfigUpdateRequest.SerializeToString,
+                response_deserializer=photomgmt__pb2.ConfigResponse.FromString,
                 _registered_method=True)
         self.GetConfig = channel.unary_unary(
                 '/facevault.PhotoManagement/GetConfig',
-                request_serializer=facevault_dot_service_dot_photomgmt__pb2.Empty.SerializeToString,
-                response_deserializer=facevault_dot_service_dot_photomgmt__pb2.ConfigResponse.FromString,
+                request_serializer=photomgmt__pb2.Empty.SerializeToString,
+                response_deserializer=photomgmt__pb2.ConfigResponse.FromString,
                 _registered_method=True)
         self.ResetDatabase = channel.unary_unary(
                 '/facevault.PhotoManagement/ResetDatabase',
-                request_serializer=facevault_dot_service_dot_photomgmt__pb2.Empty.SerializeToString,
-                response_deserializer=facevault_dot_service_dot_photomgmt__pb2.ActionResponse.FromString,
+                request_serializer=photomgmt__pb2.Empty.SerializeToString,
+                response_deserializer=photomgmt__pb2.ActionResponse.FromString,
                 _registered_method=True)
         self.Ping = channel.unary_unary(
                 '/facevault.PhotoManagement/Ping',
-                request_serializer=facevault_dot_service_dot_photomgmt__pb2.Empty.SerializeToString,
-                response_deserializer=facevault_dot_service_dot_photomgmt__pb2.Pong.FromString,
+                request_serializer=photomgmt__pb2.Empty.SerializeToString,
+                response_deserializer=photomgmt__pb2.Pong.FromString,
                 _registered_method=True)
         self.GetFolders = channel.unary_unary(
                 '/facevault.PhotoManagement/GetFolders',
-                request_serializer=facevault_dot_service_dot_photomgmt__pb2.Empty.SerializeToString,
-                response_deserializer=facevault_dot_service_dot_photomgmt__pb2.FoldersResponse.FromString,
+                request_serializer=photomgmt__pb2.Empty.SerializeToString,
+                response_deserializer=photomgmt__pb2.FoldersResponse.FromString,
                 _registered_method=True)
         self.UpdateFolders = channel.unary_unary(
                 '/facevault.PhotoManagement/UpdateFolders',
-                request_serializer=facevault_dot_service_dot_photomgmt__pb2.FoldersUpdateRequest.SerializeToString,
-                response_deserializer=facevault_dot_service_dot_photomgmt__pb2.ActionResponse.FromString,
+                request_serializer=photomgmt__pb2.FoldersUpdateRequest.SerializeToString,
+                response_deserializer=photomgmt__pb2.ActionResponse.FromString,
                 _registered_method=True)
         self.RunGpuBenchmark = channel.unary_unary(
                 '/facevault.PhotoManagement/RunGpuBenchmark',
-                request_serializer=facevault_dot_service_dot_photomgmt__pb2.Empty.SerializeToString,
-                response_deserializer=facevault_dot_service_dot_photomgmt__pb2.GpuBenchmarkResponse.FromString,
+                request_serializer=photomgmt__pb2.Empty.SerializeToString,
+                response_deserializer=photomgmt__pb2.GpuBenchmarkResponse.FromString,
                 _registered_method=True)
         self.Launch3DSphereVisualizer = channel.unary_unary(
                 '/facevault.PhotoManagement/Launch3DSphereVisualizer',
-                request_serializer=facevault_dot_service_dot_photomgmt__pb2.Empty.SerializeToString,
-                response_deserializer=facevault_dot_service_dot_photomgmt__pb2.ActionResponse.FromString,
+                request_serializer=photomgmt__pb2.Empty.SerializeToString,
+                response_deserializer=photomgmt__pb2.ActionResponse.FromString,
                 _registered_method=True)
         self.GetEerThresholds = channel.unary_unary(
                 '/facevault.PhotoManagement/GetEerThresholds',
-                request_serializer=facevault_dot_service_dot_photomgmt__pb2.Empty.SerializeToString,
-                response_deserializer=facevault_dot_service_dot_photomgmt__pb2.EerThresholdsResponse.FromString,
+                request_serializer=photomgmt__pb2.Empty.SerializeToString,
+                response_deserializer=photomgmt__pb2.EerThresholdsResponse.FromString,
                 _registered_method=True)
 
 
@@ -173,6 +178,12 @@ class PhotoManagementServicer:
         raise NotImplementedError('Method not implemented!')
 
     def StopScan(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def TriggerRefinement(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -315,123 +326,128 @@ def add_PhotoManagementServicer_to_server(servicer, server):
     rpc_method_handlers = {
             'IngestPhotos': grpc.unary_stream_rpc_method_handler(
                     servicer.IngestPhotos,
-                    request_deserializer=facevault_dot_service_dot_photomgmt__pb2.IngestRequest.FromString,
-                    response_serializer=facevault_dot_service_dot_photomgmt__pb2.ProgressUpdate.SerializeToString,
+                    request_deserializer=photomgmt__pb2.IngestRequest.FromString,
+                    response_serializer=photomgmt__pb2.ProgressUpdate.SerializeToString,
             ),
             'GetScanProgress': grpc.unary_unary_rpc_method_handler(
                     servicer.GetScanProgress,
-                    request_deserializer=facevault_dot_service_dot_photomgmt__pb2.Empty.FromString,
-                    response_serializer=facevault_dot_service_dot_photomgmt__pb2.ScanProgressResponse.SerializeToString,
+                    request_deserializer=photomgmt__pb2.Empty.FromString,
+                    response_serializer=photomgmt__pb2.ScanProgressResponse.SerializeToString,
             ),
             'StopScan': grpc.unary_unary_rpc_method_handler(
                     servicer.StopScan,
-                    request_deserializer=facevault_dot_service_dot_photomgmt__pb2.Empty.FromString,
-                    response_serializer=facevault_dot_service_dot_photomgmt__pb2.ActionResponse.SerializeToString,
+                    request_deserializer=photomgmt__pb2.Empty.FromString,
+                    response_serializer=photomgmt__pb2.ActionResponse.SerializeToString,
+            ),
+            'TriggerRefinement': grpc.unary_stream_rpc_method_handler(
+                    servicer.TriggerRefinement,
+                    request_deserializer=photomgmt__pb2.RefineRequest.FromString,
+                    response_serializer=photomgmt__pb2.ProgressUpdate.SerializeToString,
             ),
             'GetStagingItems': grpc.unary_stream_rpc_method_handler(
                     servicer.GetStagingItems,
-                    request_deserializer=facevault_dot_service_dot_photomgmt__pb2.GetStagingRequest.FromString,
-                    response_serializer=facevault_dot_service_dot_photomgmt__pb2.StagingItem.SerializeToString,
+                    request_deserializer=photomgmt__pb2.GetStagingRequest.FromString,
+                    response_serializer=photomgmt__pb2.StagingItem.SerializeToString,
             ),
             'ResolveStagingItems': grpc.unary_unary_rpc_method_handler(
                     servicer.ResolveStagingItems,
-                    request_deserializer=facevault_dot_service_dot_photomgmt__pb2.ResolveRequest.FromString,
-                    response_serializer=facevault_dot_service_dot_photomgmt__pb2.ActionResponse.SerializeToString,
+                    request_deserializer=photomgmt__pb2.ResolveRequest.FromString,
+                    response_serializer=photomgmt__pb2.ActionResponse.SerializeToString,
             ),
             'GetPersons': grpc.unary_unary_rpc_method_handler(
                     servicer.GetPersons,
-                    request_deserializer=facevault_dot_service_dot_photomgmt__pb2.Empty.FromString,
-                    response_serializer=facevault_dot_service_dot_photomgmt__pb2.PersonsList.SerializeToString,
+                    request_deserializer=photomgmt__pb2.Empty.FromString,
+                    response_serializer=photomgmt__pb2.PersonsList.SerializeToString,
             ),
             'UpdatePersonThreshold': grpc.unary_unary_rpc_method_handler(
                     servicer.UpdatePersonThreshold,
-                    request_deserializer=facevault_dot_service_dot_photomgmt__pb2.UpdateThresholdRequest.FromString,
-                    response_serializer=facevault_dot_service_dot_photomgmt__pb2.ActionResponse.SerializeToString,
+                    request_deserializer=photomgmt__pb2.UpdateThresholdRequest.FromString,
+                    response_serializer=photomgmt__pb2.ActionResponse.SerializeToString,
             ),
             'MergePersons': grpc.unary_unary_rpc_method_handler(
                     servicer.MergePersons,
-                    request_deserializer=facevault_dot_service_dot_photomgmt__pb2.MergeRequest.FromString,
-                    response_serializer=facevault_dot_service_dot_photomgmt__pb2.ActionResponse.SerializeToString,
+                    request_deserializer=photomgmt__pb2.MergeRequest.FromString,
+                    response_serializer=photomgmt__pb2.ActionResponse.SerializeToString,
             ),
             'RenamePerson': grpc.unary_unary_rpc_method_handler(
                     servicer.RenamePerson,
-                    request_deserializer=facevault_dot_service_dot_photomgmt__pb2.RenameRequest.FromString,
-                    response_serializer=facevault_dot_service_dot_photomgmt__pb2.ActionResponse.SerializeToString,
+                    request_deserializer=photomgmt__pb2.RenameRequest.FromString,
+                    response_serializer=photomgmt__pb2.ActionResponse.SerializeToString,
             ),
             'DeletePerson': grpc.unary_unary_rpc_method_handler(
                     servicer.DeletePerson,
-                    request_deserializer=facevault_dot_service_dot_photomgmt__pb2.DeleteRequest.FromString,
-                    response_serializer=facevault_dot_service_dot_photomgmt__pb2.ActionResponse.SerializeToString,
+                    request_deserializer=photomgmt__pb2.DeleteRequest.FromString,
+                    response_serializer=photomgmt__pb2.ActionResponse.SerializeToString,
             ),
             'CreatePerson': grpc.unary_unary_rpc_method_handler(
                     servicer.CreatePerson,
-                    request_deserializer=facevault_dot_service_dot_photomgmt__pb2.CreatePersonRequest.FromString,
-                    response_serializer=facevault_dot_service_dot_photomgmt__pb2.ActionResponse.SerializeToString,
+                    request_deserializer=photomgmt__pb2.CreatePersonRequest.FromString,
+                    response_serializer=photomgmt__pb2.ActionResponse.SerializeToString,
             ),
             'AddSample': grpc.unary_unary_rpc_method_handler(
                     servicer.AddSample,
-                    request_deserializer=facevault_dot_service_dot_photomgmt__pb2.AddSampleRequest.FromString,
-                    response_serializer=facevault_dot_service_dot_photomgmt__pb2.ActionResponse.SerializeToString,
+                    request_deserializer=photomgmt__pb2.AddSampleRequest.FromString,
+                    response_serializer=photomgmt__pb2.ActionResponse.SerializeToString,
             ),
             'GetEventLog': grpc.unary_stream_rpc_method_handler(
                     servicer.GetEventLog,
-                    request_deserializer=facevault_dot_service_dot_photomgmt__pb2.GetLogRequest.FromString,
-                    response_serializer=facevault_dot_service_dot_photomgmt__pb2.EventLogEntry.SerializeToString,
+                    request_deserializer=photomgmt__pb2.GetLogRequest.FromString,
+                    response_serializer=photomgmt__pb2.EventLogEntry.SerializeToString,
             ),
             'Undo': grpc.unary_unary_rpc_method_handler(
                     servicer.Undo,
-                    request_deserializer=facevault_dot_service_dot_photomgmt__pb2.UndoRequest.FromString,
-                    response_serializer=facevault_dot_service_dot_photomgmt__pb2.ActionResponse.SerializeToString,
+                    request_deserializer=photomgmt__pb2.UndoRequest.FromString,
+                    response_serializer=photomgmt__pb2.ActionResponse.SerializeToString,
             ),
             'GetDashboard': grpc.unary_unary_rpc_method_handler(
                     servicer.GetDashboard,
-                    request_deserializer=facevault_dot_service_dot_photomgmt__pb2.Empty.FromString,
-                    response_serializer=facevault_dot_service_dot_photomgmt__pb2.DashboardData.SerializeToString,
+                    request_deserializer=photomgmt__pb2.Empty.FromString,
+                    response_serializer=photomgmt__pb2.DashboardData.SerializeToString,
             ),
             'UpdateConfig': grpc.unary_unary_rpc_method_handler(
                     servicer.UpdateConfig,
-                    request_deserializer=facevault_dot_service_dot_photomgmt__pb2.ConfigUpdateRequest.FromString,
-                    response_serializer=facevault_dot_service_dot_photomgmt__pb2.ConfigResponse.SerializeToString,
+                    request_deserializer=photomgmt__pb2.ConfigUpdateRequest.FromString,
+                    response_serializer=photomgmt__pb2.ConfigResponse.SerializeToString,
             ),
             'GetConfig': grpc.unary_unary_rpc_method_handler(
                     servicer.GetConfig,
-                    request_deserializer=facevault_dot_service_dot_photomgmt__pb2.Empty.FromString,
-                    response_serializer=facevault_dot_service_dot_photomgmt__pb2.ConfigResponse.SerializeToString,
+                    request_deserializer=photomgmt__pb2.Empty.FromString,
+                    response_serializer=photomgmt__pb2.ConfigResponse.SerializeToString,
             ),
             'ResetDatabase': grpc.unary_unary_rpc_method_handler(
                     servicer.ResetDatabase,
-                    request_deserializer=facevault_dot_service_dot_photomgmt__pb2.Empty.FromString,
-                    response_serializer=facevault_dot_service_dot_photomgmt__pb2.ActionResponse.SerializeToString,
+                    request_deserializer=photomgmt__pb2.Empty.FromString,
+                    response_serializer=photomgmt__pb2.ActionResponse.SerializeToString,
             ),
             'Ping': grpc.unary_unary_rpc_method_handler(
                     servicer.Ping,
-                    request_deserializer=facevault_dot_service_dot_photomgmt__pb2.Empty.FromString,
-                    response_serializer=facevault_dot_service_dot_photomgmt__pb2.Pong.SerializeToString,
+                    request_deserializer=photomgmt__pb2.Empty.FromString,
+                    response_serializer=photomgmt__pb2.Pong.SerializeToString,
             ),
             'GetFolders': grpc.unary_unary_rpc_method_handler(
                     servicer.GetFolders,
-                    request_deserializer=facevault_dot_service_dot_photomgmt__pb2.Empty.FromString,
-                    response_serializer=facevault_dot_service_dot_photomgmt__pb2.FoldersResponse.SerializeToString,
+                    request_deserializer=photomgmt__pb2.Empty.FromString,
+                    response_serializer=photomgmt__pb2.FoldersResponse.SerializeToString,
             ),
             'UpdateFolders': grpc.unary_unary_rpc_method_handler(
                     servicer.UpdateFolders,
-                    request_deserializer=facevault_dot_service_dot_photomgmt__pb2.FoldersUpdateRequest.FromString,
-                    response_serializer=facevault_dot_service_dot_photomgmt__pb2.ActionResponse.SerializeToString,
+                    request_deserializer=photomgmt__pb2.FoldersUpdateRequest.FromString,
+                    response_serializer=photomgmt__pb2.ActionResponse.SerializeToString,
             ),
             'RunGpuBenchmark': grpc.unary_unary_rpc_method_handler(
                     servicer.RunGpuBenchmark,
-                    request_deserializer=facevault_dot_service_dot_photomgmt__pb2.Empty.FromString,
-                    response_serializer=facevault_dot_service_dot_photomgmt__pb2.GpuBenchmarkResponse.SerializeToString,
+                    request_deserializer=photomgmt__pb2.Empty.FromString,
+                    response_serializer=photomgmt__pb2.GpuBenchmarkResponse.SerializeToString,
             ),
             'Launch3DSphereVisualizer': grpc.unary_unary_rpc_method_handler(
                     servicer.Launch3DSphereVisualizer,
-                    request_deserializer=facevault_dot_service_dot_photomgmt__pb2.Empty.FromString,
-                    response_serializer=facevault_dot_service_dot_photomgmt__pb2.ActionResponse.SerializeToString,
+                    request_deserializer=photomgmt__pb2.Empty.FromString,
+                    response_serializer=photomgmt__pb2.ActionResponse.SerializeToString,
             ),
             'GetEerThresholds': grpc.unary_unary_rpc_method_handler(
                     servicer.GetEerThresholds,
-                    request_deserializer=facevault_dot_service_dot_photomgmt__pb2.Empty.FromString,
-                    response_serializer=facevault_dot_service_dot_photomgmt__pb2.EerThresholdsResponse.SerializeToString,
+                    request_deserializer=photomgmt__pb2.Empty.FromString,
+                    response_serializer=photomgmt__pb2.EerThresholdsResponse.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -459,8 +475,8 @@ class PhotoManagement:
             request,
             target,
             '/facevault.PhotoManagement/IngestPhotos',
-            facevault_dot_service_dot_photomgmt__pb2.IngestRequest.SerializeToString,
-            facevault_dot_service_dot_photomgmt__pb2.ProgressUpdate.FromString,
+            photomgmt__pb2.IngestRequest.SerializeToString,
+            photomgmt__pb2.ProgressUpdate.FromString,
             options,
             channel_credentials,
             insecure,
@@ -486,8 +502,8 @@ class PhotoManagement:
             request,
             target,
             '/facevault.PhotoManagement/GetScanProgress',
-            facevault_dot_service_dot_photomgmt__pb2.Empty.SerializeToString,
-            facevault_dot_service_dot_photomgmt__pb2.ScanProgressResponse.FromString,
+            photomgmt__pb2.Empty.SerializeToString,
+            photomgmt__pb2.ScanProgressResponse.FromString,
             options,
             channel_credentials,
             insecure,
@@ -513,8 +529,35 @@ class PhotoManagement:
             request,
             target,
             '/facevault.PhotoManagement/StopScan',
-            facevault_dot_service_dot_photomgmt__pb2.Empty.SerializeToString,
-            facevault_dot_service_dot_photomgmt__pb2.ActionResponse.FromString,
+            photomgmt__pb2.Empty.SerializeToString,
+            photomgmt__pb2.ActionResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def TriggerRefinement(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_stream(
+            request,
+            target,
+            '/facevault.PhotoManagement/TriggerRefinement',
+            photomgmt__pb2.RefineRequest.SerializeToString,
+            photomgmt__pb2.ProgressUpdate.FromString,
             options,
             channel_credentials,
             insecure,
@@ -540,8 +583,8 @@ class PhotoManagement:
             request,
             target,
             '/facevault.PhotoManagement/GetStagingItems',
-            facevault_dot_service_dot_photomgmt__pb2.GetStagingRequest.SerializeToString,
-            facevault_dot_service_dot_photomgmt__pb2.StagingItem.FromString,
+            photomgmt__pb2.GetStagingRequest.SerializeToString,
+            photomgmt__pb2.StagingItem.FromString,
             options,
             channel_credentials,
             insecure,
@@ -567,8 +610,8 @@ class PhotoManagement:
             request,
             target,
             '/facevault.PhotoManagement/ResolveStagingItems',
-            facevault_dot_service_dot_photomgmt__pb2.ResolveRequest.SerializeToString,
-            facevault_dot_service_dot_photomgmt__pb2.ActionResponse.FromString,
+            photomgmt__pb2.ResolveRequest.SerializeToString,
+            photomgmt__pb2.ActionResponse.FromString,
             options,
             channel_credentials,
             insecure,
@@ -594,8 +637,8 @@ class PhotoManagement:
             request,
             target,
             '/facevault.PhotoManagement/GetPersons',
-            facevault_dot_service_dot_photomgmt__pb2.Empty.SerializeToString,
-            facevault_dot_service_dot_photomgmt__pb2.PersonsList.FromString,
+            photomgmt__pb2.Empty.SerializeToString,
+            photomgmt__pb2.PersonsList.FromString,
             options,
             channel_credentials,
             insecure,
@@ -621,8 +664,8 @@ class PhotoManagement:
             request,
             target,
             '/facevault.PhotoManagement/UpdatePersonThreshold',
-            facevault_dot_service_dot_photomgmt__pb2.UpdateThresholdRequest.SerializeToString,
-            facevault_dot_service_dot_photomgmt__pb2.ActionResponse.FromString,
+            photomgmt__pb2.UpdateThresholdRequest.SerializeToString,
+            photomgmt__pb2.ActionResponse.FromString,
             options,
             channel_credentials,
             insecure,
@@ -648,8 +691,8 @@ class PhotoManagement:
             request,
             target,
             '/facevault.PhotoManagement/MergePersons',
-            facevault_dot_service_dot_photomgmt__pb2.MergeRequest.SerializeToString,
-            facevault_dot_service_dot_photomgmt__pb2.ActionResponse.FromString,
+            photomgmt__pb2.MergeRequest.SerializeToString,
+            photomgmt__pb2.ActionResponse.FromString,
             options,
             channel_credentials,
             insecure,
@@ -675,8 +718,8 @@ class PhotoManagement:
             request,
             target,
             '/facevault.PhotoManagement/RenamePerson',
-            facevault_dot_service_dot_photomgmt__pb2.RenameRequest.SerializeToString,
-            facevault_dot_service_dot_photomgmt__pb2.ActionResponse.FromString,
+            photomgmt__pb2.RenameRequest.SerializeToString,
+            photomgmt__pb2.ActionResponse.FromString,
             options,
             channel_credentials,
             insecure,
@@ -702,8 +745,8 @@ class PhotoManagement:
             request,
             target,
             '/facevault.PhotoManagement/DeletePerson',
-            facevault_dot_service_dot_photomgmt__pb2.DeleteRequest.SerializeToString,
-            facevault_dot_service_dot_photomgmt__pb2.ActionResponse.FromString,
+            photomgmt__pb2.DeleteRequest.SerializeToString,
+            photomgmt__pb2.ActionResponse.FromString,
             options,
             channel_credentials,
             insecure,
@@ -729,8 +772,8 @@ class PhotoManagement:
             request,
             target,
             '/facevault.PhotoManagement/CreatePerson',
-            facevault_dot_service_dot_photomgmt__pb2.CreatePersonRequest.SerializeToString,
-            facevault_dot_service_dot_photomgmt__pb2.ActionResponse.FromString,
+            photomgmt__pb2.CreatePersonRequest.SerializeToString,
+            photomgmt__pb2.ActionResponse.FromString,
             options,
             channel_credentials,
             insecure,
@@ -756,8 +799,8 @@ class PhotoManagement:
             request,
             target,
             '/facevault.PhotoManagement/AddSample',
-            facevault_dot_service_dot_photomgmt__pb2.AddSampleRequest.SerializeToString,
-            facevault_dot_service_dot_photomgmt__pb2.ActionResponse.FromString,
+            photomgmt__pb2.AddSampleRequest.SerializeToString,
+            photomgmt__pb2.ActionResponse.FromString,
             options,
             channel_credentials,
             insecure,
@@ -783,8 +826,8 @@ class PhotoManagement:
             request,
             target,
             '/facevault.PhotoManagement/GetEventLog',
-            facevault_dot_service_dot_photomgmt__pb2.GetLogRequest.SerializeToString,
-            facevault_dot_service_dot_photomgmt__pb2.EventLogEntry.FromString,
+            photomgmt__pb2.GetLogRequest.SerializeToString,
+            photomgmt__pb2.EventLogEntry.FromString,
             options,
             channel_credentials,
             insecure,
@@ -810,8 +853,8 @@ class PhotoManagement:
             request,
             target,
             '/facevault.PhotoManagement/Undo',
-            facevault_dot_service_dot_photomgmt__pb2.UndoRequest.SerializeToString,
-            facevault_dot_service_dot_photomgmt__pb2.ActionResponse.FromString,
+            photomgmt__pb2.UndoRequest.SerializeToString,
+            photomgmt__pb2.ActionResponse.FromString,
             options,
             channel_credentials,
             insecure,
@@ -837,8 +880,8 @@ class PhotoManagement:
             request,
             target,
             '/facevault.PhotoManagement/GetDashboard',
-            facevault_dot_service_dot_photomgmt__pb2.Empty.SerializeToString,
-            facevault_dot_service_dot_photomgmt__pb2.DashboardData.FromString,
+            photomgmt__pb2.Empty.SerializeToString,
+            photomgmt__pb2.DashboardData.FromString,
             options,
             channel_credentials,
             insecure,
@@ -864,8 +907,8 @@ class PhotoManagement:
             request,
             target,
             '/facevault.PhotoManagement/UpdateConfig',
-            facevault_dot_service_dot_photomgmt__pb2.ConfigUpdateRequest.SerializeToString,
-            facevault_dot_service_dot_photomgmt__pb2.ConfigResponse.FromString,
+            photomgmt__pb2.ConfigUpdateRequest.SerializeToString,
+            photomgmt__pb2.ConfigResponse.FromString,
             options,
             channel_credentials,
             insecure,
@@ -891,8 +934,8 @@ class PhotoManagement:
             request,
             target,
             '/facevault.PhotoManagement/GetConfig',
-            facevault_dot_service_dot_photomgmt__pb2.Empty.SerializeToString,
-            facevault_dot_service_dot_photomgmt__pb2.ConfigResponse.FromString,
+            photomgmt__pb2.Empty.SerializeToString,
+            photomgmt__pb2.ConfigResponse.FromString,
             options,
             channel_credentials,
             insecure,
@@ -918,8 +961,8 @@ class PhotoManagement:
             request,
             target,
             '/facevault.PhotoManagement/ResetDatabase',
-            facevault_dot_service_dot_photomgmt__pb2.Empty.SerializeToString,
-            facevault_dot_service_dot_photomgmt__pb2.ActionResponse.FromString,
+            photomgmt__pb2.Empty.SerializeToString,
+            photomgmt__pb2.ActionResponse.FromString,
             options,
             channel_credentials,
             insecure,
@@ -945,8 +988,8 @@ class PhotoManagement:
             request,
             target,
             '/facevault.PhotoManagement/Ping',
-            facevault_dot_service_dot_photomgmt__pb2.Empty.SerializeToString,
-            facevault_dot_service_dot_photomgmt__pb2.Pong.FromString,
+            photomgmt__pb2.Empty.SerializeToString,
+            photomgmt__pb2.Pong.FromString,
             options,
             channel_credentials,
             insecure,
@@ -972,8 +1015,8 @@ class PhotoManagement:
             request,
             target,
             '/facevault.PhotoManagement/GetFolders',
-            facevault_dot_service_dot_photomgmt__pb2.Empty.SerializeToString,
-            facevault_dot_service_dot_photomgmt__pb2.FoldersResponse.FromString,
+            photomgmt__pb2.Empty.SerializeToString,
+            photomgmt__pb2.FoldersResponse.FromString,
             options,
             channel_credentials,
             insecure,
@@ -999,8 +1042,8 @@ class PhotoManagement:
             request,
             target,
             '/facevault.PhotoManagement/UpdateFolders',
-            facevault_dot_service_dot_photomgmt__pb2.FoldersUpdateRequest.SerializeToString,
-            facevault_dot_service_dot_photomgmt__pb2.ActionResponse.FromString,
+            photomgmt__pb2.FoldersUpdateRequest.SerializeToString,
+            photomgmt__pb2.ActionResponse.FromString,
             options,
             channel_credentials,
             insecure,
@@ -1026,8 +1069,8 @@ class PhotoManagement:
             request,
             target,
             '/facevault.PhotoManagement/RunGpuBenchmark',
-            facevault_dot_service_dot_photomgmt__pb2.Empty.SerializeToString,
-            facevault_dot_service_dot_photomgmt__pb2.GpuBenchmarkResponse.FromString,
+            photomgmt__pb2.Empty.SerializeToString,
+            photomgmt__pb2.GpuBenchmarkResponse.FromString,
             options,
             channel_credentials,
             insecure,
@@ -1053,8 +1096,8 @@ class PhotoManagement:
             request,
             target,
             '/facevault.PhotoManagement/Launch3DSphereVisualizer',
-            facevault_dot_service_dot_photomgmt__pb2.Empty.SerializeToString,
-            facevault_dot_service_dot_photomgmt__pb2.ActionResponse.FromString,
+            photomgmt__pb2.Empty.SerializeToString,
+            photomgmt__pb2.ActionResponse.FromString,
             options,
             channel_credentials,
             insecure,
@@ -1080,8 +1123,8 @@ class PhotoManagement:
             request,
             target,
             '/facevault.PhotoManagement/GetEerThresholds',
-            facevault_dot_service_dot_photomgmt__pb2.Empty.SerializeToString,
-            facevault_dot_service_dot_photomgmt__pb2.EerThresholdsResponse.FromString,
+            photomgmt__pb2.Empty.SerializeToString,
+            photomgmt__pb2.EerThresholdsResponse.FromString,
             options,
             channel_credentials,
             insecure,

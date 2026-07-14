@@ -56,6 +56,8 @@ namespace FaceVault.Proto {
     [global::System.CodeDom.Compiler.GeneratedCode("grpc_csharp_plugin", null)]
     static readonly grpc::Marshaller<global::FaceVault.Proto.ActionResponse> __Marshaller_facevault_ActionResponse = grpc::Marshallers.Create(__Helper_SerializeMessage, context => __Helper_DeserializeMessage(context, global::FaceVault.Proto.ActionResponse.Parser));
     [global::System.CodeDom.Compiler.GeneratedCode("grpc_csharp_plugin", null)]
+    static readonly grpc::Marshaller<global::FaceVault.Proto.RefineRequest> __Marshaller_facevault_RefineRequest = grpc::Marshallers.Create(__Helper_SerializeMessage, context => __Helper_DeserializeMessage(context, global::FaceVault.Proto.RefineRequest.Parser));
+    [global::System.CodeDom.Compiler.GeneratedCode("grpc_csharp_plugin", null)]
     static readonly grpc::Marshaller<global::FaceVault.Proto.GetStagingRequest> __Marshaller_facevault_GetStagingRequest = grpc::Marshallers.Create(__Helper_SerializeMessage, context => __Helper_DeserializeMessage(context, global::FaceVault.Proto.GetStagingRequest.Parser));
     [global::System.CodeDom.Compiler.GeneratedCode("grpc_csharp_plugin", null)]
     static readonly grpc::Marshaller<global::FaceVault.Proto.StagingItem> __Marshaller_facevault_StagingItem = grpc::Marshallers.Create(__Helper_SerializeMessage, context => __Helper_DeserializeMessage(context, global::FaceVault.Proto.StagingItem.Parser));
@@ -121,6 +123,14 @@ namespace FaceVault.Proto {
         "StopScan",
         __Marshaller_facevault_Empty,
         __Marshaller_facevault_ActionResponse);
+
+    [global::System.CodeDom.Compiler.GeneratedCode("grpc_csharp_plugin", null)]
+    static readonly grpc::Method<global::FaceVault.Proto.RefineRequest, global::FaceVault.Proto.ProgressUpdate> __Method_TriggerRefinement = new grpc::Method<global::FaceVault.Proto.RefineRequest, global::FaceVault.Proto.ProgressUpdate>(
+        grpc::MethodType.ServerStreaming,
+        __ServiceName,
+        "TriggerRefinement",
+        __Marshaller_facevault_RefineRequest,
+        __Marshaller_facevault_ProgressUpdate);
 
     [global::System.CodeDom.Compiler.GeneratedCode("grpc_csharp_plugin", null)]
     static readonly grpc::Method<global::FaceVault.Proto.GetStagingRequest, global::FaceVault.Proto.StagingItem> __Method_GetStagingItems = new grpc::Method<global::FaceVault.Proto.GetStagingRequest, global::FaceVault.Proto.StagingItem>(
@@ -386,6 +396,16 @@ namespace FaceVault.Proto {
       public virtual grpc::AsyncUnaryCall<global::FaceVault.Proto.ActionResponse> StopScanAsync(global::FaceVault.Proto.Empty request, grpc::CallOptions options)
       {
         return CallInvoker.AsyncUnaryCall(__Method_StopScan, null, options, request);
+      }
+      [global::System.CodeDom.Compiler.GeneratedCode("grpc_csharp_plugin", null)]
+      public virtual grpc::AsyncServerStreamingCall<global::FaceVault.Proto.ProgressUpdate> TriggerRefinement(global::FaceVault.Proto.RefineRequest request, grpc::Metadata headers = null, global::System.DateTime? deadline = null, global::System.Threading.CancellationToken cancellationToken = default(global::System.Threading.CancellationToken))
+      {
+        return TriggerRefinement(request, new grpc::CallOptions(headers, deadline, cancellationToken));
+      }
+      [global::System.CodeDom.Compiler.GeneratedCode("grpc_csharp_plugin", null)]
+      public virtual grpc::AsyncServerStreamingCall<global::FaceVault.Proto.ProgressUpdate> TriggerRefinement(global::FaceVault.Proto.RefineRequest request, grpc::CallOptions options)
+      {
+        return CallInvoker.AsyncServerStreamingCall(__Method_TriggerRefinement, null, options, request);
       }
       /// <summary>
       /// Staging Area management

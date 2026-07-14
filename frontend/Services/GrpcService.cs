@@ -131,6 +131,16 @@ namespace FaceVault.Services
             }
         }
 
+        public async IAsyncEnumerable<ProgressUpdate> TriggerRefinementAsync(int maxCandidates = 5000, string requestId = "")
+        {
+            var request = new RefineRequest { MaxCandidates = maxCandidates, RequestId = requestId ?? "" };
+            using var call = _client.TriggerRefinement(request);
+            while (await call.ResponseStream.MoveNext(default))
+            {
+                yield return call.ResponseStream.Current;
+            }
+        }
+
         public async Task<ScanProgressResponse> GetScanProgressAsync()
         {
             return await _client.GetScanProgressAsync(new Empty());
