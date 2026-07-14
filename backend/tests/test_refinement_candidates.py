@@ -1,4 +1,5 @@
 import pytest
+from datetime import datetime, timedelta
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from facevault.db.models import Base, Face, StagingItem, Subcluster
@@ -35,3 +36,22 @@ def test_build_candidate_set_includes_staging_and_new(session_factory):
         # Should contain face 1 (from staging) and face 2 (from high variance subcluster)
         assert 1 in candidates
         assert 2 in candidates
+
+
+def test_candidate_set_includes_faces_since_last_refine_and_is_capped(session_factory):
+    uow = UnitOfWork(session_factory)
+    now = datetime.utcnow()
+    with uow:
+        uow.session.add_all([
+            Face(face_id=20, created_at=now),
+            Face(face_id=21, created_at=now - timedelta(days=2)),
+        ])
+        uow.session.commit()
+    with uow:
+        candidates = build_candidate_set(
+            uow.session,
+            since=now - timedelta(hours=1),
+            max_batch=1,
+        )
+        assert len(candidates) <= 1
+        assert 20 in candidates

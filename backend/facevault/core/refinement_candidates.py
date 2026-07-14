@@ -1,10 +1,17 @@
 import json
 import numpy as np
+from datetime import datetime
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from facevault.db.models import Face, StagingItem, Subcluster, Embedding
 
-def build_candidate_set(session: Session, k_neighbors: int = 20, max_batch: int = 5000) -> set[int]:
+def build_candidate_set(
+    session: Session,
+    k_neighbors: int = 20,
+    max_batch: int = 5000,
+    since: datetime | None = None,
+    vector_index=None,
+) -> set[int]:
     candidates = set()
     
     # 1. Unresolved staging item faces
@@ -16,8 +23,16 @@ def build_candidate_set(session: Session, k_neighbors: int = 20, max_batch: int 
                 candidates.add(int(payload["face_id"]))
         except Exception:
             continue
+
+    # 2. Faces added since the previous refinement.
+    if since is not None:
+        candidates.update(
+            face_id for (face_id,) in session.query(Face.face_id)
+            .filter(Face.created_at > since)
+            .all()
+        )
             
-    # 2. Members of high-variance subclusters (>90th percentile of intra_std)
+    # 3. Members of high-variance subclusters (>90th percentile of intra_std)
     all_stds = [sub.intra_std for sub in session.query(Subcluster).filter(Subcluster.intra_std != None).all()]
     if all_stds:
         p90 = np.percentile(all_stds, 90)
@@ -29,6 +44,17 @@ def build_candidate_set(session: Session, k_neighbors: int = 20, max_batch: int 
                     candidates.add(int(fid))
             except Exception:
                 continue
+
+    # 4. ANN neighbors are optional so this core function remains usable in
+    # unit tests and with alternative local indexes.
+    if vector_index is not None:
+        seed_ids = list(candidates)
+        for face_id in seed_ids:
+            embedding = session.query(Embedding).join(Face, Face.embedding_id == Embedding.embedding_id).filter(Face.face_id == face_id).first()
+            if embedding is None:
+                continue
+            vector = np.frombuffer(embedding.vector, dtype=np.float32)
+            candidates.update(vector_index.search_ids(vector, top_k=k_neighbors))
 
     # Cap to max_batch
     return set(list(candidates)[:max_batch])
