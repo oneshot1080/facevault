@@ -12,12 +12,14 @@ namespace FaceVault.Views
     public partial class SettingsPage : Page
     {
         private readonly IGrpcService _grpcService;
+        private readonly UserActionCommandBus _commandBus;
         private bool _isInitialized = false;
 
         public SettingsPage()
         {
             this.InitializeComponent();
             _grpcService = new GrpcService();
+            _commandBus = new UserActionCommandBus(_grpcService);
             this.Loaded += SettingsPage_Loaded;
         }
 
@@ -131,7 +133,7 @@ namespace FaceVault.Views
                     ,{ "person_merge_threshold", PersonMergeThresholdTextBox.Text ?? "0.32" }
                 };
 
-                var response = await _grpcService.UpdateConfigAsync(settings);
+                var response = await _commandBus.ExecuteAsync(new UpdateConfigCommand(settings));
                 StatusText.Text = "Settings saved successfully.";
                 StatusText.Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(255, 16, 185, 129));
             }

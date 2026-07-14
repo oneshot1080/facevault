@@ -11,12 +11,14 @@ namespace FaceVault.Views
     public partial class StagingPage : Page
     {
         private readonly IGrpcService _grpcService;
+        private readonly UserActionCommandBus _commandBus;
         private readonly ObservableCollection<StagingItem> _items = new();
 
         public StagingPage()
         {
             this.InitializeComponent();
             _grpcService = new GrpcService();
+            _commandBus = new UserActionCommandBus(_grpcService);
             StagingListView.ItemsSource = _items;
         }
 
@@ -51,7 +53,7 @@ namespace FaceVault.Views
             };
             if (await confirmation.ShowAsync() != ContentDialogResult.Primary)
                 return;
-            var response = await _grpcService.ResolveStagingItemAsync(item.Id, resolution);
+            var response = await _commandBus.ExecuteAsync(new ResolveStagingCommand(item.Id, resolution));
             if (response.Success)
                 await LoadItemsAsync();
         }

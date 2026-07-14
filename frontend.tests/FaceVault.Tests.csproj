@@ -21,6 +21,7 @@
 
   <ItemGroup>
     <Compile Include="..\frontend\Services\IGrpcService.cs" Link="Services\IGrpcService.cs" />
+    <Compile Include="..\frontend\Services\UserActionCommands.cs" Link="Services\UserActionCommands.cs" />
     <Compile Include="..\frontend\Protos\Photomgmt.cs" Link="Protos\Photomgmt.cs" />
     <Compile Include="..\frontend\Protos\PhotomgmtGrpc.cs" Link="Protos\PhotomgmtGrpc.cs" />
   </ItemGroup>
