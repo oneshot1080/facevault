@@ -16,6 +16,7 @@ This checklist records evidence from the current implementation worktree.
 - Frontend uses Named Pipe endpoint by default, with a Windows byte-stream proxy to loopback gRPC.
 - Heartbeat, retries, circuit breaker, restart limit, graceful shutdown, and application error logging are implemented.
 - Frontend user mutations are MediatR requests with dedicated handlers behind `UserActionCommandBus`; command dispatch is covered by frontend tests.
+- Person merge UI requests a typed composite preview, shows the exact JSON item list, requires explicit confirmation, and applies through a batch-id-bearing MediatR command.
 - Staging mutations require confirmation; history renders before/after snapshots; settings expose spec controls.
 
 ## Verification results
@@ -28,9 +29,10 @@ This checklist records evidence from the current implementation worktree.
 - Opt-in production E2E: `test_production_models_ingest_refine_merge_undo` passes with local `buffalo_l` + YOLO weights.
 - Packaged WinUI smoke: the Release executable starts with a native window (`FaceVault Offline Manager`), UI Automation finds navigation controls, and selecting `Staging Area` exposes `Staging Area Review`/`StagingListView`.
 - Packaged lifecycle smoke: closing the native window exits the frontend within 15 seconds; killing its gRPC backend child is followed by a new backend PID after the 8-second heartbeat window.
+- Composite UI contract: `PersonsPage.MergeButton_Click` now follows preview → confirmation → apply, while the backend preview enumerates the source person and every moved subcluster with before/after states.
 - Frontend Release build: exit code 0; existing nullable/generated-source warnings remain.
 - GitNexus `detect_changes()` was run before each implementation commit.
 
 ## Still requiring runtime evidence
 
-- Composite merge requests now carry `batch_id`; backend per-item event and batch undo are covered, but packaged UI multi-item runtime evidence remains.
+- Packaged UI multi-item merge runtime with populated persons remains the only runtime evidence gap; the code path and backend per-item/batch audit contract are covered by tests and static review.
