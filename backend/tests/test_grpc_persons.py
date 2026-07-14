@@ -54,3 +54,12 @@ def test_person_management_grpc(grpc_client):
     # Query event logs stream
     logs = list(grpc_client.GetEventLog(photomgmt_pb2.GetLogRequest(limit=10, offset=0, filter_actor="all")))
     assert len(logs) >= 2 # Rename + Merge events
+
+
+def test_config_update_is_event_logged(grpc_client):
+    response = grpc_client.UpdateConfig(photomgmt_pb2.ConfigUpdateRequest(
+        settings={"review_margin": "0.08"}
+    ))
+    assert response.settings["review_margin"] == "0.08"
+    logs = list(grpc_client.GetEventLog(photomgmt_pb2.GetLogRequest(limit=20, offset=0, filter_actor="all")))
+    assert any(log.event_type == "config_changed" for log in logs)

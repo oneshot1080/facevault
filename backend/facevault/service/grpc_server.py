@@ -56,16 +56,23 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
         session = get_session()
         try:
             cfg = Config(session)
+            before = {key: cfg.get(key) for key in request.settings.keys()}
             for key, val in request.settings.items():
                 cfg.set(key, val)
-            
-            # Log audit config change
-            from facevault.audit import log_audit_event
-            log_audit_event("config_changed", {"settings": dict(request.settings)})
-            
+            after = {key: cfg.get(key) or "" for key in request.settings.keys()}
+            from facevault.core.event_log_repo import EventLogRepository
+            EventLogRepository(session).add_log(
+                "config_changed", "user", "config", 0,
+                {"reason": "user_config_update", "keys": sorted(request.settings.keys())},
+                before_state=before,
+                after_state=after,
+            )
+            session.commit()
             # Return fresh config
-            settings = {k: cfg.get(k) or "" for k in request.settings.keys()}
-            return photomgmt_pb2.ConfigResponse(settings=settings)
+            return photomgmt_pb2.ConfigResponse(settings=after)
+        except Exception as exc:
+            session.rollback()
+            context.abort(grpc.StatusCode.INTERNAL, str(exc))
         finally:
             session.close()
 
