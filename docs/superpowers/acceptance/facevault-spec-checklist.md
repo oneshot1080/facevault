@@ -24,11 +24,11 @@ This checklist records evidence from the current implementation worktree.
 - Frontend unit tests: `2 passed` on `net8.0`.
 - Backend lifecycle smoke: gRPC Shutdown request schedules graceful stop and the server termination event is observed after the grace handoff.
 - Production model smoke: local `buffalo_l` CPU + packaged `yolov8n.pt` ingested one image as `1 photo / 1 face / 1 embedding / 1 body` with `photo_ingested` audit event.
+- Opt-in production E2E: `test_production_models_ingest_refine_merge_undo` passes with local `buffalo_l` + YOLO weights.
 - Frontend Release build: exit code 0; existing nullable/generated-source warnings remain.
 - GitNexus `detect_changes()` was run before each implementation commit.
 
 ## Still requiring runtime evidence
 
-- Full WinUI UI automation suite and end-to-end ingest/refine/merge/undo test using production models.
 - Packaged desktop app lifecycle smoke: frontend shutdown signal through the packaged WinUI process, plus crash/reconnect behavior.
 - Composite merge requests now carry `batch_id`; backend per-item event and batch undo are covered, but packaged UI multi-item runtime evidence remains.

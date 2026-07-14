@@ -14,3 +14,8 @@ facevault = "facevault.main:cli"
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["facevault*"]
+
+[tool.pytest.ini_options]
+markers = [
+    "production: runs local production-model integration coverage",
+]

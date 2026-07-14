@@ -52,8 +52,14 @@ def assign_face_to_subclusters(
                     updated_exs = update_exemplars(exemplars_list, embedding)
                     # Write updated stats
                     best_subcluster.member_count += 1
-                    best_subcluster.intra_mean = float(np.mean([cosine_distance(x, y) for x in updated_exs for y in updated_exs if not np.array_equal(x, y)])) if len(updated_exs) > 1 else 0.0
-                    best_subcluster.intra_std = float(np.std([cosine_distance(x, y) for x in updated_exs for y in updated_exs if not np.array_equal(x, y)])) if len(updated_exs) > 1 else 0.0
+                    distances = [
+                        cosine_distance(x, y)
+                        for x in updated_exs
+                        for y in updated_exs
+                        if not np.array_equal(x, y)
+                    ]
+                    best_subcluster.intra_mean = float(np.mean(distances)) if distances else 0.0
+                    best_subcluster.intra_std = float(np.std(distances)) if distances else 0.0
                     break
                     
             uow.event_log.add_log(
