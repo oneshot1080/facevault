@@ -11,6 +11,7 @@ def build_candidate_set(
     max_batch: int = 5000,
     since: datetime | None = None,
     vector_index=None,
+    model_version_id: int | None = None,
 ) -> set[int]:
     candidates = set()
     
@@ -54,7 +55,9 @@ def build_candidate_set(
             if embedding is None:
                 continue
             vector = np.frombuffer(embedding.vector, dtype=np.float32)
-            candidates.update(vector_index.search_ids(vector, top_k=k_neighbors))
+            if model_version_id is None:
+                continue
+            candidates.update(vector_index.search_ids(vector, top_k=k_neighbors, model_version_id=model_version_id))
 
     # Cap to max_batch
     return set(list(candidates)[:max_batch])
