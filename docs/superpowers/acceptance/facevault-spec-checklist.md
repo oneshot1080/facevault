@@ -9,8 +9,9 @@ This checklist records evidence from the current implementation worktree.
 - Person/config undo restores `before_state`; batch undo is exposed by gRPC.
 - Detection confidence/quality/overlap gates are covered by backend tests.
 - Refinement candidate sets are bounded and model-version-isolated through `VectorIndex`.
+- `VectorIndex` uses sqlite-vec cosine search when available and falls back to SQL/Numpy when it is not.
 - Bulk cold-start clustering is isolated by `import_batch_id` and remains inactive until onboarding.
-- Body hints remain staging-only.
+- Body hints remain staging-only; same-day co-occurrence records bounded counts/confidence.
 - gRPC contract includes refinement, assignment, operation progress, composite preview/apply, and batch undo.
 - Frontend uses Named Pipe endpoint by default, with a Windows byte-stream proxy to loopback gRPC.
 - Heartbeat, retries, circuit breaker, restart limit, graceful shutdown, and application error logging are implemented.
@@ -18,12 +19,14 @@ This checklist records evidence from the current implementation worktree.
 
 ## Verification results
 
-- Backend: `47 passed` with the configured local Python environment, including the end-to-end service flow.
+- Backend: `52 passed` with the configured local Python environment, including the end-to-end service flow.
+- Named Pipe transport: runtime pywin32 client/proxy/loopback smoke test passes; duplex deadlock is covered.
+- Frontend unit tests: `2 passed` on `net8.0`.
 - Frontend Release build: exit code 0; existing nullable/generated-source warnings remain.
 - GitNexus `detect_changes()` was run before each implementation commit.
 
 ## Still requiring runtime evidence
 
-- A real Windows Named Pipe client/server smoke test with the packaged desktop app.
 - Full WinUI UI automation suite and end-to-end ingest/refine/merge/undo test using production models.
-- Composite merge requests now carry `batch_id`; remaining runtime evidence is per-item verification for multi-item composite actions.
+- Packaged desktop app lifecycle smoke: frontend shutdown signal, backend graceful stop, crash/reconnect behavior.
+- Composite merge requests now carry `batch_id`; backend per-item event and batch undo are covered, but packaged UI multi-item runtime evidence remains.

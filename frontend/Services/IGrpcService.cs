@@ -8,6 +8,7 @@ namespace FaceVault.Services
     public interface IGrpcService
     {
         Task<Pong> PingAsync();
+        Task<ActionResponse> ShutdownAsync();
         Task<DashboardData> GetDashboardAsync();
         IAsyncEnumerable<StagingItem> GetStagingItemsAsync(string filterType);
         Task<ActionResponse> ResolveStagingItemAsync(int stagingId, string resolution);

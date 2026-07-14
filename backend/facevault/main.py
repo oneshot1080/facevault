@@ -118,18 +118,16 @@ def run_grpc() -> None:
     """Start the gRPC server to interface with the C# WinUI 3 Frontend."""
     from facevault.db.database import init_db
     from facevault.service.grpc_server import serve
-    import time
-
     init_db()
     click.echo("Starting FaceVault gRPC Server...")
     
     server = serve()
     try:
-        while True:
-            time.sleep(86400)
+        server.wait_for_termination()
     except KeyboardInterrupt:
         # Allow active RPCs/background jobs to finish during controlled shutdown.
         server.stop(60)
+    finally:
         runner = getattr(server, "_refinement_scheduler_runner", None)
         if runner is not None:
             runner.stop()

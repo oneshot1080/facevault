@@ -159,6 +159,11 @@ class PhotoManagementStub:
                 request_serializer=photomgmt__pb2.Empty.SerializeToString,
                 response_deserializer=photomgmt__pb2.Pong.FromString,
                 _registered_method=True)
+        self.Shutdown = channel.unary_unary(
+                '/facevault.PhotoManagement/Shutdown',
+                request_serializer=photomgmt__pb2.Empty.SerializeToString,
+                response_deserializer=photomgmt__pb2.ActionResponse.FromString,
+                _registered_method=True)
         self.GetFolders = channel.unary_unary(
                 '/facevault.PhotoManagement/GetFolders',
                 request_serializer=photomgmt__pb2.Empty.SerializeToString,
@@ -345,6 +350,12 @@ class PhotoManagementServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def Shutdown(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
     def GetFolders(self, request, context):
         """Additional features
         """
@@ -503,6 +514,11 @@ def add_PhotoManagementServicer_to_server(servicer, server):
                     servicer.Ping,
                     request_deserializer=photomgmt__pb2.Empty.FromString,
                     response_serializer=photomgmt__pb2.Pong.SerializeToString,
+            ),
+            'Shutdown': grpc.unary_unary_rpc_method_handler(
+                    servicer.Shutdown,
+                    request_deserializer=photomgmt__pb2.Empty.FromString,
+                    response_serializer=photomgmt__pb2.ActionResponse.SerializeToString,
             ),
             'GetFolders': grpc.unary_unary_rpc_method_handler(
                     servicer.GetFolders,
@@ -1205,6 +1221,33 @@ class PhotoManagement:
             '/facevault.PhotoManagement/Ping',
             photomgmt__pb2.Empty.SerializeToString,
             photomgmt__pb2.Pong.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def Shutdown(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/facevault.PhotoManagement/Shutdown',
+            photomgmt__pb2.Empty.SerializeToString,
+            photomgmt__pb2.ActionResponse.FromString,
             options,
             channel_credentials,
             insecure,

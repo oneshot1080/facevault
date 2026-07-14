@@ -41,6 +41,7 @@ service PhotoManagement {
   // Database Maintenance
   rpc ResetDatabase(Empty) returns (ActionResponse);
   rpc Ping(Empty) returns (Pong);
+  rpc Shutdown(Empty) returns (ActionResponse);
 
   // Additional features
   rpc GetFolders(Empty) returns (FoldersResponse);
