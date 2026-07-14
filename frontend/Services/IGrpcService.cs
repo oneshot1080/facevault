@@ -15,7 +15,7 @@ namespace FaceVault.Services
 
         Task<PersonsList> GetPersonsAsync();
         Task<ActionResponse> RenamePersonAsync(int id, string newName);
-        Task<ActionResponse> MergePersonsAsync(int sourceId, int targetId);
+        Task<ActionResponse> MergePersonsAsync(int sourceId, int targetId, string batchId = "");
         IAsyncEnumerable<EventLogEntry> GetEventLogAsync(string filterActor);
         Task<ConfigResponse> GetConfigAsync();
         Task<ConfigResponse> UpdateConfigAsync(Dictionary<string, string> settings);

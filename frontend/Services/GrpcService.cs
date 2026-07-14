@@ -113,9 +113,9 @@ namespace FaceVault.Services
             return await _client.RenamePersonAsync(request);
         }
 
-        public async Task<ActionResponse> MergePersonsAsync(int sourceId, int targetId)
+        public async Task<ActionResponse> MergePersonsAsync(int sourceId, int targetId, string batchId = "")
         {
-            var request = new MergeRequest { SourcePersonId = sourceId, TargetPersonId = targetId };
+            var request = new MergeRequest { SourcePersonId = sourceId, TargetPersonId = targetId, BatchId = batchId ?? "" };
             return await _client.MergePersonsAsync(request);
         }
 

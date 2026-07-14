@@ -47,6 +47,7 @@ namespace FaceVault.Views
     public partial class PersonsPage : Page
     {
         private readonly IGrpcService _grpcService;
+        private readonly UserActionCommandBus _commandBus;
         private List<PersonViewModel> _allPersons = new List<PersonViewModel>();
         private ObservableCollection<PersonViewModel> _filteredPersons = new ObservableCollection<PersonViewModel>();
         private readonly ObservableCollection<PhotoItemViewModel> _selectedPhotos = new();
@@ -55,6 +56,7 @@ namespace FaceVault.Views
         {
             this.InitializeComponent();
             _grpcService = new GrpcService();
+            _commandBus = new UserActionCommandBus(_grpcService);
             PersonsListView.ItemsSource = _filteredPersons;
             PersonPhotosGridView.ItemsSource = _selectedPhotos;
             this.Loaded += PersonsPage_Loaded;
@@ -216,7 +218,7 @@ namespace FaceVault.Views
                 try
                 {
                     LogToConsole($"Deleting person ID {selected.Id} ({selected.Name})...");
-                    var response = await _grpcService.DeletePersonAsync(selected.Id);
+                    var response = await _commandBus.ExecuteAsync(new DeletePersonCommand(selected.Id));
                     if (response.Success)
                     {
                         LogToConsole($"Successfully deleted person ID {selected.Id}");
@@ -412,7 +414,7 @@ namespace FaceVault.Views
                 StatusText.Text = $"Renaming {vm.Item.Name} to {newName}...";
                 StatusText.Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(255, 245, 158, 11));
                 
-                var response = await _grpcService.RenamePersonAsync(vm.Id, newName);
+                var response = await _commandBus.ExecuteAsync(new RenamePersonCommand(vm.Id, newName));
                 if (response.Success)
                 {
                     vm.Name = newName;
@@ -446,7 +448,8 @@ namespace FaceVault.Views
                 StatusText.Text = $"Merging {source.Name} into {target.Name}...";
                 StatusText.Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(255, 245, 158, 11));
 
-                var response = await _grpcService.MergePersonsAsync(source.Id, target.Id);
+                var response = await _commandBus.ExecuteAsync(new MergePersonsCommand(
+                    source.Id, target.Id, Guid.NewGuid().ToString("N")));
                 if (response.Success)
                 {
                     StatusText.Text = $"Merged {source.Name} -> {target.Name} successfully.";

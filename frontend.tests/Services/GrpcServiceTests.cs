@@ -53,5 +53,18 @@ namespace FaceVault.Tests.Services
             result.Success.Should().BeTrue();
             result.Message.Should().Be("Renamed");
         }
+
+        [Fact]
+        public async Task UserActionCommandBus_DispatchesStagingMutation()
+        {
+            var expected = new ActionResponse { Success = true, Message = "accepted" };
+            _mockService.ResolveStagingItemAsync(7, "accepted").Returns(Task.FromResult(expected));
+            var bus = new UserActionCommandBus(_mockService);
+
+            var result = await bus.ExecuteAsync(new ResolveStagingCommand(7, "accepted"));
+
+            result.Success.Should().BeTrue();
+            await _mockService.Received(1).ResolveStagingItemAsync(7, "accepted");
+        }
     }
 }
