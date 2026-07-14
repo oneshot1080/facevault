@@ -59,6 +59,14 @@ def test_person_management_grpc(grpc_client):
     assert len(logs) >= 2 # Rename + Merge events
     assert any(log.event_type == "user_correction" and "threshold" in log.trigger_reason for log in logs)
     assert any(log.event_type == "person_merge_confirmed" and log.batch_id == "merge-batch" for log in logs)
+    assert any(log.target_type == "subcluster" and log.batch_id == "merge-batch" for log in logs)
+
+    undone = grpc_client.UndoBatch(photomgmt_pb2.UndoBatchRequest(batch_id="merge-batch"))
+    assert undone.success is True
+    session = get_session()
+    assert session.get(Subcluster, 10).person_id == 1
+    assert session.get(Person, 1).status == "active"
+    session.close()
 
 
 def test_config_update_is_event_logged(grpc_client):
