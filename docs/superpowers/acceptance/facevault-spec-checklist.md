@@ -29,6 +29,7 @@ This checklist records evidence from the current implementation worktree.
 - Opt-in production E2E: `test_production_models_ingest_refine_merge_undo` passes with local `buffalo_l` + YOLO weights.
 - Packaged WinUI smoke: the Release executable starts with a native window (`FaceVault Offline Manager`), UI Automation finds navigation controls, and selecting `Staging Area` exposes `Staging Area Review`/`StagingListView`.
 - Packaged lifecycle smoke: closing the native window exits the frontend within 15 seconds; killing its gRPC backend child is followed by a new backend PID after the 8-second heartbeat window.
+- Packaged lifecycle regression: `AppWindow.Closing` now cancels the first close, waits for the backend Shutdown/grace period, then closes the window; the verified close leaves neither the frontend nor its backend child process orphaned.
 - Composite UI contract: `PersonsPage.MergeButton_Click` now follows preview → confirmation → apply, while the backend preview enumerates the source person and every moved subcluster with before/after states.
 - Frontend Release build: exit code 0; existing nullable/generated-source warnings remain.
 - GitNexus `detect_changes()` was run before each implementation commit.

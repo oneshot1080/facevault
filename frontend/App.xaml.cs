@@ -1,6 +1,7 @@
 // FaceVault/App.xaml.cs
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Dispatching;
+using Microsoft.UI.Windowing;
 using System.Diagnostics;
 using System;
 using System.Threading.Tasks;
@@ -15,6 +16,9 @@ namespace FaceVault
         private Process? _backendProcess;
         private DispatcherQueueTimer? _heartbeatTimer;
         private int _restartAttempts;
+        private AppWindow? _appWindow;
+        private bool _shutdownInProgress;
+        private bool _shutdownComplete;
 
         public App()
         {
@@ -46,7 +50,8 @@ namespace FaceVault
             StartBackend();
             m_window = new MainWindow();
             MainWindow = m_window;
-            m_window.Closed += MainWindow_Closed;
+            _appWindow = m_window.AppWindow;
+            _appWindow.Closing += AppWindow_Closing;
             StartHeartbeat();
             m_window.Activate();
         }
@@ -126,24 +131,57 @@ namespace FaceVault
             }
         }
 
-        private async void MainWindow_Closed(object sender, WindowEventArgs args)
+        private void AppWindow_Closing(AppWindow sender, AppWindowClosingEventArgs args)
+        {
+            if (_shutdownComplete)
+                return;
+
+            args.Cancel = true;
+            if (_shutdownInProgress)
+                return;
+
+            _shutdownInProgress = true;
+            _ = ShutdownBackendAndCloseAsync();
+        }
+
+        private async Task ShutdownBackendAndCloseAsync()
         {
             try
             {
                 _heartbeatTimer?.Stop();
                 if (_backendProcess != null && !_backendProcess.HasExited)
                 {
+                    var deadline = DateTime.UtcNow.AddSeconds(60);
                     try
                     {
                         var shutdown = new GrpcService().ShutdownAsync();
-                        await Task.WhenAny(shutdown, Task.Delay(TimeSpan.FromSeconds(60)));
+                        await Task.WhenAny(shutdown, Task.Delay(Remaining(deadline)));
                     }
                     catch { }
+
+                    if (!_backendProcess.HasExited)
+                    {
+                        var exited = _backendProcess.WaitForExitAsync();
+                        await Task.WhenAny(exited, Task.Delay(Remaining(deadline)));
+                    }
+
                     if (!_backendProcess.HasExited)
                         _backendProcess.Kill(entireProcessTree: true);
                 }
             }
             catch { }
+            finally
+            {
+                _shutdownComplete = true;
+                _shutdownInProgress = false;
+                m_window?.Close();
+            }
+        }
+
+        private static TimeSpan Remaining(DateTime deadline)
+        {
+            var remaining = deadline - DateTime.UtcNow;
+            return remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero;
         }
     }
 }
