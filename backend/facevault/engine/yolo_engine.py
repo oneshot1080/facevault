@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from ultralytics import YOLO
 import numpy as np
 
@@ -8,7 +10,8 @@ class YoloEngine:
     def initialize(self):
         # Loads YOLOv8n model
         try:
-            self.model = YOLO("yolov8n.pt")
+            weights = Path(__file__).resolve().parents[2] / "yolov8n.pt"
+            self.model = YOLO(str(weights) if weights.exists() else "yolov8n.pt")
         except (ConnectionError, OSError) as exc:
             # Offline installs may not have the optional weights yet. Body
             # detection is best-effort; ingestion can continue without it.

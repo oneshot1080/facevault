@@ -23,6 +23,7 @@ This checklist records evidence from the current implementation worktree.
 - Named Pipe transport: runtime pywin32 client/proxy/loopback smoke test passes; duplex deadlock is covered.
 - Frontend unit tests: `2 passed` on `net8.0`.
 - Backend lifecycle smoke: gRPC Shutdown request schedules graceful stop and the server termination event is observed after the grace handoff.
+- Production model smoke: local `buffalo_l` CPU + packaged `yolov8n.pt` ingested one image as `1 photo / 1 face / 1 embedding / 1 body` with `photo_ingested` audit event.
 - Frontend Release build: exit code 0; existing nullable/generated-source warnings remain.
 - GitNexus `detect_changes()` was run before each implementation commit.
 
