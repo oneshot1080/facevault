@@ -116,6 +116,9 @@ def run_grpc() -> None:
     except KeyboardInterrupt:
         # Allow active RPCs/background jobs to finish during controlled shutdown.
         server.stop(60)
+        proxy = getattr(server, "_named_pipe_proxy", None)
+        if proxy is not None:
+            proxy.stop()
         click.echo("gRPC Server stopped.")
 
 

@@ -1,0 +1,112 @@
+"""Windows Named Pipe byte-stream adapter for the loopback gRPC server."""
+
+from __future__ import annotations
+
+import socket
+import threading
+
+PIPE_NAME = "FaceVault"
+PIPE_PATH = rf"\\.\pipe\{PIPE_NAME}"
+
+
+class NamedPipeProxy:
+    def __init__(self, target_host: str = "127.0.0.1", target_port: int = 50051):
+        self.target_host = target_host
+        self.target_port = target_port
+        self._stop = threading.Event()
+        self._thread = None
+        self._handles = set()
+
+    def start(self):
+        if self._thread and self._thread.is_alive():
+            return self
+        self._thread = threading.Thread(target=self._run, name="facevault-named-pipe", daemon=True)
+        self._thread.start()
+        return self
+
+    def stop(self):
+        self._stop.set()
+        for handle in list(self._handles):
+            try:
+                import win32file
+                win32file.CloseHandle(handle)
+            except Exception:
+                pass
+        if self._thread:
+            self._thread.join(timeout=2)
+
+    def _run(self):
+        try:
+            import win32file
+            import win32pipe
+            import pywintypes
+        except ImportError:
+            return
+
+        while not self._stop.is_set():
+            handle = win32pipe.CreateNamedPipe(
+                PIPE_PATH,
+                win32pipe.PIPE_ACCESS_DUPLEX,
+                win32pipe.PIPE_TYPE_BYTE | win32pipe.PIPE_READMODE_BYTE | win32pipe.PIPE_WAIT,
+                1,
+                65536,
+                65536,
+                0,
+                None,
+            )
+            self._handles.add(handle)
+            try:
+                try:
+                    win32pipe.ConnectNamedPipe(handle, None)
+                except pywintypes.error as exc:
+                    if exc.winerror != 535:  # ERROR_PIPE_CONNECTED
+                        raise
+                if self._stop.is_set():
+                    break
+                self._forward(handle, win32file)
+            except Exception:
+                pass
+            finally:
+                self._handles.discard(handle)
+                try:
+                    win32pipe.DisconnectNamedPipe(handle)
+                    win32file.CloseHandle(handle)
+                except Exception:
+                    pass
+
+    def _forward(self, handle, win32file):
+        sock = socket.create_connection((self.target_host, self.target_port), timeout=5)
+        sock.settimeout(None)
+
+        def pipe_to_socket():
+            try:
+                while not self._stop.is_set():
+                    _, data = win32file.ReadFile(handle, 65536)
+                    if not data:
+                        break
+                    sock.sendall(data)
+            except Exception:
+                pass
+            finally:
+                try:
+                    sock.shutdown(socket.SHUT_WR)
+                except Exception:
+                    pass
+
+        def socket_to_pipe():
+            try:
+                while not self._stop.is_set():
+                    data = sock.recv(65536)
+                    if not data:
+                        break
+                    win32file.WriteFile(handle, data)
+            except Exception:
+                pass
+
+        left = threading.Thread(target=pipe_to_socket, daemon=True)
+        right = threading.Thread(target=socket_to_pipe, daemon=True)
+        left.start()
+        right.start()
+        left.join()
+        right.join(timeout=2)
+        sock.close()
