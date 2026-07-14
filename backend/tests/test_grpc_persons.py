@@ -67,3 +67,9 @@ def test_config_update_is_event_logged(grpc_client):
     assert response.settings["review_margin"] == "0.08"
     logs = list(grpc_client.GetEventLog(photomgmt_pb2.GetLogRequest(limit=20, offset=0, filter_actor="all")))
     assert any(log.event_type == "config_changed" for log in logs)
+
+
+def test_refinement_rpc_streams_completion_when_empty(grpc_client):
+    updates = list(grpc_client.TriggerRefinement(photomgmt_pb2.RefineRequest(max_candidates=10)))
+    assert updates
+    assert updates[-1].finished is True
