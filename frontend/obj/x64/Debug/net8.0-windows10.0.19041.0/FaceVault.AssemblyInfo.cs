@@ -13,7 +13,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("FaceVault")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Debug")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+31a4c0528fc654da629d854770836857429209a3")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+b559477705b30cbf917c0d77a09b9b43be1b16d4")]
 [assembly: System.Reflection.AssemblyProductAttribute("FaceVault")]
 [assembly: System.Reflection.AssemblyTitleAttribute("FaceVault")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]
