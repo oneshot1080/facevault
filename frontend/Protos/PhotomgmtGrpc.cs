@@ -58,6 +58,14 @@ namespace FaceVault.Proto {
     [global::System.CodeDom.Compiler.GeneratedCode("grpc_csharp_plugin", null)]
     static readonly grpc::Marshaller<global::FaceVault.Proto.RefineRequest> __Marshaller_facevault_RefineRequest = grpc::Marshallers.Create(__Helper_SerializeMessage, context => __Helper_DeserializeMessage(context, global::FaceVault.Proto.RefineRequest.Parser));
     [global::System.CodeDom.Compiler.GeneratedCode("grpc_csharp_plugin", null)]
+    static readonly grpc::Marshaller<global::FaceVault.Proto.AssignFacesRequest> __Marshaller_facevault_AssignFacesRequest = grpc::Marshallers.Create(__Helper_SerializeMessage, context => __Helper_DeserializeMessage(context, global::FaceVault.Proto.AssignFacesRequest.Parser));
+    [global::System.CodeDom.Compiler.GeneratedCode("grpc_csharp_plugin", null)]
+    static readonly grpc::Marshaller<global::FaceVault.Proto.OperationRequest> __Marshaller_facevault_OperationRequest = grpc::Marshallers.Create(__Helper_SerializeMessage, context => __Helper_DeserializeMessage(context, global::FaceVault.Proto.OperationRequest.Parser));
+    [global::System.CodeDom.Compiler.GeneratedCode("grpc_csharp_plugin", null)]
+    static readonly grpc::Marshaller<global::FaceVault.Proto.CompositeActionRequest> __Marshaller_facevault_CompositeActionRequest = grpc::Marshallers.Create(__Helper_SerializeMessage, context => __Helper_DeserializeMessage(context, global::FaceVault.Proto.CompositeActionRequest.Parser));
+    [global::System.CodeDom.Compiler.GeneratedCode("grpc_csharp_plugin", null)]
+    static readonly grpc::Marshaller<global::FaceVault.Proto.CompositeActionPreview> __Marshaller_facevault_CompositeActionPreview = grpc::Marshallers.Create(__Helper_SerializeMessage, context => __Helper_DeserializeMessage(context, global::FaceVault.Proto.CompositeActionPreview.Parser));
+    [global::System.CodeDom.Compiler.GeneratedCode("grpc_csharp_plugin", null)]
     static readonly grpc::Marshaller<global::FaceVault.Proto.GetStagingRequest> __Marshaller_facevault_GetStagingRequest = grpc::Marshallers.Create(__Helper_SerializeMessage, context => __Helper_DeserializeMessage(context, global::FaceVault.Proto.GetStagingRequest.Parser));
     [global::System.CodeDom.Compiler.GeneratedCode("grpc_csharp_plugin", null)]
     static readonly grpc::Marshaller<global::FaceVault.Proto.StagingItem> __Marshaller_facevault_StagingItem = grpc::Marshallers.Create(__Helper_SerializeMessage, context => __Helper_DeserializeMessage(context, global::FaceVault.Proto.StagingItem.Parser));
@@ -83,6 +91,8 @@ namespace FaceVault.Proto {
     static readonly grpc::Marshaller<global::FaceVault.Proto.EventLogEntry> __Marshaller_facevault_EventLogEntry = grpc::Marshallers.Create(__Helper_SerializeMessage, context => __Helper_DeserializeMessage(context, global::FaceVault.Proto.EventLogEntry.Parser));
     [global::System.CodeDom.Compiler.GeneratedCode("grpc_csharp_plugin", null)]
     static readonly grpc::Marshaller<global::FaceVault.Proto.UndoRequest> __Marshaller_facevault_UndoRequest = grpc::Marshallers.Create(__Helper_SerializeMessage, context => __Helper_DeserializeMessage(context, global::FaceVault.Proto.UndoRequest.Parser));
+    [global::System.CodeDom.Compiler.GeneratedCode("grpc_csharp_plugin", null)]
+    static readonly grpc::Marshaller<global::FaceVault.Proto.UndoBatchRequest> __Marshaller_facevault_UndoBatchRequest = grpc::Marshallers.Create(__Helper_SerializeMessage, context => __Helper_DeserializeMessage(context, global::FaceVault.Proto.UndoBatchRequest.Parser));
     [global::System.CodeDom.Compiler.GeneratedCode("grpc_csharp_plugin", null)]
     static readonly grpc::Marshaller<global::FaceVault.Proto.DashboardData> __Marshaller_facevault_DashboardData = grpc::Marshallers.Create(__Helper_SerializeMessage, context => __Helper_DeserializeMessage(context, global::FaceVault.Proto.DashboardData.Parser));
     [global::System.CodeDom.Compiler.GeneratedCode("grpc_csharp_plugin", null)]
@@ -131,6 +141,38 @@ namespace FaceVault.Proto {
         "TriggerRefinement",
         __Marshaller_facevault_RefineRequest,
         __Marshaller_facevault_ProgressUpdate);
+
+    [global::System.CodeDom.Compiler.GeneratedCode("grpc_csharp_plugin", null)]
+    static readonly grpc::Method<global::FaceVault.Proto.AssignFacesRequest, global::FaceVault.Proto.ActionResponse> __Method_AssignFaces = new grpc::Method<global::FaceVault.Proto.AssignFacesRequest, global::FaceVault.Proto.ActionResponse>(
+        grpc::MethodType.Unary,
+        __ServiceName,
+        "AssignFaces",
+        __Marshaller_facevault_AssignFacesRequest,
+        __Marshaller_facevault_ActionResponse);
+
+    [global::System.CodeDom.Compiler.GeneratedCode("grpc_csharp_plugin", null)]
+    static readonly grpc::Method<global::FaceVault.Proto.OperationRequest, global::FaceVault.Proto.ProgressUpdate> __Method_GetOperationProgress = new grpc::Method<global::FaceVault.Proto.OperationRequest, global::FaceVault.Proto.ProgressUpdate>(
+        grpc::MethodType.ServerStreaming,
+        __ServiceName,
+        "GetOperationProgress",
+        __Marshaller_facevault_OperationRequest,
+        __Marshaller_facevault_ProgressUpdate);
+
+    [global::System.CodeDom.Compiler.GeneratedCode("grpc_csharp_plugin", null)]
+    static readonly grpc::Method<global::FaceVault.Proto.CompositeActionRequest, global::FaceVault.Proto.CompositeActionPreview> __Method_PreviewCompositeAction = new grpc::Method<global::FaceVault.Proto.CompositeActionRequest, global::FaceVault.Proto.CompositeActionPreview>(
+        grpc::MethodType.Unary,
+        __ServiceName,
+        "PreviewCompositeAction",
+        __Marshaller_facevault_CompositeActionRequest,
+        __Marshaller_facevault_CompositeActionPreview);
+
+    [global::System.CodeDom.Compiler.GeneratedCode("grpc_csharp_plugin", null)]
+    static readonly grpc::Method<global::FaceVault.Proto.CompositeActionRequest, global::FaceVault.Proto.ActionResponse> __Method_ApplyCompositeAction = new grpc::Method<global::FaceVault.Proto.CompositeActionRequest, global::FaceVault.Proto.ActionResponse>(
+        grpc::MethodType.Unary,
+        __ServiceName,
+        "ApplyCompositeAction",
+        __Marshaller_facevault_CompositeActionRequest,
+        __Marshaller_facevault_ActionResponse);
 
     [global::System.CodeDom.Compiler.GeneratedCode("grpc_csharp_plugin", null)]
     static readonly grpc::Method<global::FaceVault.Proto.GetStagingRequest, global::FaceVault.Proto.StagingItem> __Method_GetStagingItems = new grpc::Method<global::FaceVault.Proto.GetStagingRequest, global::FaceVault.Proto.StagingItem>(
@@ -218,6 +260,14 @@ namespace FaceVault.Proto {
         __ServiceName,
         "Undo",
         __Marshaller_facevault_UndoRequest,
+        __Marshaller_facevault_ActionResponse);
+
+    [global::System.CodeDom.Compiler.GeneratedCode("grpc_csharp_plugin", null)]
+    static readonly grpc::Method<global::FaceVault.Proto.UndoBatchRequest, global::FaceVault.Proto.ActionResponse> __Method_UndoBatch = new grpc::Method<global::FaceVault.Proto.UndoBatchRequest, global::FaceVault.Proto.ActionResponse>(
+        grpc::MethodType.Unary,
+        __ServiceName,
+        "UndoBatch",
+        __Marshaller_facevault_UndoBatchRequest,
         __Marshaller_facevault_ActionResponse);
 
     [global::System.CodeDom.Compiler.GeneratedCode("grpc_csharp_plugin", null)]
@@ -406,6 +456,76 @@ namespace FaceVault.Proto {
       public virtual grpc::AsyncServerStreamingCall<global::FaceVault.Proto.ProgressUpdate> TriggerRefinement(global::FaceVault.Proto.RefineRequest request, grpc::CallOptions options)
       {
         return CallInvoker.AsyncServerStreamingCall(__Method_TriggerRefinement, null, options, request);
+      }
+      [global::System.CodeDom.Compiler.GeneratedCode("grpc_csharp_plugin", null)]
+      public virtual global::FaceVault.Proto.ActionResponse AssignFaces(global::FaceVault.Proto.AssignFacesRequest request, grpc::Metadata headers = null, global::System.DateTime? deadline = null, global::System.Threading.CancellationToken cancellationToken = default(global::System.Threading.CancellationToken))
+      {
+        return AssignFaces(request, new grpc::CallOptions(headers, deadline, cancellationToken));
+      }
+      [global::System.CodeDom.Compiler.GeneratedCode("grpc_csharp_plugin", null)]
+      public virtual global::FaceVault.Proto.ActionResponse AssignFaces(global::FaceVault.Proto.AssignFacesRequest request, grpc::CallOptions options)
+      {
+        return CallInvoker.BlockingUnaryCall(__Method_AssignFaces, null, options, request);
+      }
+      [global::System.CodeDom.Compiler.GeneratedCode("grpc_csharp_plugin", null)]
+      public virtual grpc::AsyncUnaryCall<global::FaceVault.Proto.ActionResponse> AssignFacesAsync(global::FaceVault.Proto.AssignFacesRequest request, grpc::Metadata headers = null, global::System.DateTime? deadline = null, global::System.Threading.CancellationToken cancellationToken = default(global::System.Threading.CancellationToken))
+      {
+        return AssignFacesAsync(request, new grpc::CallOptions(headers, deadline, cancellationToken));
+      }
+      [global::System.CodeDom.Compiler.GeneratedCode("grpc_csharp_plugin", null)]
+      public virtual grpc::AsyncUnaryCall<global::FaceVault.Proto.ActionResponse> AssignFacesAsync(global::FaceVault.Proto.AssignFacesRequest request, grpc::CallOptions options)
+      {
+        return CallInvoker.AsyncUnaryCall(__Method_AssignFaces, null, options, request);
+      }
+      [global::System.CodeDom.Compiler.GeneratedCode("grpc_csharp_plugin", null)]
+      public virtual grpc::AsyncServerStreamingCall<global::FaceVault.Proto.ProgressUpdate> GetOperationProgress(global::FaceVault.Proto.OperationRequest request, grpc::Metadata headers = null, global::System.DateTime? deadline = null, global::System.Threading.CancellationToken cancellationToken = default(global::System.Threading.CancellationToken))
+      {
+        return GetOperationProgress(request, new grpc::CallOptions(headers, deadline, cancellationToken));
+      }
+      [global::System.CodeDom.Compiler.GeneratedCode("grpc_csharp_plugin", null)]
+      public virtual grpc::AsyncServerStreamingCall<global::FaceVault.Proto.ProgressUpdate> GetOperationProgress(global::FaceVault.Proto.OperationRequest request, grpc::CallOptions options)
+      {
+        return CallInvoker.AsyncServerStreamingCall(__Method_GetOperationProgress, null, options, request);
+      }
+      [global::System.CodeDom.Compiler.GeneratedCode("grpc_csharp_plugin", null)]
+      public virtual global::FaceVault.Proto.CompositeActionPreview PreviewCompositeAction(global::FaceVault.Proto.CompositeActionRequest request, grpc::Metadata headers = null, global::System.DateTime? deadline = null, global::System.Threading.CancellationToken cancellationToken = default(global::System.Threading.CancellationToken))
+      {
+        return PreviewCompositeAction(request, new grpc::CallOptions(headers, deadline, cancellationToken));
+      }
+      [global::System.CodeDom.Compiler.GeneratedCode("grpc_csharp_plugin", null)]
+      public virtual global::FaceVault.Proto.CompositeActionPreview PreviewCompositeAction(global::FaceVault.Proto.CompositeActionRequest request, grpc::CallOptions options)
+      {
+        return CallInvoker.BlockingUnaryCall(__Method_PreviewCompositeAction, null, options, request);
+      }
+      [global::System.CodeDom.Compiler.GeneratedCode("grpc_csharp_plugin", null)]
+      public virtual grpc::AsyncUnaryCall<global::FaceVault.Proto.CompositeActionPreview> PreviewCompositeActionAsync(global::FaceVault.Proto.CompositeActionRequest request, grpc::Metadata headers = null, global::System.DateTime? deadline = null, global::System.Threading.CancellationToken cancellationToken = default(global::System.Threading.CancellationToken))
+      {
+        return PreviewCompositeActionAsync(request, new grpc::CallOptions(headers, deadline, cancellationToken));
+      }
+      [global::System.CodeDom.Compiler.GeneratedCode("grpc_csharp_plugin", null)]
+      public virtual grpc::AsyncUnaryCall<global::FaceVault.Proto.CompositeActionPreview> PreviewCompositeActionAsync(global::FaceVault.Proto.CompositeActionRequest request, grpc::CallOptions options)
+      {
+        return CallInvoker.AsyncUnaryCall(__Method_PreviewCompositeAction, null, options, request);
+      }
+      [global::System.CodeDom.Compiler.GeneratedCode("grpc_csharp_plugin", null)]
+      public virtual global::FaceVault.Proto.ActionResponse ApplyCompositeAction(global::FaceVault.Proto.CompositeActionRequest request, grpc::Metadata headers = null, global::System.DateTime? deadline = null, global::System.Threading.CancellationToken cancellationToken = default(global::System.Threading.CancellationToken))
+      {
+        return ApplyCompositeAction(request, new grpc::CallOptions(headers, deadline, cancellationToken));
+      }
+      [global::System.CodeDom.Compiler.GeneratedCode("grpc_csharp_plugin", null)]
+      public virtual global::FaceVault.Proto.ActionResponse ApplyCompositeAction(global::FaceVault.Proto.CompositeActionRequest request, grpc::CallOptions options)
+      {
+        return CallInvoker.BlockingUnaryCall(__Method_ApplyCompositeAction, null, options, request);
+      }
+      [global::System.CodeDom.Compiler.GeneratedCode("grpc_csharp_plugin", null)]
+      public virtual grpc::AsyncUnaryCall<global::FaceVault.Proto.ActionResponse> ApplyCompositeActionAsync(global::FaceVault.Proto.CompositeActionRequest request, grpc::Metadata headers = null, global::System.DateTime? deadline = null, global::System.Threading.CancellationToken cancellationToken = default(global::System.Threading.CancellationToken))
+      {
+        return ApplyCompositeActionAsync(request, new grpc::CallOptions(headers, deadline, cancellationToken));
+      }
+      [global::System.CodeDom.Compiler.GeneratedCode("grpc_csharp_plugin", null)]
+      public virtual grpc::AsyncUnaryCall<global::FaceVault.Proto.ActionResponse> ApplyCompositeActionAsync(global::FaceVault.Proto.CompositeActionRequest request, grpc::CallOptions options)
+      {
+        return CallInvoker.AsyncUnaryCall(__Method_ApplyCompositeAction, null, options, request);
       }
       /// <summary>
       /// Staging Area management
@@ -662,6 +782,26 @@ namespace FaceVault.Proto {
       public virtual grpc::AsyncUnaryCall<global::FaceVault.Proto.ActionResponse> UndoAsync(global::FaceVault.Proto.UndoRequest request, grpc::CallOptions options)
       {
         return CallInvoker.AsyncUnaryCall(__Method_Undo, null, options, request);
+      }
+      [global::System.CodeDom.Compiler.GeneratedCode("grpc_csharp_plugin", null)]
+      public virtual global::FaceVault.Proto.ActionResponse UndoBatch(global::FaceVault.Proto.UndoBatchRequest request, grpc::Metadata headers = null, global::System.DateTime? deadline = null, global::System.Threading.CancellationToken cancellationToken = default(global::System.Threading.CancellationToken))
+      {
+        return UndoBatch(request, new grpc::CallOptions(headers, deadline, cancellationToken));
+      }
+      [global::System.CodeDom.Compiler.GeneratedCode("grpc_csharp_plugin", null)]
+      public virtual global::FaceVault.Proto.ActionResponse UndoBatch(global::FaceVault.Proto.UndoBatchRequest request, grpc::CallOptions options)
+      {
+        return CallInvoker.BlockingUnaryCall(__Method_UndoBatch, null, options, request);
+      }
+      [global::System.CodeDom.Compiler.GeneratedCode("grpc_csharp_plugin", null)]
+      public virtual grpc::AsyncUnaryCall<global::FaceVault.Proto.ActionResponse> UndoBatchAsync(global::FaceVault.Proto.UndoBatchRequest request, grpc::Metadata headers = null, global::System.DateTime? deadline = null, global::System.Threading.CancellationToken cancellationToken = default(global::System.Threading.CancellationToken))
+      {
+        return UndoBatchAsync(request, new grpc::CallOptions(headers, deadline, cancellationToken));
+      }
+      [global::System.CodeDom.Compiler.GeneratedCode("grpc_csharp_plugin", null)]
+      public virtual grpc::AsyncUnaryCall<global::FaceVault.Proto.ActionResponse> UndoBatchAsync(global::FaceVault.Proto.UndoBatchRequest request, grpc::CallOptions options)
+      {
+        return CallInvoker.AsyncUnaryCall(__Method_UndoBatch, null, options, request);
       }
       /// <summary>
       /// Dashboard &amp; Configuration
