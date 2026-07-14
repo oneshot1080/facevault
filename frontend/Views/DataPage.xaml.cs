@@ -43,11 +43,26 @@ namespace FaceVault.Views
             await LoadPersonsAsync();
         }
 
+        private string FindScriptsDirectory()
+        {
+            var dir = new System.IO.DirectoryInfo(System.AppDomain.CurrentDomain.BaseDirectory);
+            while (dir != null)
+            {
+                var target = System.IO.Path.Combine(dir.FullName, "scripts");
+                if (System.IO.Directory.Exists(target))
+                {
+                    return target;
+                }
+                dir = dir.Parent;
+            }
+            return System.IO.Path.GetFullPath(System.IO.Path.Combine(System.AppDomain.CurrentDomain.BaseDirectory, @"..\..\..\..\..\scripts"));
+        }
+
         private void PopulateScripts()
         {
             try
             {
-                var scriptsDir = System.IO.Path.GetFullPath(System.IO.Path.Combine(System.AppDomain.CurrentDomain.BaseDirectory, @"..\..\..\..\..\..\scripts"));
+                var scriptsDir = FindScriptsDirectory();
                 if (System.IO.Directory.Exists(scriptsDir))
                 {
                     var files = System.IO.Directory.GetFiles(scriptsDir, "*.py");
@@ -61,6 +76,10 @@ namespace FaceVault.Views
                     {
                         ScriptsComboBox.SelectedIndex = 0;
                     }
+                }
+                else
+                {
+                    StatusText.Text = $"Scripts folder not found at: {scriptsDir}";
                 }
             }
             catch (Exception ex)
@@ -120,7 +139,7 @@ namespace FaceVault.Views
             try
             {
                 var pythonExe = @"C:\Users\Admin\miniconda3\envs\gpu_env\python.exe";
-                var scriptsDir = System.IO.Path.GetFullPath(System.IO.Path.Combine(System.AppDomain.CurrentDomain.BaseDirectory, @"..\..\..\..\..\..\scripts"));
+                var scriptsDir = FindScriptsDirectory();
                 var scriptPath = System.IO.Path.Combine(scriptsDir, selectedScript);
 
                 StatusText.Text = $"Running {selectedScript}...";
