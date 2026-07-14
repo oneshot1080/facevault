@@ -7,6 +7,7 @@ using FluentAssertions;
 using NSubstitute;
 using FaceVault.Services;
 using FaceVault.Proto;
+using MediatR;
 
 namespace FaceVault.Tests.Services
 {
@@ -65,6 +66,19 @@ namespace FaceVault.Tests.Services
 
             result.Success.Should().BeTrue();
             await _mockService.Received(1).ResolveStagingItemAsync(7, "accepted");
+        }
+
+        [Fact]
+        public async Task UserActionCommandBus_UsesMediatRHandlerForRename()
+        {
+            var expected = new ActionResponse { Success = true, Message = "Renamed" };
+            _mockService.RenamePersonAsync(3, "Alice").Returns(Task.FromResult(expected));
+            var bus = UserActionCommandBus.Create(_mockService);
+
+            var result = await bus.SendAsync(new RenamePersonCommand(3, "Alice"));
+
+            result.Success.Should().BeTrue();
+            await _mockService.Received(1).RenamePersonAsync(3, "Alice");
         }
     }
 }
