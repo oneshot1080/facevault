@@ -131,9 +131,9 @@ def test_ingest_image_extracts_faces_and_bodies(session_factory, tmp_path):
     assert model_ver.model_name == "buffalo_l"
     assert model_ver.version_tag == "latest"
 
-    # Verify faces
+    # Verify faces below the detection-confidence floor are discarded
     faces = session.query(Face).order_by(Face.face_id).all()
-    assert len(faces) == 2
+    assert len(faces) == 1
 
     # First face (hq_face)
     f1 = faces[0]
@@ -153,25 +153,9 @@ def test_ingest_image_extracts_faces_and_bodies(session_factory, tmp_path):
     vector_data = np.frombuffer(emb1.vector, dtype=np.float32)
     assert np.allclose(vector_data, np.ones((512,), dtype=np.float32) * 0.5)
 
-    # Second face (lq_face)
-    f2 = faces[1]
-    assert f2.photo_id == photo_db.photo_id
-    assert f2.bbox_x == 10.0
-    assert f2.bbox_y == 10.0
-    assert f2.bbox_w == 1.0
-    assert f2.bbox_h == 1.0
-    assert f2.quality_score < 0.3
-    assert f2.embedding_id is None
-
-    # Verify staging item for lq_face
+    # No staging item is created for a face discarded before quality scoring.
     staging_items = session.query(StagingItem).all()
-    assert len(staging_items) == 1
-    st = staging_items[0]
-    assert st.item_type == "uncertain_face"
-    payload = json.loads(st.payload_json)
-    assert payload["face_id"] == f2.face_id
-    assert payload["photo_id"] == photo_db.photo_id
-    assert payload["bbox"] == [10.0, 10.0, 11.0, 11.0]
+    assert len(staging_items) == 0
 
     # Verify bodies and linking
     bodies_db = session.query(Body).order_by(Body.body_id).all()
@@ -181,9 +165,9 @@ def test_ingest_image_extracts_faces_and_bodies(session_factory, tmp_path):
     assert bodies_db[0].photo_id == photo_db.photo_id
     assert bodies_db[0].linked_face_id == f1.face_id
 
-    # Body 2 should be linked to Face 2
+    # Body 2 has no linked face because its low-confidence face was discarded.
     assert bodies_db[1].photo_id == photo_db.photo_id
-    assert bodies_db[1].linked_face_id == f2.face_id
+    assert bodies_db[1].linked_face_id is None
 
     # Verify Event log record
     events = session.query(EventLog).filter_by(event_type="photo_ingested").all()
@@ -191,6 +175,7 @@ def test_ingest_image_extracts_faces_and_bodies(session_factory, tmp_path):
     assert events[0].event_type == "photo_ingested"
     assert events[0].target_type == "photo"
     assert events[0].target_id == photo_db.photo_id
+    assert session.query(EventLog).filter_by(event_type="face_discarded_detection").count() == 1
     
     session.close()
 

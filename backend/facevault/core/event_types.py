@@ -5,6 +5,7 @@ EVENT_TYPES = frozenset({
     "new_subcluster_created",
     "face_low_quality_staged",
     "face_discarded_overlap",
+    "face_discarded_detection",
     "subcluster_split_confirmed",
     "subcluster_merge_auto",
     "person_merge_confirmed",
