@@ -466,5 +466,55 @@ namespace FaceVault.Views
                 StatusText.Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(255, 239, 68, 68));
             }
         }
+
+        private void PhotoItem_DoubleTapped(object sender, Microsoft.UI.Xaml.Input.DoubleTappedRoutedEventArgs e)
+        {
+            var border = sender as Border;
+            var photo = border?.DataContext as PhotoItemViewModel;
+            if (photo != null)
+            {
+                PreviewTitle.Text = photo.Name;
+                PreviewOverlay.Visibility = Visibility.Visible;
+                
+                if (photo.IsVideo)
+                {
+                    LargePreviewImage.Visibility = Visibility.Collapsed;
+                    LargePreviewVideo.Visibility = Visibility.Visible;
+                    try
+                    {
+                        LargePreviewVideo.Source = Windows.Media.Core.MediaSource.CreateFromUri(new Uri(photo.FilePath));
+                        LargePreviewVideo.MediaPlayer.Play();
+                    }
+                    catch (Exception ex)
+                    {
+                        System.Diagnostics.Debug.WriteLine("Video preview error: " + ex.Message);
+                    }
+                }
+                else
+                {
+                    LargePreviewVideo.Visibility = Visibility.Collapsed;
+                    LargePreviewImage.Visibility = Visibility.Visible;
+                    try
+                    {
+                        LargePreviewImage.Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(photo.FilePath));
+                    }
+                    catch (Exception ex)
+                    {
+                        System.Diagnostics.Debug.WriteLine("Image preview error: " + ex.Message);
+                    }
+                }
+            }
+        }
+
+        private void ClosePreview_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                LargePreviewVideo.MediaPlayer?.Pause();
+                LargePreviewVideo.Source = null;
+            }
+            catch {}
+            PreviewOverlay.Visibility = Visibility.Collapsed;
+        }
     }
 }

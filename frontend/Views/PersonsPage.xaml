@@ -140,14 +140,25 @@
                     <GridView Grid.Row="1" x:Name="PersonPhotosGridView" SelectionMode="None" ScrollViewer.VerticalScrollBarVisibility="Auto">
                         <GridView.ItemTemplate>
                             <DataTemplate x:DataType="local:PhotoItemViewModel">
-                                <Border Margin="6" Background="#12121C" BorderBrush="{ThemeResource BorderBrush}" BorderThickness="1" CornerRadius="6" Width="120" Height="140" Padding="4">
+                                <Border Margin="6" Background="#12121C" BorderBrush="{ThemeResource BorderBrush}" BorderThickness="1" CornerRadius="6" Width="120" Height="140" Padding="4" IsDoubleTapEnabled="True" DoubleTapped="PhotoItem_DoubleTapped">
                                     <Grid>
                                         <Grid.RowDefinitions>
                                             <RowDefinition Height="100"/>
                                             <RowDefinition Height="*"/>
                                         </Grid.RowDefinitions>
-                                        <Border Grid.Row="0" CornerRadius="4">
-                                            <Image Source="{x:Bind FilePath}" Stretch="UniformToFill" Width="112" Height="100"/>
+                                        <Border Grid.Row="0" CornerRadius="4" Background="#0F0F14">
+                                            <Grid>
+                                                <!-- Photo View -->
+                                                <Image Source="{x:Bind FilePath}" Visibility="{x:Bind PhotoVisibility}" Stretch="UniformToFill" Width="112" Height="100"/>
+                                                
+                                                <!-- Video View -->
+                                                <Grid Visibility="{x:Bind VideoVisibility}" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                    <StackPanel Spacing="4">
+                                                        <FontIcon Glyph="&#xE102;" FontSize="32" Foreground="{ThemeResource AccentLightPurpleBrush}"/>
+                                                        <TextBlock Text="VIDEO" FontSize="9" FontWeight="Bold" Foreground="{ThemeResource TextSecondaryBrush}" HorizontalAlignment="Center"/>
+                                                    </StackPanel>
+                                                </Grid>
+                                            </Grid>
                                         </Border>
                                         <TextBlock Grid.Row="1" Text="{x:Bind Name}" FontSize="10" Foreground="{ThemeResource TextSecondaryBrush}" HorizontalAlignment="Center" TextAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,4,0,0"/>
                                     </Grid>
@@ -157,6 +168,24 @@
                     </GridView>
                 </Grid>
             </Border>
+        </Grid>
+
+        <!-- Preview Overlay -->
+        <Grid x:Name="PreviewOverlay" Visibility="Collapsed" Background="#F50A0A14" Grid.Row="0" Grid.RowSpan="4" Grid.Column="0" Grid.ColumnSpan="2" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Canvas.ZIndex="999">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
+            
+            <Grid Grid.Row="0" Margin="24">
+                <TextBlock x:Name="PreviewTitle" Text="Preview" FontSize="18" FontWeight="Bold" Foreground="White" VerticalAlignment="Center" HorizontalAlignment="Left"/>
+                <Button Content="✕ Close" Click="ClosePreview_Click" Background="#ef4444" Foreground="White" BorderBrush="Transparent" CornerRadius="4" HorizontalAlignment="Right" Padding="12,6"/>
+            </Grid>
+            
+            <Grid Grid.Row="1" Margin="24,0,24,24" HorizontalAlignment="Center" VerticalAlignment="Center">
+                <Image x:Name="LargePreviewImage" MaxWidth="1000" MaxHeight="700" Stretch="Uniform" Visibility="Collapsed"/>
+                <MediaPlayerElement x:Name="LargePreviewVideo" Width="960" Height="540" Stretch="Uniform" AreTransportControlsEnabled="True" AutoPlay="True" Visibility="Collapsed"/>
+            </Grid>
         </Grid>
     </Grid>
 </Page>
