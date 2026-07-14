@@ -126,14 +126,21 @@ namespace FaceVault
             }
         }
 
-        private void MainWindow_Closed(object sender, WindowEventArgs args)
+        private async void MainWindow_Closed(object sender, WindowEventArgs args)
         {
             try
             {
                 _heartbeatTimer?.Stop();
                 if (_backendProcess != null && !_backendProcess.HasExited)
                 {
-                    _backendProcess.Kill(entireProcessTree: true);
+                    try
+                    {
+                        var shutdown = new GrpcService().ShutdownAsync();
+                        await Task.WhenAny(shutdown, Task.Delay(TimeSpan.FromSeconds(60)));
+                    }
+                    catch { }
+                    if (!_backendProcess.HasExited)
+                        _backendProcess.Kill(entireProcessTree: true);
                 }
             }
             catch { }

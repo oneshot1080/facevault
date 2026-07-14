@@ -76,6 +76,11 @@ namespace FaceVault.Services
             return await _client.PingAsync(new Empty());
         }
 
+        public async Task<ActionResponse> ShutdownAsync()
+        {
+            return await WithRetry(() => _client.ShutdownAsync(new Empty()).ResponseAsync);
+        }
+
         public async Task<DashboardData> GetDashboardAsync()
         {
             return await _client.GetDashboardAsync(new Empty());

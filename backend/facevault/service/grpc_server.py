@@ -37,8 +37,18 @@ def is_excluded(path: Path, exclude_paths: list[Path]) -> bool:
 class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
     """Provides methods that implement functionality of photomgmt service."""
 
+    def __init__(self, shutdown_callback=None):
+        self._shutdown_callback = shutdown_callback
+
     def Ping(self, request, context):
         return photomgmt_pb2.Pong(timestamp=datetime.now(timezone.utc).isoformat())
+
+    def Shutdown(self, request, context):
+        if self._shutdown_callback is None:
+            return photomgmt_pb2.ActionResponse(success=False, message="Shutdown is unavailable")
+        import threading
+        threading.Thread(target=self._shutdown_callback, name="facevault-grpc-shutdown", daemon=True).start()
+        return photomgmt_pb2.ActionResponse(success=True, message="Shutdown scheduled")
 
     def GetConfig(self, request, context):
         session = get_session()
@@ -1142,8 +1152,9 @@ def serve(address=None):
     """Starts the gRPC Server."""
     address = address or os.environ.get("FACEVAULT_GRPC_ADDRESS", PORT)
     server = grpc.server(futures.ThreadPoolExecutor(max_workers=10))
+    servicer = PhotoManagementServicer(shutdown_callback=lambda: server.stop(60))
     photomgmt_pb2_grpc.add_PhotoManagementServicer_to_server(
-        PhotoManagementServicer(), server
+        servicer, server
     )
     
     try:
