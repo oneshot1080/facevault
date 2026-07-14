@@ -876,6 +876,29 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
         finally:
             session.close()
 
+        yield photomgmt_pb2.ProgressUpdate(
+            total=len(embeddings),
+            processed=0,
+            finished=False,
+            status_message=f"Refinement candidates: {len(embeddings)}",
+        )
+        if embeddings:
+            service = RefinementService(lambda: get_session())
+            job_id = service.run(embeddings, request_id=request.request_id or None)
+            yield photomgmt_pb2.ProgressUpdate(
+                total=len(embeddings),
+                processed=len(embeddings),
+                finished=True,
+                status_message=f"Refinement completed: {job_id}",
+            )
+        else:
+            yield photomgmt_pb2.ProgressUpdate(
+                total=0,
+                processed=0,
+                finished=True,
+                status_message="No refinement candidates found.",
+            )
+
     def UndoBatch(self, request, context):
         session = get_session()
         try:
@@ -972,29 +995,6 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
                 target_person_id=request.target_person_id,
             ), context)
         return photomgmt_pb2.ActionResponse(success=False, message="Unsupported composite action")
-
-        yield photomgmt_pb2.ProgressUpdate(
-            total=len(embeddings),
-            processed=0,
-            finished=False,
-            status_message=f"Refinement candidates: {len(embeddings)}",
-        )
-        if embeddings:
-            service = RefinementService(lambda: get_session())
-            job_id = service.run(embeddings, request_id=request.request_id or None)
-            yield photomgmt_pb2.ProgressUpdate(
-                total=len(embeddings),
-                processed=len(embeddings),
-                finished=True,
-                status_message=f"Refinement completed: {job_id}",
-            )
-        else:
-            yield photomgmt_pb2.ProgressUpdate(
-                total=0,
-                processed=0,
-                finished=True,
-                status_message="No refinement candidates found.",
-            )
 
     def GetFolders(self, request, context):
         session = get_session()
