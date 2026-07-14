@@ -146,8 +146,8 @@ namespace FaceVault.Views
 
                 var startInfo = new System.Diagnostics.ProcessStartInfo
                 {
-                    FileName = pythonExe,
-                    Arguments = $"\"{scriptPath}\"",
+                    FileName = "cmd.exe",
+                    Arguments = $"/k \"\"{pythonExe}\" \"{scriptPath}\"\"",
                     WorkingDirectory = scriptsDir,
                     UseShellExecute = true
                 };
