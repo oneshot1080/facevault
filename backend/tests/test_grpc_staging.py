@@ -1,10 +1,12 @@
 import pytest
 import grpc
+import json
 from concurrent import futures
 from facevault.service import photomgmt_pb2, photomgmt_pb2_grpc
 from facevault.service.grpc_server import PhotoManagementServicer
-from facevault.db.database import init_db
-from facevault.db.models import Base
+from facevault.db.database import init_db, get_session
+from facevault.db.models import AppConfig, Embedding, Face, Person, Photo, StagingItem, Subcluster, SubclusterMember
+import numpy as np
 
 @pytest.fixture
 def grpc_server(tmp_path):
@@ -26,3 +28,87 @@ def test_grpc_dashboard_and_staging(grpc_server):
     # Verify GetStagingItems stream doesn't crash
     items = list(grpc_server.GetStagingItems(photomgmt_pb2.GetStagingRequest(limit=10, offset=0, filter_type="all")))
     assert isinstance(items, list)
+
+
+def test_uncertain_face_assignment_copies_photo_without_joining_cluster(grpc_server, tmp_path):
+    source = tmp_path / "source.jpg"
+    source.write_bytes(b"image-data")
+    destination = tmp_path / "organized"
+    session = get_session()
+    photo = Photo(file_path=str(source), file_hash="preview-hash", status="active")
+    session.add(photo)
+    session.flush()
+    face = Face(photo_id=photo.photo_id, quality_score=0.12, detection_confidence=0.91)
+    person = Person(display_name="Alice", status="active")
+    session.add_all([face, person, AppConfig(key="output_dir", value=str(destination))])
+    session.flush()
+    staging = StagingItem(
+        item_type="uncertain_face",
+        payload_json=json.dumps({
+            "face_id": face.face_id,
+            "photo_id": photo.photo_id,
+            "quality_score": 0.12,
+            "bbox": [1, 2, 10, 12],
+        }),
+    )
+    session.add(staging)
+    session.commit()
+
+    item = next(grpc_server.GetStagingItems(photomgmt_pb2.GetStagingRequest(filter_type="uncertain_face")))
+    payload = json.loads(item.payload_json)
+    assert payload["preview_path"] == str(source)
+    assert payload["review_reason"] == "low_quality_face"
+
+    response = grpc_server.ResolveStagingItems(photomgmt_pb2.ResolveRequest(
+        staging_ids=[staging.staging_id], resolution=f"assign:{person.person_id}"))
+    assert response.success
+    assert (destination / "Alice" / source.name).read_bytes() == b"image-data"
+    assert session.query(SubclusterMember).filter_by(face_id=face.face_id).count() == 0
+    session.close()
+
+
+def test_split_can_target_an_existing_person_and_a_new_person(grpc_server):
+    session = get_session()
+    source_person = Person(display_name="Legacy", status="active")
+    known_person = Person(display_name="Known", status="active")
+    session.add_all([source_person, known_person])
+    session.flush()
+    source_subcluster = Subcluster(person_id=source_person.person_id, status="active")
+    session.add(source_subcluster)
+    session.flush()
+    face_ids = []
+    for index in range(4):
+        photo = Photo(file_path=f"C:/tmp/{index}.jpg", file_hash=f"split-{index}", status="active")
+        session.add(photo)
+        session.flush()
+        embedding = Embedding(vector=np.array([1.0, float(index)], dtype=np.float32).tobytes(), dim=2)
+        session.add(embedding)
+        session.flush()
+        face = Face(photo_id=photo.photo_id, embedding_id=embedding.embedding_id, quality_score=0.9)
+        session.add(face)
+        session.flush()
+        face_ids.append(face.face_id)
+        session.add(SubclusterMember(subcluster_id=source_subcluster.subcluster_id, face_id=face.face_id))
+    staging = StagingItem(item_type="suggested_split", payload_json=json.dumps({
+        "person_id": source_person.person_id,
+        "source_subcluster_id": source_subcluster.subcluster_id,
+        "proposed_clusters": [face_ids[:2], face_ids[2:]],
+    }))
+    session.add(staging)
+    session.commit()
+
+    response = grpc_server.ResolveStagingItems(photomgmt_pb2.ResolveRequest(
+        staging_ids=[staging.staging_id], resolution="split:" + json.dumps({"destinations": [
+            {"type": "existing", "person_id": known_person.person_id},
+            {"type": "new", "name": "New person"},
+        ]})))
+    assert response.success
+    new_person = session.query(Person).filter_by(display_name="New person", status="active").one()
+    target_memberships = session.query(SubclusterMember).filter(
+        SubclusterMember.face_id.in_(face_ids)
+    ).all()
+    target_persons = {session.get(Subcluster, member.subcluster_id).person_id for member in target_memberships}
+    assert target_persons == {known_person.person_id, new_person.person_id}
+    session.expire_all()
+    assert session.get(Subcluster, source_subcluster.subcluster_id).status == "inactive"
+    session.close()

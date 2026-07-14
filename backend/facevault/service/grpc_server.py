@@ -4,6 +4,8 @@ import sys
 import logging
 import time
 import threading
+import re
+import shutil
 from concurrent import futures
 from datetime import datetime, timezone
 import json
@@ -17,6 +19,7 @@ from facevault.service import photomgmt_pb2_grpc
 from facevault.db.database import get_session
 from facevault.db.models import Person, Photo
 from facevault.config import Config
+from facevault.service.inference_engine_cache import InferenceEngineCache
 
 logger = logging.getLogger(__name__)
 
@@ -35,11 +38,146 @@ def is_excluded(path: Path, exclude_paths: list[Path]) -> bool:
         pass
     return False
 
+
+def _safe_folder_name(name: str) -> str:
+    return re.sub(r'[<>:"/\\|?*]+', "_", name).strip(". ") or "Unnamed"
+
+
+def _copy_to_person_folder(session, face_id: int, person: Person) -> str:
+    from facevault.db.models import Face
+    face = session.get(Face, face_id)
+    photo = session.get(Photo, face.photo_id) if face else None
+    if photo is None or not Path(photo.file_path).is_file():
+        raise ValueError("Source photo is unavailable")
+    destination_dir = Config(session).output_dir / _safe_folder_name(person.display_name)
+    destination_dir.mkdir(parents=True, exist_ok=True)
+    destination = destination_dir / Path(photo.file_path).name
+    suffix = 1
+    while destination.exists():
+        destination = destination_dir / f"{Path(photo.file_path).stem}_{suffix}{Path(photo.file_path).suffix}"
+        suffix += 1
+    shutil.copy2(photo.file_path, destination)
+    return str(destination)
+
+
+def _staging_payload_for_display(session, item) -> dict:
+    from facevault.db.models import Face, Subcluster, SubclusterMember
+    try:
+        payload = json.loads(item.payload_json)
+    except json.JSONDecodeError:
+        return {"review_reason": "invalid_payload"}
+    face_id = payload.get("face_id")
+    if face_id is None and item.item_type == "suggested_split":
+        groups = payload.get("proposed_clusters") or []
+        if groups and groups[0]:
+            face_id = groups[0][0]
+    if face_id is None and item.item_type == "bulk_import_onboarding":
+        face_ids = payload.get("face_ids") or []
+        if face_ids:
+            face_id = face_ids[0]
+    face = session.get(Face, face_id) if face_id else None
+    photo = session.get(Photo, face.photo_id) if face else session.get(Photo, payload.get("photo_id"))
+    if photo is None and item.item_type == "suggested_person_merge":
+        for person_id in (payload.get("person_id_1"), payload.get("person_id_2")):
+            subcluster = session.query(Subcluster).filter_by(person_id=person_id, status="active").first()
+            if subcluster is None:
+                continue
+            member = session.query(SubclusterMember).filter_by(subcluster_id=subcluster.subcluster_id).first()
+            merge_face = session.get(Face, member.face_id) if member else None
+            photo = session.get(Photo, merge_face.photo_id) if merge_face else None
+            if photo is not None:
+                break
+    if photo is not None:
+        payload.setdefault("preview_path", photo.file_path)
+    if item.item_type == "uncertain_face":
+        payload.setdefault(
+            "review_reason",
+            "low_quality_face" if payload.get("quality_score") is not None else "ambiguous_identity_match",
+        )
+    return payload
+
+
+def _resolve_split(session, item, resolution: str) -> None:
+    """Apply a two-way suggested split with existing and/or new people."""
+    from facevault.db.models import Embedding, Face, Subcluster, SubclusterMember
+
+    payload = json.loads(item.payload_json)
+    request = json.loads(resolution[6:])
+    groups = payload.get("proposed_clusters", [])
+    destinations = request.get("destinations", [])
+    if len(groups) != 2 or len(destinations) != 2:
+        raise ValueError("A split requires exactly two proposed groups and destinations")
+    source = session.get(Subcluster, payload.get("source_subcluster_id"))
+    if source is None:
+        raise ValueError("Source subcluster not found")
+
+    for face_ids, destination in zip(groups, destinations):
+        if destination.get("type") == "existing":
+            person = session.get(Person, int(destination.get("person_id", 0)))
+            if person is None or person.status != "active":
+                raise ValueError("Split target person not found")
+        elif destination.get("type") == "new":
+            name = str(destination.get("name", "")).strip()
+            if not name:
+                raise ValueError("A name is required for a new split person")
+            person = session.query(Person).filter_by(display_name=name, status="active").first()
+            if person is None:
+                person = Person(display_name=name, status="active")
+                session.add(person)
+                session.flush()
+        else:
+            raise ValueError("Invalid split destination")
+
+        faces = [session.get(Face, int(face_id)) for face_id in face_ids]
+        if not faces or any(face is None or face.embedding_id is None for face in faces):
+            raise ValueError("Split faces must have embeddings")
+        vectors = []
+        for face in faces:
+            embedding = session.get(Embedding, face.embedding_id)
+            if embedding is None:
+                raise ValueError("Split face embedding is unavailable")
+            vectors.append(np.frombuffer(embedding.vector, dtype=np.float32))
+        centroid = np.mean(np.vstack(vectors), axis=0).astype(np.float32)
+        target = Subcluster(
+            person_id=person.person_id,
+            exemplar_face_ids=json.dumps([face.face_id for face in faces][:8]),
+            centroid_vector=centroid.tobytes(),
+            member_count=len(faces),
+            intra_mean=0.0,
+            intra_std=0.0,
+            status="active",
+        )
+        session.add(target)
+        session.flush()
+        if person.primary_subcluster_id is None:
+            person.primary_subcluster_id = target.subcluster_id
+        for face in faces:
+            session.query(SubclusterMember).filter_by(
+                subcluster_id=source.subcluster_id, face_id=face.face_id
+            ).delete(synchronize_session=False)
+            session.add(SubclusterMember(
+                subcluster_id=target.subcluster_id,
+                face_id=face.face_id,
+                distance_to_nearest_exemplar=0.0,
+                assignment_method="manual_split",
+            ))
+
+    remaining = session.query(SubclusterMember).filter_by(subcluster_id=source.subcluster_id).count()
+    source.member_count = remaining
+    if remaining == 0:
+        source.status = "inactive"
+    payload["split_applied"] = True
+    item.payload_json = json.dumps(payload)
+
 class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
     """Provides methods that implement functionality of photomgmt service."""
 
     def __init__(self, shutdown_callback=None):
         self._shutdown_callback = shutdown_callback
+        self._engine_cache = InferenceEngineCache()
+
+    def _get_engines(self, backend, device_id):
+        return self._engine_cache.get(backend, device_id)
 
     def Ping(self, request, context):
         return photomgmt_pb2.Pong(timestamp=datetime.now(timezone.utc).isoformat())
@@ -80,6 +218,8 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
                 after_state=after,
             )
             session.commit()
+            if {"gpu_backend", "gpu_device_id"} & set(request.settings):
+                self._engine_cache.invalidate()
             # Return fresh config
             return photomgmt_pb2.ConfigResponse(settings=after)
         except Exception as exc:
@@ -149,7 +289,7 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
                 yield photomgmt_pb2.StagingItem(
                     id=item.staging_id,
                     item_type=item.item_type,
-                    payload_json=item.payload_json,
+                    payload_json=json.dumps(_staging_payload_for_display(session, item)),
                     created_at=item.created_at.isoformat() if item.created_at else ""
                 )
         finally:
@@ -168,15 +308,31 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
                     # Execute database changes for manual resolution
                     try:
                         payload = json.loads(item.payload_json)
+                        if item.item_type == "suggested_split" and request.resolution.startswith("split:"):
+                            _resolve_split(session, item, request.resolution)
+                            continue
                         face_id = payload.get("face_id")
+                        face = session.get(Face, face_id) if face_id else None
+                        is_low_quality = (
+                            item.item_type == "uncertain_face"
+                            and (payload.get("quality_score") is not None or face is None or face.embedding_id is None)
+                        )
                         
                         if request.resolution.startswith("create:") and face_id:
                             display_name = request.resolution[7:].strip()
+                            if not display_name:
+                                raise ValueError("A person name is required")
                             person = session.query(Person).filter_by(display_name=display_name, status="active").first()
                             if not person:
                                 person = Person(display_name=display_name, status="active")
                                 session.add(person)
                                 session.flush()
+
+                            if is_low_quality:
+                                payload["assigned_person_id"] = person.person_id
+                                payload["copied_path"] = _copy_to_person_folder(session, face_id, person)
+                                item.payload_json = json.dumps(payload)
+                                continue
                             
                             face = session.get(Face, face_id)
                             if face:
@@ -207,6 +363,14 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
                         
                         elif request.resolution.startswith("assign:") and face_id:
                             person_id = int(request.resolution[7:])
+                            person = session.get(Person, person_id)
+                            if person is None or person.status != "active":
+                                raise ValueError("Target person not found")
+                            if is_low_quality:
+                                payload["assigned_person_id"] = person.person_id
+                                payload["copied_path"] = _copy_to_person_folder(session, face_id, person)
+                                item.payload_json = json.dumps(payload)
+                                continue
                             sub = session.query(Subcluster).filter_by(person_id=person_id).first()
                             if sub:
                                 member = SubclusterMember(
@@ -218,7 +382,7 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
                                 session.add(member)
                                 sub.member_count += 1
                     except Exception as parse_err:
-                        print(f"[WARN] Error executing staging resolution for item {sid}: {parse_err}")
+                        raise ValueError(f"Error resolving staging item {sid}: {parse_err}") from parse_err
                         
             session.commit()
             return photomgmt_pb2.ActionResponse(success=True, message="Resolved staging items successfully.")
@@ -436,10 +600,8 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
                     after_state["sample_copied"] = str(dest_file)
                     
                     # Analyze and assign
-                    from facevault.engine.face_engine import FaceEngine
                     cfg = Config(uow.session)
-                    face_engine = FaceEngine(backend=cfg.gpu_backend, device_id=cfg.gpu_device_id)
-                    face_engine.initialize()
+                    face_engine, _ = self._get_engines(cfg.gpu_backend, cfg.gpu_device_id)
                     res = face_engine.analyze_image(str(dest_file))
                     if res.has_face and res.embedding is not None:
                         # Create embedding and face records
@@ -530,8 +692,7 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
                 shutil.copy2(request.sample_path, dest_file)
                 
                 cfg = Config(uow.session)
-                face_engine = FaceEngine(backend=cfg.gpu_backend, device_id=cfg.gpu_device_id)
-                face_engine.initialize()
+                face_engine, _ = self._get_engines(cfg.gpu_backend, cfg.gpu_device_id)
                 res = face_engine.analyze_image(str(dest_file))
                 if not res.has_face or res.embedding is None:
                     return photomgmt_pb2.ActionResponse(success=False, message="No face detected in sample image")
@@ -825,13 +986,8 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
         session_factory = lambda: get_session()
         uow = UnitOfWork(session_factory)
         
-        # Instantiate engines and service
-        from facevault.engine.face_engine import FaceEngine
-        from facevault.engine.yolo_engine import YoloEngine
-        
-        face_engine = FaceEngine(backend=gpu_backend, device_id=gpu_device_id)
-        face_engine.initialize()
-        yolo_engine = YoloEngine()
+        # Reuse initialized engines instead of creating ONNX sessions per scan.
+        face_engine, yolo_engine = self._get_engines(gpu_backend, gpu_device_id)
         
         svc = IngestionService(uow, face_engine=face_engine, yolo_engine=yolo_engine)
         
@@ -1106,7 +1262,6 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
         session = get_session()
         try:
             from facevault.config import Config
-            from facevault.engine.face_engine import FaceEngine
             import numpy as np
             import time
             import subprocess
@@ -1115,9 +1270,9 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
             backend = cfg.gpu_backend or "directml"
             device_id = cfg.gpu_device_id or 0
             
-            # 1. Initialize FaceEngine
-            engine = FaceEngine(backend=backend, device_id=device_id)
-            active_backend = engine.initialize()
+            # 1. Reuse the initialized FaceEngine from the server cache.
+            engine, _ = self._get_engines(backend, device_id)
+            active_backend = engine._active_backend
             
             # 2. Benchmark runs on dummy image
             dummy_img = np.zeros((640, 640, 3), dtype=np.uint8)
