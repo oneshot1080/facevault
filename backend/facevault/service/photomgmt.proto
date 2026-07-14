@@ -171,6 +171,7 @@ message UpdateThresholdRequest {
 message MergeRequest {
   int32 source_person_id = 1;
   int32 target_person_id = 2;
+  string batch_id = 3;
 }
 
 message RenameRequest {

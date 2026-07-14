@@ -45,7 +45,7 @@ def test_person_management_grpc(grpc_client):
     session.close()
 
     # Merge Person 1 into Person 2
-    resp_merge = grpc_client.MergePersons(photomgmt_pb2.MergeRequest(source_person_id=1, target_person_id=2))
+    resp_merge = grpc_client.MergePersons(photomgmt_pb2.MergeRequest(source_person_id=1, target_person_id=2, batch_id="merge-batch"))
     assert resp_merge.success is True
 
     # Check subcluster transferred and source person status updated
@@ -58,6 +58,7 @@ def test_person_management_grpc(grpc_client):
     logs = list(grpc_client.GetEventLog(photomgmt_pb2.GetLogRequest(limit=10, offset=0, filter_actor="all")))
     assert len(logs) >= 2 # Rename + Merge events
     assert any(log.event_type == "user_correction" and "threshold" in log.trigger_reason for log in logs)
+    assert any(log.event_type == "person_merge_confirmed" and log.batch_id == "merge-batch" for log in logs)
 
 
 def test_config_update_is_event_logged(grpc_client):
