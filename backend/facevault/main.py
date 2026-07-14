@@ -21,6 +21,20 @@ logging.basicConfig(
     handlers=[logging.FileHandler(_LOG_PATH, encoding="utf-8")],
 )
 logger = logging.getLogger(__name__)
+_CRITICAL_LOG_PATH = Path.home() / ".facevault" / "critical_errors.log"
+
+
+def _handle_uncaught_exception(exc_type, exc_value, exc_traceback):
+    logger.critical("Uncaught FaceVault exception", exc_info=(exc_type, exc_value, exc_traceback))
+    try:
+        with _CRITICAL_LOG_PATH.open("a", encoding="utf-8") as handle:
+            import traceback
+            traceback.print_exception(exc_type, exc_value, exc_traceback, file=handle)
+    except Exception:
+        pass
+
+
+sys.excepthook = _handle_uncaught_exception
 
 
 @click.group(invoke_without_command=True)

@@ -19,6 +19,26 @@ namespace FaceVault
         public App()
         {
             this.InitializeComponent();
+            this.UnhandledException += App_UnhandledException;
+        }
+
+        private async void App_UnhandledException(object sender, Microsoft.UI.Xaml.UnhandledExceptionEventArgs e)
+        {
+            e.Handled = true;
+            try
+            {
+                var root = MainWindow?.Content as FrameworkElement;
+                if (root?.XamlRoot == null) return;
+                var dialog = new Microsoft.UI.Xaml.Controls.ContentDialog
+                {
+                    Title = "FaceVault encountered an error",
+                    Content = e.Exception?.Message ?? "An unexpected error occurred.",
+                    CloseButtonText = "Close",
+                    XamlRoot = root.XamlRoot
+                };
+                await dialog.ShowAsync();
+            }
+            catch { }
         }
 
         protected override void OnLaunched(LaunchActivatedEventArgs args)
