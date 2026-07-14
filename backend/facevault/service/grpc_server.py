@@ -753,6 +753,8 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
             cfg = Config(session)
             exclude_str = cfg.get("exclude_folders") or ""
             exclude_paths = [Path(e.strip()).resolve() for e in exclude_str.split(",") if e.strip()]
+            gpu_backend = cfg.gpu_backend
+            gpu_device_id = cfg.gpu_device_id
         finally:
             session.close()
 
@@ -785,8 +787,7 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
         from facevault.engine.face_engine import FaceEngine
         from facevault.engine.yolo_engine import YoloEngine
         
-        cfg = Config(uow.session)
-        face_engine = FaceEngine(backend=cfg.gpu_backend, device_id=cfg.gpu_device_id)
+        face_engine = FaceEngine(backend=gpu_backend, device_id=gpu_device_id)
         face_engine.initialize()
         yolo_engine = YoloEngine()
         
