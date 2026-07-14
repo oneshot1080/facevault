@@ -98,7 +98,26 @@ class Config:
 
     @property
     def gpu_device_id(self) -> int:
-        return int(self.get("gpu_device_id", "0") or 0)
+        val = self.get("gpu_device_id", "0")
+        try:
+            device_id = int(val or 0)
+        except Exception:
+            device_id = 0
+            
+        # If it is set to default 0, check if we have multiple GPUs and one is Intel Arc.
+        # Intel Arc is typically device 1 in DirectML if Iris Xe is present.
+        if device_id == 0:
+            try:
+                import subprocess
+                cmd = "powershell.exe -Command \"Get-CimInstance Win32_VideoController | Select-Object -ExpandProperty Name\""
+                res = subprocess.run(cmd, shell=True, capture_output=True, text=True, check=False)
+                devices = [line.strip().lower() for line in res.stdout.splitlines() if line.strip()]
+                if len(devices) >= 2:
+                    if any("arc" in dev for dev in devices):
+                        return 1
+            except Exception:
+                pass
+        return device_id
 
     @property
     def max_history(self) -> int:
