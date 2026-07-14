@@ -53,6 +53,9 @@ def apply_migrations(engine: Engine) -> None:
         add_missing_columns("event_log", {
             "batch_id": "TEXT",
         })
+        add_missing_columns("embeddings", {
+            "model_version_id": "INTEGER",
+        })
 
         applied = {
             row[0]

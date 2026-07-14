@@ -50,8 +50,14 @@ class ModelMigrationService:
                     continue
                 vector = np.frombuffer(embedding.vector, dtype=np.float32)
                 migrated = np.asarray(embedder(vector), dtype=np.float32)
-                embedding.vector = migrated.tobytes()
-                embedding.dim = int(migrated.size)
+                migrated_embedding = Embedding(
+                    vector=migrated.tobytes(),
+                    dim=int(migrated.size),
+                    model_version_id=new_version_id,
+                )
+                session.add(migrated_embedding)
+                session.flush()
+                face.embedding_id = migrated_embedding.embedding_id
                 face.model_version_id = new_version_id
                 job = session.get(BackgroundJob, job_id)
                 job.progress = index / max(len(faces), 1)
