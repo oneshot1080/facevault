@@ -38,39 +38,55 @@ sys.path.insert(0, str(PROJECT_ROOT / "backend"))
 
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
-from facevault.db.models import Person, PersonSample
+from facevault.db.models import Person
 
 
 def _find_db() -> Path:
-    for c in [Path.home() / ".facevault" / "facevault.db", PROJECT_ROOT / "facevault.db"]:
+    candidates = [
+        Path.home() / ".facevault" / "facevault.db",
+        PROJECT_ROOT / "facevault.db",
+        PROJECT_ROOT / "data" / "facevault.db",
+    ]
+    for c in candidates:
         if c.exists():
             return c
-    return Path.home() / ".facevault" / "facevault.db"
+    return candidates[0]
 
 
 # ─────────────────────────────────────────────────────────
 # Load data
 # ─────────────────────────────────────────────────────────
 def load_data(session, top_n=None):
-    samples = session.query(PersonSample).join(Person).all()
-    if not samples:
+    from facevault.db.models import Person, Photo, Face, Embedding, Subcluster, SubclusterMember
+
+    query = (
+        session.query(Embedding.vector, Person.display_name)
+        .join(Face, Embedding.embedding_id == Face.embedding_id)
+        .join(SubclusterMember, Face.face_id == SubclusterMember.face_id)
+        .join(Subcluster, SubclusterMember.subcluster_id == Subcluster.subcluster_id)
+        .join(Person, Subcluster.person_id == Person.person_id)
+        .filter(Person.status != 'deleted')
+    )
+
+    rows = query.all()
+    if not rows:
         print("[ERR] No samples found.")
         sys.exit(1)
 
     if top_n:
         from collections import Counter
-        counts = Counter(s.person.name for s in samples)
+        counts = Counter(r[1] for r in rows)
         keep = {n for n, _ in counts.most_common(top_n)}
-        samples = [s for s in samples if s.person.name in keep]
+        rows = [r for r in rows if r[1] in keep]
 
     data: dict[str, list[np.ndarray]] = defaultdict(list)
-    for s in samples:
+    for vec_bytes, name in rows:
         try:
-            v = np.array(json.loads(s.embedding), dtype=np.float32)
+            v = np.frombuffer(vec_bytes, dtype=np.float32).copy()
             if v.shape[0] != 512:
                 continue
             v /= np.linalg.norm(v) + 1e-8
-            data[s.person.name].append(v)
+            data[name].append(v)
         except Exception:
             continue
 
@@ -494,13 +510,8 @@ def main():
                         default=Path.home() / "Downloads" / "facevault_thresholds.html")
     args = parser.parse_args()
 
-    db = _find_db()
-    if not db.exists():
-        print(f"[ERR] DB not found: {db}")
-        sys.exit(1)
-
-    engine = create_engine(f"sqlite:///{db}", connect_args={"check_same_thread": False})
-    session = sessionmaker(bind=engine)()
+    from facevault.db.database import get_session
+    session = get_session()
     try:
         data = load_data(session, args.top)
     finally:

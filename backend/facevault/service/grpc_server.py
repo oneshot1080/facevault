@@ -23,6 +23,16 @@ logger = logging.getLogger(__name__)
 PIPE_PATH = r"\\.\pipe\OfflineFaceManager"
 PORT = "0.0.0.0:50051"
 
+def is_excluded(path: Path, exclude_paths: list[Path]) -> bool:
+    try:
+        resolved_path = path.resolve()
+        for ex in exclude_paths:
+            if resolved_path == ex or resolved_path.is_relative_to(ex):
+                return True
+    except Exception:
+        pass
+    return False
+
 class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
     """Provides methods that implement functionality of photomgmt service."""
 
@@ -738,7 +748,6 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
         import os
         
         # 1. Collect all files from provided paths
-        from facevault.engine.sync import is_excluded
         session = get_session()
         try:
             cfg = Config(session)
