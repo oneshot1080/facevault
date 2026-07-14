@@ -1004,13 +1004,56 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
     def PreviewCompositeAction(self, request, context):
         session = get_session()
         try:
-            from facevault.db.models import Person
+            from facevault.db.models import Person, Subcluster
             if request.action_type == "merge_persons":
                 source = session.get(Person, request.source_person_id)
                 target = session.get(Person, request.target_person_id)
-                allowed = source is not None and target is not None and source.person_id != target.person_id
-                preview = {"action": request.action_type, "source": request.source_person_id,
-                           "target": request.target_person_id}
+                allowed = (
+                    source is not None
+                    and target is not None
+                    and source.person_id != target.person_id
+                    and source.status == "active"
+                    and target.status == "active"
+                )
+                subclusters = []
+                if source is not None:
+                    subclusters = (
+                        session.query(Subcluster)
+                        .filter_by(person_id=source.person_id)
+                        .order_by(Subcluster.subcluster_id)
+                        .all()
+                    )
+                items = [
+                    {
+                        "target_type": "person",
+                        "target_id": request.source_person_id,
+                        "before_state": {
+                            "person_id": request.source_person_id,
+                            "display_name": source.display_name if source else None,
+                            "status": source.status if source else None,
+                        },
+                        "after_state": {
+                            "person_id": request.source_person_id,
+                            "display_name": source.display_name if source else None,
+                            "status": "merged",
+                        },
+                    }
+                ]
+                items.extend(
+                    {
+                        "target_type": "subcluster",
+                        "target_id": sub.subcluster_id,
+                        "before_state": {"person_id": request.source_person_id},
+                        "after_state": {"person_id": request.target_person_id},
+                    }
+                    for sub in subclusters
+                )
+                preview = {
+                    "action": request.action_type,
+                    "source": request.source_person_id,
+                    "target": request.target_person_id,
+                    "items": items,
+                }
             else:
                 allowed = False
                 preview = {"action": request.action_type, "target_ids": list(request.target_ids)}

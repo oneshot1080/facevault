@@ -445,11 +445,45 @@ namespace FaceVault.Views
 
             try
             {
-                StatusText.Text = $"Merging {source.Name} into {target.Name}...";
+                StatusText.Text = $"Previewing merge {source.Name} into {target.Name}...";
                 StatusText.Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(255, 245, 158, 11));
 
-                var response = await _commandBus.ExecuteAsync(new MergePersonsCommand(
-                    source.Id, target.Id, Guid.NewGuid().ToString("N")));
+                var preview = await _commandBus.SendAsync(new PreviewCompositeActionCommand(
+                    "merge_persons", source.Id, target.Id));
+                if (!preview.Allowed)
+                {
+                    StatusText.Text = $"Merge preview rejected: {preview.Message}";
+                    return;
+                }
+
+                var previewDialog = new ContentDialog
+                {
+                    Title = "Review merge preview",
+                    Content = new ScrollViewer
+                    {
+                        MaxHeight = 420,
+                        Content = new TextBlock
+                        {
+                            Text = $"{preview.Message}\n\n{preview.PreviewJson}",
+                            TextWrapping = TextWrapping.Wrap,
+                            FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Consolas")
+                        }
+                    },
+                    PrimaryButtonText = "Apply: move subclusters → merge person → audit",
+                    CloseButtonText = "Cancel",
+                    DefaultButton = ContentDialogButton.Close,
+                    XamlRoot = this.XamlRoot
+                };
+
+                if (await previewDialog.ShowAsync() != ContentDialogResult.Primary)
+                {
+                    StatusText.Text = "Merge cancelled after preview.";
+                    return;
+                }
+
+                StatusText.Text = $"Applying merge {source.Name} into {target.Name}...";
+                var response = await _commandBus.SendAsync(new ApplyCompositeActionCommand(
+                    "merge_persons", source.Id, target.Id, Guid.NewGuid().ToString("N")));
                 if (response.Success)
                 {
                     StatusText.Text = $"Merged {source.Name} -> {target.Name} successfully.";

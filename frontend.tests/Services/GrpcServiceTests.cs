@@ -80,5 +80,29 @@ namespace FaceVault.Tests.Services
             result.Success.Should().BeTrue();
             await _mockService.Received(1).RenamePersonAsync(3, "Alice");
         }
+
+        [Fact]
+        public async Task UserActionCommandBus_DispatchesCompositePreviewAndApply()
+        {
+            var preview = new CompositeActionPreview
+            {
+                Allowed = true,
+                PreviewJson = "[{\"target_id\":7}]",
+                Message = "Ready to apply"
+            };
+            _mockService.PreviewCompositeActionAsync("merge_persons", 3, 4)
+                .Returns(Task.FromResult(preview));
+            _mockService.ApplyCompositeActionAsync("merge_persons", 3, 4, "batch-1")
+                .Returns(Task.FromResult(new ActionResponse { Success = true }));
+            var bus = UserActionCommandBus.Create(_mockService);
+
+            var shown = await bus.SendAsync(new PreviewCompositeActionCommand("merge_persons", 3, 4));
+            var applied = await bus.SendAsync(new ApplyCompositeActionCommand("merge_persons", 3, 4, "batch-1"));
+
+            shown.Allowed.Should().BeTrue();
+            applied.Success.Should().BeTrue();
+            await _mockService.Received(1).PreviewCompositeActionAsync("merge_persons", 3, 4);
+            await _mockService.Received(1).ApplyCompositeActionAsync("merge_persons", 3, 4, "batch-1");
+        }
     }
 }

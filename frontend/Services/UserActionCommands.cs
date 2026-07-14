@@ -91,4 +91,44 @@ namespace FaceVault.Services
         public Task<ConfigResponse> Handle(UpdateConfigCommand request, CancellationToken cancellationToken)
             => _service.UpdateConfigAsync(request.Settings);
     }
+
+    public sealed record PreviewCompositeActionCommand(
+        string ActionType,
+        int SourcePersonId,
+        int TargetPersonId)
+        : IUserActionCommand<CompositeActionPreview>;
+
+    public sealed class PreviewCompositeActionCommandHandler
+        : IRequestHandler<PreviewCompositeActionCommand, CompositeActionPreview>
+    {
+        private readonly IGrpcService _service;
+        public PreviewCompositeActionCommandHandler(IGrpcService service) => _service = service;
+        public Task<CompositeActionPreview> Handle(
+            PreviewCompositeActionCommand request,
+            CancellationToken cancellationToken)
+            => _service.PreviewCompositeActionAsync(
+                request.ActionType, request.SourcePersonId, request.TargetPersonId);
+    }
+
+    public sealed record ApplyCompositeActionCommand(
+        string ActionType,
+        int SourcePersonId,
+        int TargetPersonId,
+        string RequestId)
+        : IUserActionCommand<ActionResponse>;
+
+    public sealed class ApplyCompositeActionCommandHandler
+        : IRequestHandler<ApplyCompositeActionCommand, ActionResponse>
+    {
+        private readonly IGrpcService _service;
+        public ApplyCompositeActionCommandHandler(IGrpcService service) => _service = service;
+        public Task<ActionResponse> Handle(
+            ApplyCompositeActionCommand request,
+            CancellationToken cancellationToken)
+            => _service.ApplyCompositeActionAsync(
+                request.ActionType,
+                request.SourcePersonId,
+                request.TargetPersonId,
+                request.RequestId);
+    }
 }
