@@ -117,3 +117,23 @@ class ModelVersion(Base):
     dim = Column(Integer)
     activated_at = Column(DateTime)
     deprecated_at = Column(DateTime)
+
+
+class BackgroundJob(Base):
+    __tablename__ = 'background_jobs'
+    job_id = Column(String, primary_key=True)
+    job_type = Column(String, nullable=False)
+    status = Column(String, nullable=False, default='pending')
+    progress = Column(Float, nullable=False, default=0.0)
+    payload_json = Column(Text, nullable=False, default='{}')
+    error_message = Column(Text)
+    request_id = Column(String)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    started_at = Column(DateTime)
+    completed_at = Column(DateTime)
+
+
+class SchemaVersion(Base):
+    __tablename__ = 'schema_versions'
+    version = Column(Integer, primary_key=True)
+    applied_at = Column(DateTime, nullable=False, default=datetime.utcnow)
