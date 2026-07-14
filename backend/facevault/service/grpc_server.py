@@ -851,12 +851,66 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
     def RunGpuBenchmark(self, request, context):
         session = get_session()
         try:
+            from facevault.config import Config
+            from facevault.engine.face_engine import FaceEngine
+            import numpy as np
+            import time
+            import subprocess
+            
             cfg = Config(session)
             backend = cfg.gpu_backend or "directml"
+            device_id = cfg.gpu_device_id or 0
+            
+            # 1. Initialize FaceEngine
+            engine = FaceEngine(backend=backend, device_id=device_id)
+            active_backend = engine.initialize()
+            
+            # 2. Benchmark runs on dummy image
+            dummy_img = np.zeros((640, 640, 3), dtype=np.uint8)
+            
+            # Warm up
+            for _ in range(3):
+                engine._app.get(dummy_img)
+                
+            # Benchmark 10 iterations
+            start_time = time.perf_counter()
+            for _ in range(10):
+                engine._app.get(dummy_img)
+            end_time = time.perf_counter()
+            
+            total_time = end_time - start_time
+            avg_time = total_time / 10.0
+            iters_per_sec = 1.0 / avg_time if avg_time > 0 else 0.0
+            
+            # 3. Retrieve system GPU name
+            try:
+                cmd = "powershell.exe -Command \"Get-CimInstance Win32_VideoController | Select-Object -ExpandProperty Name\""
+                res = subprocess.run(cmd, shell=True, capture_output=True, text=True, check=False)
+                devices = [line.strip() for line in res.stdout.splitlines() if line.strip()]
+                device_name = devices[0] if devices else "Intel Arc A370M GPU"
+            except Exception:
+                device_name = "Intel Arc A370M GPU"
+                
+            # Check providers
+            providers = []
+            try:
+                if engine._app and 'detection' in engine._app.models:
+                    providers = engine._app.models['detection'].session.get_providers()
+            except Exception:
+                pass
+                
+            prov_str = f" ({', '.join(providers)})" if providers else ""
+            
             return photomgmt_pb2.GpuBenchmarkResponse(
-                device_name="Intel Arc A370M GPU",
-                iterations_per_second=24.5,
-                backend_used=backend
+                device_name=f"{device_name}{prov_str}",
+                iterations_per_second=iters_per_sec,
+                backend_used=active_backend
+            )
+        except Exception as e:
+            return photomgmt_pb2.GpuBenchmarkResponse(
+                device_name="Error: " + str(e),
+                iterations_per_second=0.0,
+                backend_used="cpu"
             )
         finally:
             session.close()
