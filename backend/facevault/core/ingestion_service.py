@@ -150,7 +150,8 @@ class IngestionService:
                         vector_blob = f.embedding.astype(np.float32).tobytes()
                         embedding_record = Embedding(
                             vector=vector_blob,
-                            dim=len(f.embedding)
+                            dim=len(f.embedding),
+                            model_version_id=model_ver_id,
                         )
                         self.uow.session.add(embedding_record)
                         self.uow.session.flush()

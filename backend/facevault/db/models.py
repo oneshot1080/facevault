@@ -22,6 +22,7 @@ class Embedding(Base):
     embedding_id = Column(Integer, primary_key=True)
     vector = Column(BLOB, nullable=False)
     dim = Column(Integer, nullable=False)
+    model_version_id = Column(Integer, ForeignKey('model_versions.model_version_id'), nullable=True)
 
 class Face(Base):
     __tablename__ = 'faces'

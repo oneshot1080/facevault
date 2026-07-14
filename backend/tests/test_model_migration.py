@@ -32,9 +32,13 @@ def test_model_migration_reembeds_only_old_version(tmp_path):
 
     session = Session()
     migrated_face = session.query(Face).one()
-    migrated_embedding = session.query(Embedding).one()
+    embeddings = session.query(Embedding).order_by(Embedding.embedding_id).all()
+    migrated_embedding = embeddings[-1]
     job = session.get(BackgroundJob, job_id)
     assert migrated_face.model_version_id == new_id
+    assert len(embeddings) == 2
+    assert np.allclose(np.frombuffer(embeddings[0].vector, dtype=np.float32), [1.0, 2.0])
+    assert migrated_embedding.model_version_id == new_id
     assert np.allclose(np.frombuffer(migrated_embedding.vector, dtype=np.float32), [2.0, 4.0])
     assert job.status == "completed"
     assert session.query(EventLog).filter_by(event_type="model_migration_completed").count() == 1
