@@ -351,6 +351,7 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
         session = get_session()
         try:
             from facevault.db.models import Subcluster
+            from facevault.core.event_log_repo import EventLogRepository
             src = session.get(Person, request.source_person_id)
             tgt = session.get(Person, request.target_person_id)
             if not src or not tgt:
@@ -368,18 +369,29 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
             }
             src.status = "merged"
             
-            from facevault.db.models import EventLog
-            log_entry = EventLog(
+            batch_id = request.batch_id or None
+            event_log = EventLogRepository(session)
+            for sub in subclusters:
+                event_log.add_log(
+                    event_type="person_merge_confirmed",
+                    actor="user",
+                    target_type="subcluster",
+                    target_id=sub.subcluster_id,
+                    before_state={"person_id": src.person_id},
+                    after_state={"person_id": tgt.person_id},
+                    trigger_reason={"action": "person_merge_subcluster", "merged_into": tgt.person_id},
+                    batch_id=batch_id,
+                )
+            event_log.add_log(
                 event_type="person_merge_confirmed",
                 actor="user",
                 target_type="person",
                 target_id=src.person_id,
-                before_state=json.dumps(before),
-                after_state=json.dumps({"person_id": src.person_id, "status": "merged"}),
-                trigger_reason=json.dumps({"merged_into": tgt.person_id}),
-                batch_id=request.batch_id or None,
+                before_state=before,
+                after_state={"person_id": src.person_id, "status": "merged"},
+                trigger_reason={"merged_into": tgt.person_id},
+                batch_id=batch_id,
             )
-            session.add(log_entry)
             session.commit()
             return photomgmt_pb2.ActionResponse(success=True, message="Merged persons successfully")
         except Exception as e:

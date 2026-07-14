@@ -66,6 +66,12 @@ class UndoService:
                 subcluster = self.session.get(Subcluster, int(subcluster_id))
                 if subcluster is not None:
                     subcluster.person_id = person_id
+        elif event.target_type == "subcluster":
+            subcluster = self.session.get(Subcluster, event.target_id)
+            if subcluster is None:
+                raise ValueError(f"Subcluster not found: {event.target_id}")
+            if "person_id" in before:
+                subcluster.person_id = before["person_id"]
         elif event.target_type == "event_log":
             return
         elif event.target_type == "config":

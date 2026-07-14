@@ -6,7 +6,7 @@ from sqlalchemy.orm import sessionmaker
 
 from facevault.core.event_log_repo import EventLogRepository
 from facevault.core.undo_service import UndoService
-from facevault.db.models import AppConfig, Base, EventLog, Person
+from facevault.db.models import AppConfig, Base, EventLog, Person, Subcluster
 
 
 @pytest.fixture
@@ -76,3 +76,29 @@ def test_undo_restores_config_snapshot(session):
     UndoService(session, EventLogRepository(session)).undo_event(event.event_id)
     session.commit()
     assert session.get(AppConfig, "review_margin").value == "0.08"
+
+
+def test_undo_restores_subcluster_person_assignment(session):
+    person_a = Person(display_name="A", status="active")
+    person_b = Person(display_name="B", status="active")
+    session.add_all([person_a, person_b])
+    session.flush()
+    subcluster = Subcluster(person_id=person_b.person_id, status="active", exemplar_face_ids="[]")
+    session.add(subcluster)
+    session.flush()
+    event = EventLog(
+        event_type="person_merge_confirmed",
+        actor="user",
+        target_type="subcluster",
+        target_id=subcluster.subcluster_id,
+        before_state=json.dumps({"person_id": person_a.person_id}),
+        after_state=json.dumps({"person_id": person_b.person_id}),
+        trigger_reason=json.dumps({"action": "person_merge_subcluster"}),
+        batch_id="batch-1",
+    )
+    session.add(event)
+    session.commit()
+
+    UndoService(session, EventLogRepository(session)).undo_event(event.event_id)
+    session.commit()
+    assert session.get(Subcluster, subcluster.subcluster_id).person_id == person_a.person_id
