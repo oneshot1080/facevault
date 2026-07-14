@@ -43,7 +43,7 @@ sys.path.insert(0, str(PROJECT_ROOT / "backend"))
 
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
-from facevault.db.models import Person, PersonSample
+from facevault.db.models import Person
 
 
 def _find_db() -> Path:
