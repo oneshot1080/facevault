@@ -7,12 +7,17 @@ class YoloEngine:
 
     def initialize(self):
         # Loads YOLOv8n model
-        self.model = YOLO("yolov8n.pt")
+        try:
+            self.model = YOLO("yolov8n.pt")
+        except (ConnectionError, OSError) as exc:
+            # Offline installs may not have the optional weights yet. Body
+            # detection is best-effort; ingestion can continue without it.
+            self.model = None
 
     def detect_bodies(self, image: np.ndarray) -> list[tuple[float, float, float, float, float]]:
         """Returns list of (x1, y1, x2, y2, confidence) for detected persons."""
         if self.model is None:
-            raise RuntimeError("YoloEngine not initialized.")
+            return []
         
         results = self.model(image, verbose=False)
         detected = []
