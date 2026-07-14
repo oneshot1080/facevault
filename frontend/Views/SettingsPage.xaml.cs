@@ -50,6 +50,9 @@ namespace FaceVault.Views
                     MaxHistoryTextBox.Text = maxHistory;
                 }
 
+                ScanDepthComboBox.Text = ScanDepthPolicy.ToDisplayValue(
+                    settings.TryGetValue("scan_depth", out string scanDepth) ? scanDepth : "0");
+
                 RefineTriggerCountTextBox.Text = settings.TryGetValue("refine_trigger_count", out string refineCount) ? refineCount : "200";
                 PersonMergeThresholdTextBox.Text = settings.TryGetValue("person_merge_threshold", out string mergeThreshold) ? mergeThreshold : "0.32";
 
@@ -129,6 +132,7 @@ namespace FaceVault.Views
                     { "review_margin", ReviewMarginSlider.Value.ToString("F2", CultureInfo.InvariantCulture) },
                     { "gpu_execution", GpuExecutionToggle.IsOn ? "true" : "false" },
                     { "gpu_backend", GpuExecutionToggle.IsOn ? "directml" : "cpu" }
+                    ,{ "scan_depth", ScanDepthPolicy.ToStoredValue(ScanDepthComboBox.Text) }
                     ,{ "refine_trigger_count", RefineTriggerCountTextBox.Text ?? "200" }
                     ,{ "person_merge_threshold", PersonMergeThresholdTextBox.Text ?? "0.32" }
                 };

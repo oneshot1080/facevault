@@ -1,7 +1,6 @@
 // FaceVault/Views/ScanPage.xaml.cs
 using System;
 using System.Collections.Generic;
-using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -12,7 +11,8 @@ namespace FaceVault.Views
     public partial class ScanPage : Page
     {
         private readonly IGrpcService _grpcService;
-        private CancellationTokenSource? _scanCts;
+        private readonly ScanProgressPresenter _progressPresenter = new();
+        private bool _isScanRunning;
 
         public ScanPage()
         {
@@ -38,7 +38,7 @@ namespace FaceVault.Views
             }
             catch (Exception ex)
             {
-                LogConsoleTextBox.Text += $"Error browsing folder: {ex.Message}\r\n";
+                AppendLog($"Error browsing folder: {ex.Message}", force: true);
             }
         }
 
@@ -47,7 +47,7 @@ namespace FaceVault.Views
             var path = ScanPathTextBox.Text?.Trim();
             if (string.IsNullOrEmpty(path))
             {
-                LogConsoleTextBox.Text += "Error: Scan path cannot be empty.\r\n";
+                AppendLog("Error: Scan path cannot be empty.", force: true);
                 return;
             }
 
@@ -56,59 +56,69 @@ namespace FaceVault.Views
             ScanProgressBar.Value = 0;
             ProgressPercentText.Text = "0%";
             StatusLabel.Text = "Scanning...";
-            LogConsoleTextBox.Text += $"Starting scan for path: {path}...\r\n";
-
-            _scanCts = new CancellationTokenSource();
+            AppendLog($"Starting scan for path: {path}...", force: true);
+            _isScanRunning = true;
 
             try
             {
                 var progressStream = _grpcService.IngestPhotosAsync(new List<string> { path });
                 await foreach (var update in progressStream)
                 {
-                    if (_scanCts.IsCancellationRequested)
-                    {
-                        throw new OperationCanceledException();
-                    }
-
                     ScanProgressBar.Maximum = update.Total;
                     ScanProgressBar.Value = update.Processed;
                     int percent = update.Total > 0 ? (int)((double)update.Processed / update.Total * 100) : 0;
-                    ProgressPercentText.Text = $"{percent}%";
+                    ProgressPercentText.Text = update.Total > 0 ? $"{percent}%" : "…";
                     CurrentFileText.Text = $"Current File: {update.CurrentFile}";
                     SummaryText.Text = $"Processed: {update.Processed} | Moved: {update.Moved} | Errors: {update.Errors}";
-                    
-                    LogConsoleTextBox.Text += $"[{DateTime.Now:HH:mm:ss}] {update.StatusMessage} - File: {update.CurrentFile}\r\n";
+                    StatusLabel.Text = update.StatusMessage.StartsWith("Discovering") ? "Discovering files..." : "Scanning...";
+                    AppendLog($"[{DateTime.Now:HH:mm:ss}] {update.StatusMessage} - File: {update.CurrentFile}");
+                    if (update.Finished && update.StatusMessage.StartsWith("Scan cancelled"))
+                    {
+                        StatusLabel.Text = "Cancelled";
+                        return;
+                    }
                 }
                 
                 StatusLabel.Text = "Completed";
-                LogConsoleTextBox.Text += "Scan finished successfully.\r\n";
-            }
-            catch (OperationCanceledException)
-            {
-                StatusLabel.Text = "Cancelled";
-                LogConsoleTextBox.Text += "Scan cancelled by user.\r\n";
-                await _grpcService.StopScanAsync();
+                AppendLog("Scan finished successfully.", force: true);
             }
             catch (Exception ex)
             {
                 StatusLabel.Text = "Error";
-                LogConsoleTextBox.Text += $"Scan error: {ex.Message}\r\n";
+                AppendLog($"Scan error: {ex.Message}", force: true);
             }
             finally
             {
                 StartScanButton.IsEnabled = true;
                 CancelScanButton.IsEnabled = false;
-                _scanCts = null;
+                _isScanRunning = false;
             }
         }
 
-        private void CancelScanButton_Click(object sender, RoutedEventArgs e)
+        private async void CancelScanButton_Click(object sender, RoutedEventArgs e)
         {
-            if (_scanCts != null)
+            if (_isScanRunning)
             {
-                _scanCts.Cancel();
-                LogConsoleTextBox.Text += "Cancelling scan...\r\n";
+                CancelScanButton.IsEnabled = false;
+                StatusLabel.Text = "Cancelling...";
+                AppendLog("Cancelling scan...", force: true);
+                try
+                {
+                    await _grpcService.StopScanAsync();
+                }
+                catch (Exception ex)
+                {
+                    StatusLabel.Text = "Error";
+                    AppendLog($"Could not cancel scan: {ex.Message}", force: true);
+                }
             }
+        }
+
+        private void AppendLog(string line, bool force = false)
+        {
+            _progressPresenter.AppendLog(line);
+            if (_progressPresenter.ShouldRenderLog(DateTime.UtcNow, force))
+                LogConsoleTextBox.Text = _progressPresenter.LogText;
         }
     }
 }

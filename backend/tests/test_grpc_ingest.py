@@ -2,9 +2,14 @@ import pytest
 import grpc
 import cv2
 import numpy as np
+import threading
 from concurrent import futures
 from facevault.service import photomgmt_pb2, photomgmt_pb2_grpc
-from facevault.service.grpc_server import PhotoManagementServicer
+from facevault.service.grpc_server import (
+    PhotoManagementServicer,
+    _iter_scan_files,
+    _parse_scan_depth,
+)
 from facevault.db.database import init_db
 
 @pytest.fixture
@@ -30,4 +35,39 @@ def test_grpc_ingestion_stream(grpc_client, tmp_path):
     updates = list(grpc_client.IngestPhotos(req))
     
     assert len(updates) > 0
+    assert updates[0].status_message == "Discovering files..."
     assert updates[-1].finished is True
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [("0", 0), ("2", 2), ("all", None), ("ALL", None), ("invalid", 0)],
+)
+def test_parse_scan_depth_uses_zero_for_invalid_values(value, expected):
+    assert _parse_scan_depth(value) == expected
+
+
+def test_iter_scan_files_honors_maximum_subdirectory_depth_and_exclusions(tmp_path):
+    root = tmp_path / "root"
+    direct = root / "direct.jpg"
+    child = root / "child" / "child.jpg"
+    grandchild = root / "child" / "grandchild" / "grandchild.jpg"
+    excluded = root / "skip" / "skip.jpg"
+    for image_path in (direct, child, grandchild, excluded):
+        image_path.parent.mkdir(parents=True, exist_ok=True)
+        image_path.write_bytes(b"image")
+
+    discovered = list(_iter_scan_files([root], [excluded.parent], 1, None))
+
+    assert discovered == [direct, child]
+
+
+def test_stop_scan_signals_the_active_scan():
+    servicer = PhotoManagementServicer()
+    active_scan = threading.Event()
+    servicer._scan_cancel_event = active_scan
+
+    response = servicer.StopScan(photomgmt_pb2.Empty(), None)
+
+    assert response.success is True
+    assert active_scan.is_set()

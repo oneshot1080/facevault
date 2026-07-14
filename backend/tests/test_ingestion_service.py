@@ -33,6 +33,32 @@ def test_ingest_duplicate_file_is_skipped(session_factory, tmp_path):
     photo2 = svc.ingest_file(str(test_file))
     assert photo2 is None # Skipped due to deduplication
 
+
+def test_ingest_rebinds_a_missing_duplicate_photo_path(session_factory, tmp_path):
+    source = tmp_path / "source.jpg"
+    cv2.imwrite(str(source), np.zeros((20, 20, 3), dtype=np.uint8))
+    stale_path = tmp_path / "missing.jpg"
+    uow = UnitOfWork(session_factory)
+    svc = IngestionService(uow)
+
+    session = session_factory()
+    photo = Photo(
+        file_path=str(stale_path),
+        file_hash=svc._hash_file(str(source)),
+        status="active",
+    )
+    session.add(photo)
+    session.commit()
+    photo_id = photo.photo_id
+
+    rebound = svc.ingest_file(str(source))
+
+    session.expire_all()
+    assert rebound is not None
+    assert session.get(Photo, photo_id).file_path == str(source)
+    assert session.query(Photo).count() == 1
+    session.close()
+
 class MockFace:
     def __init__(self, bbox, det_score, pose, embedding):
         self.bbox = bbox

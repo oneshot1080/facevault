@@ -1,6 +1,7 @@
 import hashlib
 import json
 from datetime import datetime
+from pathlib import Path
 from typing import Optional
 import cv2
 import numpy as np
@@ -52,6 +53,10 @@ class IngestionService:
             # Check for duplicate
             existing = self.uow.session.query(Photo).filter_by(file_hash=file_hash).first()
             if existing:
+                if not Path(existing.file_path).is_file() and Path(file_path).is_file():
+                    existing.file_path = file_path
+                    self.uow.commit()
+                    return existing
                 return None
 
             image = cv2.imread(file_path)

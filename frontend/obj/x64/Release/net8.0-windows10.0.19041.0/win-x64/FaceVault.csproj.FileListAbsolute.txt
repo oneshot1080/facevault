@@ -250,6 +250,9 @@ D:\python\facevault\frontend\bin\x64\Release\net8.0-windows10.0.19041.0\win-x64\
 D:\python\facevault\frontend\bin\x64\Release\net8.0-windows10.0.19041.0\win-x64\Grpc.Core.Api.dll
 D:\python\facevault\frontend\bin\x64\Release\net8.0-windows10.0.19041.0\win-x64\Grpc.Net.Client.dll
 D:\python\facevault\frontend\bin\x64\Release\net8.0-windows10.0.19041.0\win-x64\Grpc.Net.Common.dll
+D:\python\facevault\frontend\bin\x64\Release\net8.0-windows10.0.19041.0\win-x64\MediatR.dll
+D:\python\facevault\frontend\bin\x64\Release\net8.0-windows10.0.19041.0\win-x64\MediatR.Contracts.dll
+D:\python\facevault\frontend\bin\x64\Release\net8.0-windows10.0.19041.0\win-x64\Microsoft.Extensions.DependencyInjection.dll
 D:\python\facevault\frontend\bin\x64\Release\net8.0-windows10.0.19041.0\win-x64\Microsoft.Extensions.DependencyInjection.Abstractions.dll
 D:\python\facevault\frontend\bin\x64\Release\net8.0-windows10.0.19041.0\win-x64\Microsoft.Extensions.Logging.Abstractions.dll
 D:\python\facevault\frontend\bin\x64\Release\net8.0-windows10.0.19041.0\win-x64\Microsoft.InteractiveExperiences.Projection.dll

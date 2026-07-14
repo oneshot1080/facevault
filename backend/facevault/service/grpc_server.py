@@ -39,6 +39,52 @@ def is_excluded(path: Path, exclude_paths: list[Path]) -> bool:
     return False
 
 
+def _parse_scan_depth(value: str | None) -> int | None:
+    if value is None or value.strip().lower() == "all":
+        return None
+    try:
+        return max(0, int(value))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _iter_scan_files(
+    paths: list[Path],
+    exclude_paths: list[Path],
+    max_depth: int | None,
+    cancel_event: threading.Event | None,
+):
+    for path in paths:
+        if cancel_event and cancel_event.is_set():
+            return
+        if is_excluded(path, exclude_paths):
+            continue
+        if path.is_file():
+            if path.suffix.lower() in {".png", ".jpg", ".jpeg"}:
+                yield path
+            continue
+        if not path.is_dir():
+            continue
+        for root, dirs, files in os.walk(path):
+            if cancel_event and cancel_event.is_set():
+                return
+            root_path = Path(root)
+            depth = len(root_path.relative_to(path).parts)
+            dirs[:] = sorted(
+                directory
+                for directory in dirs
+                if (max_depth is None or depth < max_depth)
+                and not is_excluded(root_path / directory, exclude_paths)
+            )
+            for filename in sorted(files):
+                file_path = root_path / filename
+                if (
+                    file_path.suffix.lower() in {".png", ".jpg", ".jpeg"}
+                    and not is_excluded(file_path, exclude_paths)
+                ):
+                    yield file_path
+
+
 def _safe_folder_name(name: str) -> str:
     return re.sub(r'[<>:"/\\|?*]+', "_", name).strip(". ") or "Unnamed"
 
@@ -175,6 +221,8 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
     def __init__(self, shutdown_callback=None):
         self._shutdown_callback = shutdown_callback
         self._engine_cache = InferenceEngineCache()
+        self._scan_lock = threading.Lock()
+        self._scan_cancel_event: threading.Event | None = None
 
     def _get_engines(self, backend, device_id):
         return self._engine_cache.get(backend, device_id)
@@ -194,7 +242,7 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
         try:
             cfg = Config(session)
             settings = {}
-            for key in ["output_dir", "threshold_preset", "gpu_backend", "max_history", "k_factor", "review_margin", "gpu_execution"]:
+            for key in ["output_dir", "threshold_preset", "gpu_backend", "max_history", "k_factor", "review_margin", "gpu_execution", "scan_depth"]:
                 val = cfg.get(key)
                 if val:
                     settings[key] = val
@@ -958,64 +1006,75 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
             exclude_paths = [Path(e.strip()).resolve() for e in exclude_str.split(",") if e.strip()]
             gpu_backend = cfg.gpu_backend
             gpu_device_id = cfg.gpu_device_id
+            scan_depth = _parse_scan_depth(cfg.get("scan_depth"))
         finally:
             session.close()
-
-        files_to_ingest = []
-        for path_str in request.paths:
-            p = Path(path_str)
-            if is_excluded(p, exclude_paths):
-                continue
-            if p.is_file():
-                files_to_ingest.append(p)
-            elif p.is_dir():
-                for root, dirs, files in os.walk(p):
-                    dirs[:] = [d for d in dirs if not is_excluded(Path(root) / d, exclude_paths)]
-                    for file in files:
-                        file_path = Path(root) / file
-                        if is_excluded(file_path, exclude_paths):
-                            continue
-                        if file.lower().endswith(('.png', '.jpg', '.jpeg')):
-                            files_to_ingest.append(file_path)
-                            
-        total = len(files_to_ingest)
-        if total == 0:
-            yield photomgmt_pb2.ProgressUpdate(total=0, processed=0, finished=True, status_message="No images found.")
-            return
-
-        session_factory = lambda: get_session()
-        uow = UnitOfWork(session_factory)
-        
-        # Reuse initialized engines instead of creating ONNX sessions per scan.
-        face_engine, yolo_engine = self._get_engines(gpu_backend, gpu_device_id)
-        
-        svc = IngestionService(uow, face_engine=face_engine, yolo_engine=yolo_engine)
-        
-        processed = 0
-        moved = 0
-        errors = 0
-        
-        for idx, file_path in enumerate(files_to_ingest):
-            try:
-                photo = svc.ingest_file(str(file_path))
-                processed += 1
-                if photo and photo.status == "active":
-                    moved += 1
-                elif photo and photo.status == "corrupt":
-                    errors += 1
-            except Exception as e:
-                errors += 1
-                logger.error("Error ingesting %s: %s", file_path, e)
-                
+        with self._scan_lock:
+            if self._scan_cancel_event is not None:
+                yield photomgmt_pb2.ProgressUpdate(finished=True, status_message="A scan is already running.")
+                return
+            cancel_event = threading.Event()
+            self._scan_cancel_event = cancel_event
+        try:
+            files_to_ingest = []
             yield photomgmt_pb2.ProgressUpdate(
-                total=total,
-                processed=processed,
-                moved=moved,
-                errors=errors,
-                current_file=file_path.name,
-                finished=(processed == total),
-                status_message=f"Ingesting file {processed}/{total}"
+                total=0,
+                processed=0,
+                status_message="Discovering files...",
             )
+            for file_path in _iter_scan_files(
+                [Path(path_str) for path_str in request.paths],
+                exclude_paths,
+                scan_depth,
+                cancel_event,
+            ):
+                files_to_ingest.append(file_path)
+                if len(files_to_ingest) % 50 == 0:
+                    yield photomgmt_pb2.ProgressUpdate(
+                        total=0,
+                        processed=0,
+                        current_file=file_path.name,
+                        status_message=f"Discovering files: {len(files_to_ingest)} found",
+                    )
+            if cancel_event.is_set():
+                yield photomgmt_pb2.ProgressUpdate(finished=True, status_message="Scan cancelled during discovery.")
+                return
+            total = len(files_to_ingest)
+            if total == 0:
+                yield photomgmt_pb2.ProgressUpdate(total=0, processed=0, finished=True, status_message="No images found.")
+                return
+            yield photomgmt_pb2.ProgressUpdate(total=total, processed=0, status_message=f"Discovered {total} images.")
+
+            session_factory = lambda: get_session()
+            uow = UnitOfWork(session_factory)
+            face_engine, yolo_engine = self._get_engines(gpu_backend, gpu_device_id)
+            svc = IngestionService(uow, face_engine=face_engine, yolo_engine=yolo_engine)
+            processed = moved = errors = 0
+            for file_path in files_to_ingest:
+                if cancel_event.is_set():
+                    yield photomgmt_pb2.ProgressUpdate(
+                        total=total, processed=processed, moved=moved, errors=errors,
+                        finished=True, status_message="Scan cancelled.",
+                    )
+                    return
+                try:
+                    photo = svc.ingest_file(str(file_path))
+                    processed += 1
+                    if photo and photo.status == "active":
+                        moved += 1
+                    elif photo and photo.status == "corrupt":
+                        errors += 1
+                except Exception as e:
+                    errors += 1
+                    logger.error("Error ingesting %s: %s", file_path, e)
+                yield photomgmt_pb2.ProgressUpdate(
+                    total=total, processed=processed, moved=moved, errors=errors,
+                    current_file=file_path.name, finished=(processed == total),
+                    status_message=f"Ingesting file {processed}/{total}",
+                )
+        finally:
+            with self._scan_lock:
+                self._scan_cancel_event = None
 
     def GetScanProgress(self, request, context):
         return photomgmt_pb2.ScanProgressResponse(
@@ -1027,9 +1086,13 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
         )
 
     def StopScan(self, request, context):
+        with self._scan_lock:
+            if self._scan_cancel_event is None:
+                return photomgmt_pb2.ActionResponse(success=False, message="No scan is running.")
+            self._scan_cancel_event.set()
         return photomgmt_pb2.ActionResponse(
             success=True,
-            message="Scanning stopped."
+            message="Scan cancellation requested."
         )
 
     def TriggerRefinement(self, request, context):

@@ -73,6 +73,7 @@
             <ListView.ItemTemplate>
                 <DataTemplate                                 >
                     <Border x:ConnectionId='4' Background="{ThemeResource PanelBackgroundBrush}" BorderBrush="{ThemeResource BorderBrush}" BorderThickness="1" CornerRadius="4" Padding="16,10">
+                        <StackPanel>
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="80"/>
@@ -89,6 +90,9 @@
                             <TextBlock x:ConnectionId='9' Grid.Column="4"                            Foreground="#10B981" VerticalAlignment="Center"/>
                             <TextBlock x:ConnectionId='10' Grid.Column="5"                               Foreground="{ThemeResource TextPrimaryBrush}" TextWrapping="WrapWholeWords" VerticalAlignment="Center"/>
                         </Grid>
+                        <TextBlock Text="Before: {x:Bind BeforeState}" Foreground="{ThemeResource TextSecondaryBrush}" TextWrapping="WrapWholeWords" Margin="0,8,0,0"/>
+                        <TextBlock Text="After: {x:Bind AfterState}" Foreground="{ThemeResource TextSecondaryBrush}" TextWrapping="WrapWholeWords"/>
+                        </StackPanel>
                     </Border>
                 </DataTemplate>
             </ListView.ItemTemplate>

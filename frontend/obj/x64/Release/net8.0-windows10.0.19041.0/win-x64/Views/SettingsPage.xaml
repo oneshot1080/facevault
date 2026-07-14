@@ -26,7 +26,21 @@
                     <StackPanel Spacing="8">
                         <TextBlock Text="Output Directory" Style="{ThemeResource SubtitleTextBlockStyle}" Foreground="{ThemeResource AccentLightPurpleBrush}" FontWeight="SemiBold"/>
                         <TextBlock Text="The base directory where sorted photos are organized." Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextSecondaryBrush}"/>
-                        <TextBox x:ConnectionId='10' x:Name="OutputDirTextBox" Background="#1A1A2E" Foreground="White" BorderBrush="{ThemeResource BorderBrush}"/>
+                        <TextBox x:ConnectionId='13' x:Name="OutputDirTextBox" Background="#1A1A2E" Foreground="White" BorderBrush="{ThemeResource BorderBrush}"/>
+                    </StackPanel>
+                </Border>
+
+                <Border Background="{ThemeResource PanelBackgroundBrush}" BorderBrush="{ThemeResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="16">
+                    <StackPanel Spacing="8">
+                        <TextBlock Text="Scan Depth" Style="{ThemeResource SubtitleTextBlockStyle}" Foreground="{ThemeResource AccentLightPurpleBrush}" FontWeight="SemiBold"/>
+                        <TextBlock Text="How many subfolder levels are included when scanning a selected folder. Choose Unlimited to scan the whole tree." Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextSecondaryBrush}" TextWrapping="Wrap"/>
+                        <ComboBox x:ConnectionId='12' x:Name="ScanDepthComboBox" IsEditable="True" Width="240" HorizontalAlignment="Left">
+                            <x:String>This folder only (0)</x:String>
+                            <x:String>1 subfolder level</x:String>
+                            <x:String>2 subfolder levels</x:String>
+                            <x:String>3 subfolder levels</x:String>
+                            <x:String>Unlimited</x:String>
+                        </ComboBox>
                     </StackPanel>
                 </Border>
 
@@ -35,10 +49,10 @@
                     <StackPanel Spacing="4">
                         <Grid>
                             <TextBlock Text="k Factor" Style="{ThemeResource BodyTextBlockStyle}" Foreground="{ThemeResource TextPrimaryBrush}"/>
-                            <TextBlock x:ConnectionId='9' x:Name="KFactorValueText" HorizontalAlignment="Right" Foreground="{ThemeResource AccentLightPurpleBrush}" FontWeight="Bold"/>
+                            <TextBlock x:ConnectionId='11' x:Name="KFactorValueText" HorizontalAlignment="Right" Foreground="{ThemeResource AccentLightPurpleBrush}" FontWeight="Bold"/>
                         </Grid>
                         <TextBlock Text="Multiplier for intra-cluster standard deviation (stricter matching)." Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextSecondaryBrush}"/>
-                        <Slider x:ConnectionId='8' x:Name="KFactorSlider" Minimum="0.5" Maximum="5.0" StepFrequency="0.1" Value="1.5"                                   />
+                        <Slider x:ConnectionId='10' x:Name="KFactorSlider" Minimum="0.5" Maximum="5.0" StepFrequency="0.1" Value="1.5"                                   />
                     </StackPanel>
                 </Border>
 
@@ -47,10 +61,10 @@
                     <StackPanel Spacing="4">
                         <Grid>
                             <TextBlock Text="Review Margin" Style="{ThemeResource BodyTextBlockStyle}" Foreground="{ThemeResource TextPrimaryBrush}"/>
-                            <TextBlock x:ConnectionId='7' x:Name="ReviewMarginValueText" HorizontalAlignment="Right" Foreground="{ThemeResource AccentLightPurpleBrush}" FontWeight="Bold"/>
+                            <TextBlock x:ConnectionId='9' x:Name="ReviewMarginValueText" HorizontalAlignment="Right" Foreground="{ThemeResource AccentLightPurpleBrush}" FontWeight="Bold"/>
                         </Grid>
                         <TextBlock Text="Distance margin within which faces are flagged for manual review." Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextSecondaryBrush}"/>
-                        <Slider x:ConnectionId='6' x:Name="ReviewMarginSlider" Minimum="0.0" Maximum="0.5" StepFrequency="0.01" Value="0.08"                                   />
+                        <Slider x:ConnectionId='8' x:Name="ReviewMarginSlider" Minimum="0.0" Maximum="0.5" StepFrequency="0.01" Value="0.08"                                   />
                     </StackPanel>
                 </Border>
 
@@ -61,7 +75,7 @@
                             <TextBlock Text="Hardware Acceleration" Style="{ThemeResource SubtitleTextBlockStyle}" Foreground="{ThemeResource AccentLightPurpleBrush}" FontWeight="SemiBold"/>
                             <TextBlock Text="Enables DirectML/GPU backend instead of CPU for inference." Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextSecondaryBrush}"/>
                         </StackPanel>
-                        <ToggleSwitch x:ConnectionId='5' x:Name="GpuExecutionToggle" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                        <ToggleSwitch x:ConnectionId='7' x:Name="GpuExecutionToggle" HorizontalAlignment="Right" VerticalAlignment="Center"/>
                     </Grid>
                 </Border>
 
@@ -69,7 +83,15 @@
                 <Border Background="{ThemeResource PanelBackgroundBrush}" BorderBrush="{ThemeResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="16">
                     <StackPanel Spacing="8">
                         <TextBlock Text="Max Undo History" Style="{ThemeResource SubtitleTextBlockStyle}" Foreground="{ThemeResource AccentLightPurpleBrush}" FontWeight="SemiBold"/>
-                        <TextBox x:ConnectionId='4' x:Name="MaxHistoryTextBox" Width="150" HorizontalAlignment="Left" Background="#1A1A2E" Foreground="White" BorderBrush="{ThemeResource BorderBrush}"/>
+                        <TextBox x:ConnectionId='6' x:Name="MaxHistoryTextBox" Width="150" HorizontalAlignment="Left" Background="#1A1A2E" Foreground="White" BorderBrush="{ThemeResource BorderBrush}"/>
+                    </StackPanel>
+                </Border>
+
+                <Border Background="{ThemeResource PanelBackgroundBrush}" BorderBrush="{ThemeResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="16">
+                    <StackPanel Spacing="8">
+                        <TextBlock Text="Refinement and Merge Controls" Style="{ThemeResource SubtitleTextBlockStyle}" Foreground="{ThemeResource AccentLightPurpleBrush}" FontWeight="SemiBold"/>
+                        <TextBox x:ConnectionId='4' x:Name="RefineTriggerCountTextBox" PlaceholderText="Refinement trigger count" Width="220" HorizontalAlignment="Left" Background="#1A1A2E" Foreground="White" BorderBrush="{ThemeResource BorderBrush}"/>
+                        <TextBox x:ConnectionId='5' x:Name="PersonMergeThresholdTextBox" PlaceholderText="Person merge threshold" Width="220" HorizontalAlignment="Left" Background="#1A1A2E" Foreground="White" BorderBrush="{ThemeResource BorderBrush}"/>
                     </StackPanel>
                 </Border>
 
