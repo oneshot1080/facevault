@@ -6,7 +6,7 @@ from sqlalchemy.orm import sessionmaker
 
 from facevault.core.event_log_repo import EventLogRepository
 from facevault.core.undo_service import UndoService
-from facevault.db.models import Base, EventLog, Person
+from facevault.db.models import AppConfig, Base, EventLog, Person
 
 
 @pytest.fixture
@@ -58,3 +58,21 @@ def test_undo_requires_before_state(session):
     session.commit()
     with pytest.raises(ValueError, match="no before_state"):
         UndoService(session, EventLogRepository(session)).undo_event(event.event_id)
+
+
+def test_undo_restores_config_snapshot(session):
+    session.add(AppConfig(key="review_margin", value="0.12"))
+    event = EventLog(
+        event_type="config_changed",
+        actor="user",
+        target_type="config",
+        target_id=0,
+        before_state=json.dumps({"review_margin": "0.08"}),
+        after_state=json.dumps({"review_margin": "0.12"}),
+        trigger_reason=json.dumps({"action": "config_update"}),
+    )
+    session.add(event)
+    session.commit()
+    UndoService(session, EventLogRepository(session)).undo_event(event.event_id)
+    session.commit()
+    assert session.get(AppConfig, "review_margin").value == "0.08"

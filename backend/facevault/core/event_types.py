@@ -22,6 +22,8 @@ EVENT_TYPES = frozenset({
     "body_hint_rejected",
     "config_changed",
     "schema_migration",
+    "service_start",
+    "service_stop",
     # Existing ingestion and staging diagnostics remain auditable.
     "photo_ingested",
     "face_unmatched_staged",

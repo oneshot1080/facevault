@@ -7,7 +7,7 @@ from dataclasses import dataclass
 
 from sqlalchemy.orm import Session
 
-from facevault.db.models import EventLog, Person, Subcluster
+from facevault.db.models import AppConfig, EventLog, Person, Subcluster
 
 
 @dataclass(frozen=True)
@@ -68,5 +68,12 @@ class UndoService:
                     subcluster.person_id = person_id
         elif event.target_type == "event_log":
             return
+        elif event.target_type == "config":
+            for key, value in before.items():
+                setting = self.session.get(AppConfig, key)
+                if setting is None:
+                    self.session.add(AppConfig(key=key, value=str(value)))
+                else:
+                    setting.value = str(value)
         else:
             raise ValueError(f"Unsupported undo target: {event.target_type}")
