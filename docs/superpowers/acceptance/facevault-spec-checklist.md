@@ -21,9 +21,9 @@ This checklist records evidence from the current implementation worktree.
 
 ## Verification results
 
-- Backend: `56 passed, 1 deselected` with the configured local Python environment, including the end-to-end service flow and Shutdown RPC.
+- Backend: `57 passed, 1 deselected` with the configured local Python environment, including the end-to-end service flow, exact composite preview, and Shutdown RPC.
 - Named Pipe transport: runtime pywin32 client/proxy/loopback smoke test passes; duplex deadlock is covered.
-- Frontend unit tests: `4 passed` on `net8.0`, including MediatR-backed command dispatch.
+- Frontend unit tests: `5 passed` on `net8.0`, including MediatR-backed command dispatch and composite preview/apply dispatch.
 - Backend lifecycle smoke: gRPC Shutdown request schedules graceful stop and the server termination event is observed after the grace handoff.
 - Production model smoke: local `buffalo_l` CPU + packaged `yolov8n.pt` ingested one image as `1 photo / 1 face / 1 embedding / 1 body` with `photo_ingested` audit event.
 - Opt-in production E2E: `test_production_models_ingest_refine_merge_undo` passes with local `buffalo_l` + YOLO weights.
