@@ -19,7 +19,7 @@ This checklist records evidence from the current implementation worktree.
 
 ## Verification results
 
-- Backend: `53 passed` with the configured local Python environment, including the end-to-end service flow and Shutdown RPC.
+- Backend: `56 passed, 1 deselected` with the configured local Python environment, including the end-to-end service flow and Shutdown RPC.
 - Named Pipe transport: runtime pywin32 client/proxy/loopback smoke test passes; duplex deadlock is covered.
 - Frontend unit tests: `2 passed` on `net8.0`.
 - Backend lifecycle smoke: gRPC Shutdown request schedules graceful stop and the server termination event is observed after the grace handoff.
