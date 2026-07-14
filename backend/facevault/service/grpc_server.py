@@ -22,7 +22,7 @@ logger = logging.getLogger(__name__)
 # gRPC server named pipe or TCP address
 # Production uses a Windows Named Pipe; PORT remains the injectable TCP test adapter.
 PIPE_PATH = r"\\.\pipe\FaceVault"
-PORT = "0.0.0.0:50051"
+PORT = "127.0.0.1:50051"
 
 def is_excluded(path: Path, exclude_paths: list[Path]) -> bool:
     try:
@@ -1130,6 +1130,9 @@ def serve(address=None):
         raise e
 
     server.start()
+    if os.name == "nt" and os.environ.get("FACEVAULT_DISABLE_NAMED_PIPE") != "1":
+        from facevault.service.named_pipe_proxy import NamedPipeProxy
+        server._named_pipe_proxy = NamedPipeProxy(target_port=50051).start()
     return server
 
 

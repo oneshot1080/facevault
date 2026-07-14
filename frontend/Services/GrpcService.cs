@@ -20,7 +20,7 @@ namespace FaceVault.Services
 
         public GrpcService()
         {
-            var endpoint = Environment.GetEnvironmentVariable("FACEVAULT_GRPC_ENDPOINT") ?? "http://localhost:50051";
+            var endpoint = Environment.GetEnvironmentVariable("FACEVAULT_GRPC_ENDPOINT") ?? "npipe:////./pipe/FaceVault";
             if (endpoint.StartsWith("npipe://", StringComparison.OrdinalIgnoreCase))
             {
                 var handler = new SocketsHttpHandler
