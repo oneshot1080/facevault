@@ -56,7 +56,7 @@ public sealed class ScanSessionCoordinator : IScanSessionCoordinator
         // A terminal stream update owns the final snapshot. A delayed RPC
         // failure must not resurrect a completed or failed scan.
         TryPublish(
-            current => current with { IsRunning = true, IsCancelling = false, Status = "Cancel failed; scan still running" },
+            current => current with { IsRunning = true, IsCancelling = false, Status = "Error" },
             current => current.IsRunning);
     }
 

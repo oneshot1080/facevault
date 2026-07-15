@@ -84,7 +84,24 @@ public class ScanSessionCoordinatorTests
 
         coordinator.Current.IsRunning.Should().BeTrue();
         coordinator.Current.IsCancelling.Should().BeFalse();
-        coordinator.Current.Status.Should().Be("Cancel failed; scan still running");
+        coordinator.Current.Status.Should().Be("Error");
+        updates.Writer.TryComplete();
+        await running;
+    }
+
+    [Fact]
+    public async Task CancelAsync_WhenStopRpcReturnsFailure_KeepsStreamRunningAndPublishesError()
+    {
+        var (grpc, updates) = CreateControlledGrpc();
+        grpc.StopScanAsync().Returns(Task.FromResult(new ActionResponse { Success = false, Message = "stop rejected" }));
+        var coordinator = new ScanSessionCoordinator(grpc, () => { });
+        var running = coordinator.StartAsync("x");
+
+        await coordinator.CancelAsync();
+
+        coordinator.Current.IsRunning.Should().BeTrue();
+        coordinator.Current.IsCancelling.Should().BeFalse();
+        coordinator.Current.Status.Should().Be("Error");
         updates.Writer.TryComplete();
         await running;
     }
