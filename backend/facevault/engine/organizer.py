@@ -4,15 +4,23 @@ from __future__ import annotations
 import json
 import logging
 import shutil
-from datetime import datetime
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
 from sqlalchemy.orm import Session
 
-from facevault.db.models import OperationHistory, Photo
+from facevault.db.models import EventLog, OperationHistory, Photo
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class MoveResult:
+    moved: bool
+    source: Path
+    destination: Optional[Path]
+    error: Optional[str] = None
 
 
 class FileOrganizer:
@@ -20,6 +28,7 @@ class FileOrganizer:
 
     def __init__(self, output_dir: Path) -> None:
         self.output_dir = output_dir
+        self._last_move_error: Optional[str] = None
 
     # ------------------------------------------------------------------
     # Core move
@@ -31,11 +40,18 @@ class FileOrganizer:
         dest_dir: Path,
     ) -> Optional[Path]:
         """Move *src* into *dest_dir*, handle filename collisions."""
+        self._last_move_error = None
         if not src.exists():
             logger.warning("move_file: source does not exist: %s", src)
+            self._last_move_error = "source_missing"
             return None
 
-        dest_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            dest_dir.mkdir(parents=True, exist_ok=True)
+        except Exception as exc:
+            self._last_move_error = str(exc)
+            logger.error("Failed to create destination %s: %s", dest_dir, exc)
+            return None
         dest = dest_dir / src.name
 
         # Resolve collision
@@ -51,8 +67,54 @@ class FileOrganizer:
             logger.debug("Moved %s → %s", src, dest)
             return dest
         except Exception as exc:
+            self._last_move_error = str(exc)
             logger.error("Failed to move %s → %s: %s", src, dest, exc)
             return None
+
+    def move_ingested_photo(
+        self,
+        session: Session,
+        photo: Photo,
+        destination_dir: Path,
+        batch_id: str | None = None,
+    ) -> MoveResult:
+        """Move an ingested photo, update its path, and append an audit event.
+
+        The caller owns the transaction boundary; this method intentionally does
+        not commit.  Any filesystem or database preparation failure leaves the
+        source path and ``Photo.file_path`` untouched.
+        """
+        source = Path(photo.file_path)
+        destination: Optional[Path] = None
+        try:
+            destination = self.move_file(source, destination_dir)
+            if destination is None:
+                return MoveResult(False, source, None, self._last_move_error)
+
+            old_path = photo.file_path
+            photo.file_path = str(destination)
+            session.add(EventLog(
+                event_type="photo_moved",
+                actor="system",
+                target_type="photo",
+                target_id=photo.photo_id,
+                before_state=json.dumps({"file_path": old_path}),
+                after_state=json.dumps({"file_path": str(destination)}),
+                trigger_reason=json.dumps({"reason": "scan_move"}),
+                batch_id=batch_id,
+            ))
+            return MoveResult(True, source, destination)
+        except Exception as exc:
+            # Best-effort rollback of a move if preparing the DB change failed.
+            if destination is not None and destination.exists() and not source.exists():
+                try:
+                    source.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.move(str(destination), str(source))
+                except Exception:
+                    logger.exception("Failed to restore source after move error")
+            photo.file_path = str(source)
+            session.rollback()
+            return MoveResult(False, source, None, str(exc))
 
     # ------------------------------------------------------------------
     # DB-aware move with history
@@ -65,31 +127,9 @@ class FileOrganizer:
         dest_dir: Path,
         max_history: int = 50,
     ) -> Optional[Path]:
-        """Move file, update Photo row, add OperationHistory."""
-        original_path = photo.current_path or photo.original_path
-        dest = self.move_file(Path(original_path), dest_dir)
-        if dest is None:
-            return None
-
-        # Update photo row
-        photo.current_path  = str(dest)
-        photo.processed_at  = datetime.utcnow()
-
-        # Record history
-        details = json.dumps({
-            "photo_id":       photo.id,
-            "original_path":  original_path,
-            "dest_path":      str(dest),
-        })
-        session.add(OperationHistory(
-            op_type="move_photo",
-            details=details,
-        ))
-        session.flush()
-
-        # Prune old history
-        self._prune_history(session, max_history)
-        return dest
+        """Backward-compatible wrapper around :meth:`move_ingested_photo`."""
+        result = self.move_ingested_photo(session, photo, dest_dir)
+        return result.destination if result.moved else None
 
     # ------------------------------------------------------------------
     # Undo
