@@ -111,6 +111,8 @@ message ProgressUpdate {
   string current_file = 5;
   bool finished = 6;
   string status_message = 7;
+  int32 ingested = 8;
+  int32 skipped = 9;
 }
 
 message ScanProgressResponse {

@@ -85,3 +85,9 @@ def test_stop_scan_signals_the_active_scan():
 
     assert response.success is True
     assert active_scan.is_set()
+
+
+def test_progress_update_exposes_ingested_and_skipped():
+    update = photomgmt_pb2.ProgressUpdate(ingested=2, skipped=3)
+    assert update.ingested == 2
+    assert update.skipped == 3
