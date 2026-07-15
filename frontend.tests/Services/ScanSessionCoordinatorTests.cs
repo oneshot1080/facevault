@@ -45,6 +45,28 @@ public class ScanSessionCoordinatorTests
     [Fact] public async Task StartAsync_UpdatesCurrentWithoutAnySubscriber() { var (grpc, updates) = CreateControlledGrpc(); var coordinator = new ScanSessionCoordinator(grpc, () => { }); var running = coordinator.StartAsync(@"C:\photos"); await updates.Writer.WriteAsync(new ProgressUpdate { Total=10, Processed=4, CurrentFile="four.jpg", StatusMessage="Ingesting file 4/10" }); await WaitUntilAsync(() => coordinator.Current.LatestProgress?.Processed == 4); coordinator.Current.IsRunning.Should().BeTrue(); coordinator.Current.Path.Should().Be(@"C:\photos"); coordinator.Current.LatestProgress!.CurrentFile.Should().Be("four.jpg"); updates.Writer.TryComplete(); await running; }
     [Fact] public async Task LateReader_SeesLatestSnapshot() { var (grpc, updates) = CreateControlledGrpc(); var coordinator = new ScanSessionCoordinator(grpc, () => { }); var running = coordinator.StartAsync(@"C:\photos"); await updates.Writer.WriteAsync(new ProgressUpdate { Total=8, Processed=3 }); await WaitUntilAsync(() => coordinator.Current.LatestProgress?.Processed == 3); coordinator.Current.LatestProgress!.Processed.Should().Be(3); updates.Writer.TryComplete(); await running; }
     [Fact] public async Task CancelAsync_SetsCancellingAndCallsBackendOnce() { var (grpc, updates) = CreateControlledGrpc(); var coordinator = new ScanSessionCoordinator(grpc, () => { }); var running = coordinator.StartAsync(@"C:\photos"); await coordinator.CancelAsync(); await grpc.Received(1).StopScanAsync(); coordinator.Current.IsCancelling.Should().BeTrue(); updates.Writer.TryComplete(); await running; }
+    [Fact]
+    public async Task ConcurrentCancelAsync_CallsBackendOnceAndAllCallersComplete()
+    {
+        var (grpc, updates) = CreateControlledGrpc();
+        var stop = new TaskCompletionSource<ActionResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
+        grpc.StopScanAsync().Returns(stop.Task);
+        var coordinator = new ScanSessionCoordinator(grpc, () => { });
+        var running = coordinator.StartAsync("x");
+
+        var first = coordinator.CancelAsync();
+        await WaitUntilAsync(() => coordinator.Current.IsCancelling);
+        var second = coordinator.CancelAsync();
+
+        await Task.Delay(50);
+        stop.SetResult(new ActionResponse { Success = true });
+        await Task.WhenAll(first, second);
+
+        await grpc.Received(1).StopScanAsync();
+        coordinator.Current.IsCancelling.Should().BeTrue();
+        updates.Writer.TryComplete();
+        await running;
+    }
     [Fact] public async Task ConcurrentStart_DoesNotOpenSecondStream() { var (grpc, updates) = CreateControlledGrpc(); var coordinator = new ScanSessionCoordinator(grpc, () => { }); var first = coordinator.StartAsync(@"C:\one"); await coordinator.StartAsync(@"C:\two"); grpc.Received(1).IngestPhotosAsync(Arg.Any<List<string>>()); coordinator.Current.Path.Should().Be(@"C:\one"); updates.Writer.TryComplete(); await first; }
     [Fact]
     public async Task StateChangedReentrantStart_DoesNotOpenSecondStream()
