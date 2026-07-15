@@ -44,3 +44,9 @@ GitNexus upstream impact was attempted for `ScanSessionCoordinator`, `CancelAsyn
 
 - RED: Added `CancelAsync_StaleFailureAfterStreamFinished_DoesNotRepublishRunningState`; focused coordinator tests failed with `Expected ... IsRunning false, but found True` when the delayed cancellation RPC failed after a streamed Finished update.
 - GREEN: `CancelAsync` now republishes cancellation failure only while `Current.IsRunning`; terminal stream snapshots remain authoritative. Focused tests passed: 11/11.
+
+### Review Fix (synchronized terminal publication)
+
+- RED: Added `TerminalSnapshot_WinsWhenStopFailureOverlapsPublication`, which holds the terminal state callback while a delayed failing stop RPC completes and asserts the terminal snapshot remains authoritative.
+- GREEN: `TryPublish` now serializes every `Current` transition under `_gate`, evaluates cancellation-failure guards against the same locked snapshot, and invokes `StateChanged` after releasing the lock. Focused coordinator tests passed: 12/12.
+- GitNexus impact for the coordinator methods returned UNKNOWN/0 because these C# symbols are absent from the current index; no HIGH/CRITICAL warning was reported.
