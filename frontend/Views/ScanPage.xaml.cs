@@ -31,6 +31,12 @@ namespace FaceVault.Views
 
         private void Session_StateChanged(object? sender, ScanSessionSnapshot snapshot)
         {
+            if (!ScanPageDispatchPolicy.ShouldEnqueue(DispatcherQueue.HasThreadAccess))
+            {
+                Render(snapshot);
+                return;
+            }
+
             _ = DispatcherQueue.TryEnqueue(() => Render(snapshot));
         }
 
