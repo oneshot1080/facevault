@@ -2,6 +2,27 @@
 __pycache__/
 *.py[cod]
 .pytest_cache/
+.vs/
+
+# Never publish local datasets, media, databases, runtime models, or secrets
+*.db
+*.sqlite
+*.sqlite3
+*.log
+*.pt
+*.onnx
+*.jpg
+*.jpeg
+*.png
+*.mp4
+*.mov
+*.avi
+*.mkv
+.env
+.env.*
+!.env.example
+*.pem
+*.key
 
 # .NET build output
 [Bb]in/

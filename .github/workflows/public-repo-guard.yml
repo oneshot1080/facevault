@@ -1,0 +1,15 @@
+name: Public repository guard
+
+on: [push, pull_request]
+
+jobs:
+  forbidden-files:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reject local artifacts and private material
+        run: |
+          ! git ls-files | grep -E '(^|/)(bin|obj|__pycache__|\.vs)/|\.(pyc|pyo|sqlite|sqlite3|db|log|pt|onnx|jpg|jpeg|png|mp4|mov|avi|mkv|pem|key)$'
+      - name: Reject common token formats
+        run: |
+          ! git grep -nE '(ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9]{20,}|-----BEGIN (RSA|OPENSSH|EC) PRIVATE KEY-----)' -- ':!*.lock'
