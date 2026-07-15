@@ -12,6 +12,7 @@ namespace FaceVault
     public partial class App : Application
     {
         public static Window? MainWindow { get; private set; }
+        public static IScanSessionCoordinator ScanSession { get; private set; } = null!;
         private Window? m_window;
         private Process? _backendProcess;
         private DispatcherQueueTimer? _heartbeatTimer;
@@ -52,6 +53,9 @@ namespace FaceVault
         protected override async void OnLaunched(LaunchActivatedEventArgs args)
         {
             await EnsureBackendReadyAsync();
+            ScanSession ??= ScanSessionRegistration.Create(
+                new GrpcService(),
+                AppDataChangeNotifier.PublishScanCompleted);
             m_window = new MainWindow();
             MainWindow = m_window;
             _appWindow = m_window.AppWindow;
