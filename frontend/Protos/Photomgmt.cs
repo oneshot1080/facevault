@@ -38,110 +38,110 @@ namespace FaceVault.Proto {
             "cmV2aWV3Eg8KB2FsbG93ZWQYASABKAgSFAoMcHJldmlld19qc29uGAIgASgJ",
             "Eg8KB21lc3NhZ2UYAyABKAkiTgoNSW5nZXN0UmVxdWVzdBINCgVwYXRocxgB",
             "IAMoCRIVCg1leGNsdWRlX3BhdGhzGAIgAygJEhcKD2ZvcmNlX3JlcHJvY2Vz",
-            "cxgDIAEoCCKRAQoOUHJvZ3Jlc3NVcGRhdGUSDQoFdG90YWwYASABKAUSEQoJ",
+            "cxgDIAEoCCK0AQoOUHJvZ3Jlc3NVcGRhdGUSDQoFdG90YWwYASABKAUSEQoJ",
             "cHJvY2Vzc2VkGAIgASgFEg0KBW1vdmVkGAMgASgFEg4KBmVycm9ycxgEIAEo",
             "BRIUCgxjdXJyZW50X2ZpbGUYBSABKAkSEAoIZmluaXNoZWQYBiABKAgSFgoO",
-            "c3RhdHVzX21lc3NhZ2UYByABKAkibgoUU2NhblByb2dyZXNzUmVzcG9uc2US",
-            "DwoHcnVubmluZxgBIAEoCBINCgV0b3RhbBgCIAEoBRIRCglwcm9jZXNzZWQY",
-            "AyABKAUSDQoFbW92ZWQYBCABKAUSFAoMY3VycmVudF9maWxlGAUgASgJIkcK",
-            "EUdldFN0YWdpbmdSZXF1ZXN0Eg0KBWxpbWl0GAEgASgFEg4KBm9mZnNldBgC",
-            "IAEoBRITCgtmaWx0ZXJfdHlwZRgDIAEoCSJWCgtTdGFnaW5nSXRlbRIKCgJp",
-            "ZBgBIAEoBRIRCglpdGVtX3R5cGUYAiABKAkSFAoMcGF5bG9hZF9qc29uGAMg",
-            "ASgJEhIKCmNyZWF0ZWRfYXQYBCABKAkiOQoOUmVzb2x2ZVJlcXVlc3QSEwoL",
-            "c3RhZ2luZ19pZHMYASADKAUSEgoKcmVzb2x1dGlvbhgCIAEoCSIzCgtQZXJz",
-            "b25zTGlzdBIkCgVpdGVtcxgBIAMoCzIVLmZhY2V2YXVsdC5QZXJzb25JdGVt",
-            "IucBCgpQZXJzb25JdGVtEgoKAmlkGAEgASgFEgwKBG5hbWUYAiABKAkSFAoM",
-            "c2FtcGxlX2NvdW50GAMgASgFEhoKEmF2ZXJhZ2Vfc2ltaWxhcml0eRgEIAEo",
-            "AhIYChBjdXN0b21fdGhyZXNob2xkGAUgASgBEhkKEWR5bmFtaWNfdGhyZXNo",
-            "b2xkGAYgASgBEh8KF2NsdXN0ZXJfdGhyZXNob2xkc19qc29uGAcgASgJEhMK",
-            "C3Bob3RvX3BhdGhzGAggAygJEiIKBWZhY2VzGAkgAygLMhMuZmFjZXZhdWx0",
-            "LkZhY2VJdGVtIm8KCEZhY2VJdGVtEg8KB2ZhY2VfaWQYASABKAUSEgoKcGhv",
-            "dG9fcGF0aBgCIAEoCRIOCgZiYm94X3gYAyABKAISDgoGYmJveF95GAQgASgC",
-            "Eg4KBmJib3hfdxgFIAEoAhIOCgZiYm94X2gYBiABKAIiPgoWVXBkYXRlVGhy",
-            "ZXNob2xkUmVxdWVzdBIRCglwZXJzb25faWQYASABKAUSEQoJdGhyZXNob2xk",
-            "GAIgASgCIlQKDE1lcmdlUmVxdWVzdBIYChBzb3VyY2VfcGVyc29uX2lkGAEg",
-            "ASgFEhgKEHRhcmdldF9wZXJzb25faWQYAiABKAUSEAoIYmF0Y2hfaWQYAyAB",
-            "KAkiNAoNUmVuYW1lUmVxdWVzdBIRCglwZXJzb25faWQYASABKAUSEAoIbmV3",
-            "X25hbWUYAiABKAkiQgoNRGVsZXRlUmVxdWVzdBIRCglwZXJzb25faWQYASAB",
-            "KAUSHgoWZGVsZXRlX3BoeXNpY2FsX3Bob3RvcxgCIAEoCCI4ChNDcmVhdGVQ",
-            "ZXJzb25SZXF1ZXN0EgwKBG5hbWUYASABKAkSEwoLc2FtcGxlX3BhdGgYAiAB",
-            "KAkiOgoQQWRkU2FtcGxlUmVxdWVzdBIRCglwZXJzb25faWQYASABKAUSEwoL",
-            "c2FtcGxlX3BhdGgYAiABKAkiRAoNR2V0TG9nUmVxdWVzdBINCgVsaW1pdBgB",
-            "IAEoBRIOCgZvZmZzZXQYAiABKAUSFAoMZmlsdGVyX2FjdG9yGAMgASgJItQB",
-            "Cg1FdmVudExvZ0VudHJ5EhAKCGV2ZW50X2lkGAEgASgFEhEKCXRpbWVzdGFt",
-            "cBgCIAEoCRISCgpldmVudF90eXBlGAMgASgJEg0KBWFjdG9yGAQgASgJEhMK",
-            "C3RhcmdldF90eXBlGAUgASgJEhEKCXRhcmdldF9pZBgGIAEoBRIUCgxiZWZv",
-            "cmVfc3RhdGUYByABKAkSEwoLYWZ0ZXJfc3RhdGUYCCABKAkSFgoOdHJpZ2dl",
-            "cl9yZWFzb24YCSABKAkSEAoIYmF0Y2hfaWQYCiABKAkiHwoLVW5kb1JlcXVl",
-            "c3QSEAoIZXZlbnRfaWQYASABKAUiJAoQVW5kb0JhdGNoUmVxdWVzdBIQCghi",
-            "YXRjaF9pZBgBIAEoCSK7AQoNRGFzaGJvYXJkRGF0YRIUCgx0b3RhbF9waG90",
-            "b3MYASABKAUSFgoOYWN0aXZlX3BlcnNvbnMYAiABKAUSGwoTc3RhZ2luZ19p",
-            "dGVtc19jb3VudBgDIAEoBRIWCg5jb3JydXB0X3Bob3RvcxgEIAEoBRIVCg1k",
-            "Yl9zaXplX2J5dGVzGAUgASgJEhsKE3JlY2VudF9sb2dzX3N1bW1hcnkYBiAD",
-            "KAkSEwoLbW92ZWRfdG9kYXkYByABKAUihgEKE0NvbmZpZ1VwZGF0ZVJlcXVl",
-            "c3QSPgoIc2V0dGluZ3MYASADKAsyLC5mYWNldmF1bHQuQ29uZmlnVXBkYXRl",
-            "UmVxdWVzdC5TZXR0aW5nc0VudHJ5Gi8KDVNldHRpbmdzRW50cnkSCwoDa2V5",
-            "GAEgASgJEg0KBXZhbHVlGAIgASgJOgI4ASJ8Cg5Db25maWdSZXNwb25zZRI5",
-            "CghzZXR0aW5ncxgBIAMoCzInLmZhY2V2YXVsdC5Db25maWdSZXNwb25zZS5T",
-            "ZXR0aW5nc0VudHJ5Gi8KDVNldHRpbmdzRW50cnkSCwoDa2V5GAEgASgJEg0K",
-            "BXZhbHVlGAIgASgJOgI4ASJDCg9Gb2xkZXJzUmVzcG9uc2USFwoPd2F0Y2hl",
-            "ZF9mb2xkZXJzGAEgAygJEhcKD2V4Y2x1ZGVfZm9sZGVycxgCIAMoCSJIChRG",
-            "b2xkZXJzVXBkYXRlUmVxdWVzdBIXCg93YXRjaGVkX2ZvbGRlcnMYASADKAkS",
-            "FwoPZXhjbHVkZV9mb2xkZXJzGAIgAygJImAKFEdwdUJlbmNobWFya1Jlc3Bv",
-            "bnNlEhMKC2RldmljZV9uYW1lGAEgASgJEh0KFWl0ZXJhdGlvbnNfcGVyX3Nl",
-            "Y29uZBgCIAEoARIUCgxiYWNrZW5kX3VzZWQYAyABKAkiagoVRWVyVGhyZXNo",
-            "b2xkc1Jlc3BvbnNlEhEKCWVlcl92YWx1ZRgBIAEoARIRCglmYXJfdmFsdWUY",
-            "AiABKAESEQoJZnJyX3ZhbHVlGAMgASgBEhgKEHRocmVzaG9sZF9wcmVzZXQY",
-            "BCABKAkygREKD1Bob3RvTWFuYWdlbWVudBJFCgxJbmdlc3RQaG90b3MSGC5m",
-            "YWNldmF1bHQuSW5nZXN0UmVxdWVzdBoZLmZhY2V2YXVsdC5Qcm9ncmVzc1Vw",
-            "ZGF0ZTABEkQKD0dldFNjYW5Qcm9ncmVzcxIQLmZhY2V2YXVsdC5FbXB0eRof",
-            "LmZhY2V2YXVsdC5TY2FuUHJvZ3Jlc3NSZXNwb25zZRI3CghTdG9wU2NhbhIQ",
-            "LmZhY2V2YXVsdC5FbXB0eRoZLmZhY2V2YXVsdC5BY3Rpb25SZXNwb25zZRJK",
-            "ChFUcmlnZ2VyUmVmaW5lbWVudBIYLmZhY2V2YXVsdC5SZWZpbmVSZXF1ZXN0",
-            "GhkuZmFjZXZhdWx0LlByb2dyZXNzVXBkYXRlMAESRwoLQXNzaWduRmFjZXMS",
-            "HS5mYWNldmF1bHQuQXNzaWduRmFjZXNSZXF1ZXN0GhkuZmFjZXZhdWx0LkFj",
-            "dGlvblJlc3BvbnNlElAKFEdldE9wZXJhdGlvblByb2dyZXNzEhsuZmFjZXZh",
-            "dWx0Lk9wZXJhdGlvblJlcXVlc3QaGS5mYWNldmF1bHQuUHJvZ3Jlc3NVcGRh",
-            "dGUwARJeChZQcmV2aWV3Q29tcG9zaXRlQWN0aW9uEiEuZmFjZXZhdWx0LkNv",
-            "bXBvc2l0ZUFjdGlvblJlcXVlc3QaIS5mYWNldmF1bHQuQ29tcG9zaXRlQWN0",
-            "aW9uUHJldmlldxJUChRBcHBseUNvbXBvc2l0ZUFjdGlvbhIhLmZhY2V2YXVs",
-            "dC5Db21wb3NpdGVBY3Rpb25SZXF1ZXN0GhkuZmFjZXZhdWx0LkFjdGlvblJl",
-            "c3BvbnNlEkkKD0dldFN0YWdpbmdJdGVtcxIcLmZhY2V2YXVsdC5HZXRTdGFn",
-            "aW5nUmVxdWVzdBoWLmZhY2V2YXVsdC5TdGFnaW5nSXRlbTABEksKE1Jlc29s",
-            "dmVTdGFnaW5nSXRlbXMSGS5mYWNldmF1bHQuUmVzb2x2ZVJlcXVlc3QaGS5m",
-            "YWNldmF1bHQuQWN0aW9uUmVzcG9uc2USNgoKR2V0UGVyc29ucxIQLmZhY2V2",
-            "YXVsdC5FbXB0eRoWLmZhY2V2YXVsdC5QZXJzb25zTGlzdBJVChVVcGRhdGVQ",
-            "ZXJzb25UaHJlc2hvbGQSIS5mYWNldmF1bHQuVXBkYXRlVGhyZXNob2xkUmVx",
-            "dWVzdBoZLmZhY2V2YXVsdC5BY3Rpb25SZXNwb25zZRJCCgxNZXJnZVBlcnNv",
-            "bnMSFy5mYWNldmF1bHQuTWVyZ2VSZXF1ZXN0GhkuZmFjZXZhdWx0LkFjdGlv",
-            "blJlc3BvbnNlEkMKDFJlbmFtZVBlcnNvbhIYLmZhY2V2YXVsdC5SZW5hbWVS",
-            "ZXF1ZXN0GhkuZmFjZXZhdWx0LkFjdGlvblJlc3BvbnNlEkMKDERlbGV0ZVBl",
-            "cnNvbhIYLmZhY2V2YXVsdC5EZWxldGVSZXF1ZXN0GhkuZmFjZXZhdWx0LkFj",
-            "dGlvblJlc3BvbnNlEkkKDENyZWF0ZVBlcnNvbhIeLmZhY2V2YXVsdC5DcmVh",
-            "dGVQZXJzb25SZXF1ZXN0GhkuZmFjZXZhdWx0LkFjdGlvblJlc3BvbnNlEkMK",
-            "CUFkZFNhbXBsZRIbLmZhY2V2YXVsdC5BZGRTYW1wbGVSZXF1ZXN0GhkuZmFj",
-            "ZXZhdWx0LkFjdGlvblJlc3BvbnNlEkMKC0dldEV2ZW50TG9nEhguZmFjZXZh",
-            "dWx0LkdldExvZ1JlcXVlc3QaGC5mYWNldmF1bHQuRXZlbnRMb2dFbnRyeTAB",
-            "EjkKBFVuZG8SFi5mYWNldmF1bHQuVW5kb1JlcXVlc3QaGS5mYWNldmF1bHQu",
-            "QWN0aW9uUmVzcG9uc2USQwoJVW5kb0JhdGNoEhsuZmFjZXZhdWx0LlVuZG9C",
-            "YXRjaFJlcXVlc3QaGS5mYWNldmF1bHQuQWN0aW9uUmVzcG9uc2USOgoMR2V0",
-            "RGFzaGJvYXJkEhAuZmFjZXZhdWx0LkVtcHR5GhguZmFjZXZhdWx0LkRhc2hi",
-            "b2FyZERhdGESSQoMVXBkYXRlQ29uZmlnEh4uZmFjZXZhdWx0LkNvbmZpZ1Vw",
-            "ZGF0ZVJlcXVlc3QaGS5mYWNldmF1bHQuQ29uZmlnUmVzcG9uc2USOAoJR2V0",
-            "Q29uZmlnEhAuZmFjZXZhdWx0LkVtcHR5GhkuZmFjZXZhdWx0LkNvbmZpZ1Jl",
-            "c3BvbnNlEjwKDVJlc2V0RGF0YWJhc2USEC5mYWNldmF1bHQuRW1wdHkaGS5m",
-            "YWNldmF1bHQuQWN0aW9uUmVzcG9uc2USKQoEUGluZxIQLmZhY2V2YXVsdC5F",
-            "bXB0eRoPLmZhY2V2YXVsdC5Qb25nEjcKCFNodXRkb3duEhAuZmFjZXZhdWx0",
-            "LkVtcHR5GhkuZmFjZXZhdWx0LkFjdGlvblJlc3BvbnNlEjoKCkdldEZvbGRl",
-            "cnMSEC5mYWNldmF1bHQuRW1wdHkaGi5mYWNldmF1bHQuRm9sZGVyc1Jlc3Bv",
-            "bnNlEksKDVVwZGF0ZUZvbGRlcnMSHy5mYWNldmF1bHQuRm9sZGVyc1VwZGF0",
-            "ZVJlcXVlc3QaGS5mYWNldmF1bHQuQWN0aW9uUmVzcG9uc2USRAoPUnVuR3B1",
-            "QmVuY2htYXJrEhAuZmFjZXZhdWx0LkVtcHR5Gh8uZmFjZXZhdWx0LkdwdUJl",
-            "bmNobWFya1Jlc3BvbnNlEkcKGExhdW5jaDNEU3BoZXJlVmlzdWFsaXplchIQ",
-            "LmZhY2V2YXVsdC5FbXB0eRoZLmZhY2V2YXVsdC5BY3Rpb25SZXNwb25zZRJG",
-            "ChBHZXRFZXJUaHJlc2hvbGRzEhAuZmFjZXZhdWx0LkVtcHR5GiAuZmFjZXZh",
-            "dWx0LkVlclRocmVzaG9sZHNSZXNwb25zZUISqgIPRmFjZVZhdWx0LlByb3Rv",
-            "YgZwcm90bzM="));
+            "c3RhdHVzX21lc3NhZ2UYByABKAkSEAoIaW5nZXN0ZWQYCCABKAUSDwoHc2tp",
+            "cHBlZBgJIAEoBSJuChRTY2FuUHJvZ3Jlc3NSZXNwb25zZRIPCgdydW5uaW5n",
+            "GAEgASgIEg0KBXRvdGFsGAIgASgFEhEKCXByb2Nlc3NlZBgDIAEoBRINCgVt",
+            "b3ZlZBgEIAEoBRIUCgxjdXJyZW50X2ZpbGUYBSABKAkiRwoRR2V0U3RhZ2lu",
+            "Z1JlcXVlc3QSDQoFbGltaXQYASABKAUSDgoGb2Zmc2V0GAIgASgFEhMKC2Zp",
+            "bHRlcl90eXBlGAMgASgJIlYKC1N0YWdpbmdJdGVtEgoKAmlkGAEgASgFEhEK",
+            "CWl0ZW1fdHlwZRgCIAEoCRIUCgxwYXlsb2FkX2pzb24YAyABKAkSEgoKY3Jl",
+            "YXRlZF9hdBgEIAEoCSI5Cg5SZXNvbHZlUmVxdWVzdBITCgtzdGFnaW5nX2lk",
+            "cxgBIAMoBRISCgpyZXNvbHV0aW9uGAIgASgJIjMKC1BlcnNvbnNMaXN0EiQK",
+            "BWl0ZW1zGAEgAygLMhUuZmFjZXZhdWx0LlBlcnNvbkl0ZW0i5wEKClBlcnNv",
+            "bkl0ZW0SCgoCaWQYASABKAUSDAoEbmFtZRgCIAEoCRIUCgxzYW1wbGVfY291",
+            "bnQYAyABKAUSGgoSYXZlcmFnZV9zaW1pbGFyaXR5GAQgASgCEhgKEGN1c3Rv",
+            "bV90aHJlc2hvbGQYBSABKAESGQoRZHluYW1pY190aHJlc2hvbGQYBiABKAES",
+            "HwoXY2x1c3Rlcl90aHJlc2hvbGRzX2pzb24YByABKAkSEwoLcGhvdG9fcGF0",
+            "aHMYCCADKAkSIgoFZmFjZXMYCSADKAsyEy5mYWNldmF1bHQuRmFjZUl0ZW0i",
+            "bwoIRmFjZUl0ZW0SDwoHZmFjZV9pZBgBIAEoBRISCgpwaG90b19wYXRoGAIg",
+            "ASgJEg4KBmJib3hfeBgDIAEoAhIOCgZiYm94X3kYBCABKAISDgoGYmJveF93",
+            "GAUgASgCEg4KBmJib3hfaBgGIAEoAiI+ChZVcGRhdGVUaHJlc2hvbGRSZXF1",
+            "ZXN0EhEKCXBlcnNvbl9pZBgBIAEoBRIRCgl0aHJlc2hvbGQYAiABKAIiVAoM",
+            "TWVyZ2VSZXF1ZXN0EhgKEHNvdXJjZV9wZXJzb25faWQYASABKAUSGAoQdGFy",
+            "Z2V0X3BlcnNvbl9pZBgCIAEoBRIQCghiYXRjaF9pZBgDIAEoCSI0Cg1SZW5h",
+            "bWVSZXF1ZXN0EhEKCXBlcnNvbl9pZBgBIAEoBRIQCghuZXdfbmFtZRgCIAEo",
+            "CSJCCg1EZWxldGVSZXF1ZXN0EhEKCXBlcnNvbl9pZBgBIAEoBRIeChZkZWxl",
+            "dGVfcGh5c2ljYWxfcGhvdG9zGAIgASgIIjgKE0NyZWF0ZVBlcnNvblJlcXVl",
+            "c3QSDAoEbmFtZRgBIAEoCRITCgtzYW1wbGVfcGF0aBgCIAEoCSI6ChBBZGRT",
+            "YW1wbGVSZXF1ZXN0EhEKCXBlcnNvbl9pZBgBIAEoBRITCgtzYW1wbGVfcGF0",
+            "aBgCIAEoCSJECg1HZXRMb2dSZXF1ZXN0Eg0KBWxpbWl0GAEgASgFEg4KBm9m",
+            "ZnNldBgCIAEoBRIUCgxmaWx0ZXJfYWN0b3IYAyABKAki1AEKDUV2ZW50TG9n",
+            "RW50cnkSEAoIZXZlbnRfaWQYASABKAUSEQoJdGltZXN0YW1wGAIgASgJEhIK",
+            "CmV2ZW50X3R5cGUYAyABKAkSDQoFYWN0b3IYBCABKAkSEwoLdGFyZ2V0X3R5",
+            "cGUYBSABKAkSEQoJdGFyZ2V0X2lkGAYgASgFEhQKDGJlZm9yZV9zdGF0ZRgH",
+            "IAEoCRITCgthZnRlcl9zdGF0ZRgIIAEoCRIWCg50cmlnZ2VyX3JlYXNvbhgJ",
+            "IAEoCRIQCghiYXRjaF9pZBgKIAEoCSIfCgtVbmRvUmVxdWVzdBIQCghldmVu",
+            "dF9pZBgBIAEoBSIkChBVbmRvQmF0Y2hSZXF1ZXN0EhAKCGJhdGNoX2lkGAEg",
+            "ASgJIrsBCg1EYXNoYm9hcmREYXRhEhQKDHRvdGFsX3Bob3RvcxgBIAEoBRIW",
+            "Cg5hY3RpdmVfcGVyc29ucxgCIAEoBRIbChNzdGFnaW5nX2l0ZW1zX2NvdW50",
+            "GAMgASgFEhYKDmNvcnJ1cHRfcGhvdG9zGAQgASgFEhUKDWRiX3NpemVfYnl0",
+            "ZXMYBSABKAkSGwoTcmVjZW50X2xvZ3Nfc3VtbWFyeRgGIAMoCRITCgttb3Zl",
+            "ZF90b2RheRgHIAEoBSKGAQoTQ29uZmlnVXBkYXRlUmVxdWVzdBI+CghzZXR0",
+            "aW5ncxgBIAMoCzIsLmZhY2V2YXVsdC5Db25maWdVcGRhdGVSZXF1ZXN0LlNl",
+            "dHRpbmdzRW50cnkaLwoNU2V0dGluZ3NFbnRyeRILCgNrZXkYASABKAkSDQoF",
+            "dmFsdWUYAiABKAk6AjgBInwKDkNvbmZpZ1Jlc3BvbnNlEjkKCHNldHRpbmdz",
+            "GAEgAygLMicuZmFjZXZhdWx0LkNvbmZpZ1Jlc3BvbnNlLlNldHRpbmdzRW50",
+            "cnkaLwoNU2V0dGluZ3NFbnRyeRILCgNrZXkYASABKAkSDQoFdmFsdWUYAiAB",
+            "KAk6AjgBIkMKD0ZvbGRlcnNSZXNwb25zZRIXCg93YXRjaGVkX2ZvbGRlcnMY",
+            "ASADKAkSFwoPZXhjbHVkZV9mb2xkZXJzGAIgAygJIkgKFEZvbGRlcnNVcGRh",
+            "dGVSZXF1ZXN0EhcKD3dhdGNoZWRfZm9sZGVycxgBIAMoCRIXCg9leGNsdWRl",
+            "X2ZvbGRlcnMYAiADKAkiYAoUR3B1QmVuY2htYXJrUmVzcG9uc2USEwoLZGV2",
+            "aWNlX25hbWUYASABKAkSHQoVaXRlcmF0aW9uc19wZXJfc2Vjb25kGAIgASgB",
+            "EhQKDGJhY2tlbmRfdXNlZBgDIAEoCSJqChVFZXJUaHJlc2hvbGRzUmVzcG9u",
+            "c2USEQoJZWVyX3ZhbHVlGAEgASgBEhEKCWZhcl92YWx1ZRgCIAEoARIRCglm",
+            "cnJfdmFsdWUYAyABKAESGAoQdGhyZXNob2xkX3ByZXNldBgEIAEoCTKBEQoP",
+            "UGhvdG9NYW5hZ2VtZW50EkUKDEluZ2VzdFBob3RvcxIYLmZhY2V2YXVsdC5J",
+            "bmdlc3RSZXF1ZXN0GhkuZmFjZXZhdWx0LlByb2dyZXNzVXBkYXRlMAESRAoP",
+            "R2V0U2NhblByb2dyZXNzEhAuZmFjZXZhdWx0LkVtcHR5Gh8uZmFjZXZhdWx0",
+            "LlNjYW5Qcm9ncmVzc1Jlc3BvbnNlEjcKCFN0b3BTY2FuEhAuZmFjZXZhdWx0",
+            "LkVtcHR5GhkuZmFjZXZhdWx0LkFjdGlvblJlc3BvbnNlEkoKEVRyaWdnZXJS",
+            "ZWZpbmVtZW50EhguZmFjZXZhdWx0LlJlZmluZVJlcXVlc3QaGS5mYWNldmF1",
+            "bHQuUHJvZ3Jlc3NVcGRhdGUwARJHCgtBc3NpZ25GYWNlcxIdLmZhY2V2YXVs",
+            "dC5Bc3NpZ25GYWNlc1JlcXVlc3QaGS5mYWNldmF1bHQuQWN0aW9uUmVzcG9u",
+            "c2USUAoUR2V0T3BlcmF0aW9uUHJvZ3Jlc3MSGy5mYWNldmF1bHQuT3BlcmF0",
+            "aW9uUmVxdWVzdBoZLmZhY2V2YXVsdC5Qcm9ncmVzc1VwZGF0ZTABEl4KFlBy",
+            "ZXZpZXdDb21wb3NpdGVBY3Rpb24SIS5mYWNldmF1bHQuQ29tcG9zaXRlQWN0",
+            "aW9uUmVxdWVzdBohLmZhY2V2YXVsdC5Db21wb3NpdGVBY3Rpb25QcmV2aWV3",
+            "ElQKFEFwcGx5Q29tcG9zaXRlQWN0aW9uEiEuZmFjZXZhdWx0LkNvbXBvc2l0",
+            "ZUFjdGlvblJlcXVlc3QaGS5mYWNldmF1bHQuQWN0aW9uUmVzcG9uc2USSQoP",
+            "R2V0U3RhZ2luZ0l0ZW1zEhwuZmFjZXZhdWx0LkdldFN0YWdpbmdSZXF1ZXN0",
+            "GhYuZmFjZXZhdWx0LlN0YWdpbmdJdGVtMAESSwoTUmVzb2x2ZVN0YWdpbmdJ",
+            "dGVtcxIZLmZhY2V2YXVsdC5SZXNvbHZlUmVxdWVzdBoZLmZhY2V2YXVsdC5B",
+            "Y3Rpb25SZXNwb25zZRI2CgpHZXRQZXJzb25zEhAuZmFjZXZhdWx0LkVtcHR5",
+            "GhYuZmFjZXZhdWx0LlBlcnNvbnNMaXN0ElUKFVVwZGF0ZVBlcnNvblRocmVz",
+            "aG9sZBIhLmZhY2V2YXVsdC5VcGRhdGVUaHJlc2hvbGRSZXF1ZXN0GhkuZmFj",
+            "ZXZhdWx0LkFjdGlvblJlc3BvbnNlEkIKDE1lcmdlUGVyc29ucxIXLmZhY2V2",
+            "YXVsdC5NZXJnZVJlcXVlc3QaGS5mYWNldmF1bHQuQWN0aW9uUmVzcG9uc2US",
+            "QwoMUmVuYW1lUGVyc29uEhguZmFjZXZhdWx0LlJlbmFtZVJlcXVlc3QaGS5m",
+            "YWNldmF1bHQuQWN0aW9uUmVzcG9uc2USQwoMRGVsZXRlUGVyc29uEhguZmFj",
+            "ZXZhdWx0LkRlbGV0ZVJlcXVlc3QaGS5mYWNldmF1bHQuQWN0aW9uUmVzcG9u",
+            "c2USSQoMQ3JlYXRlUGVyc29uEh4uZmFjZXZhdWx0LkNyZWF0ZVBlcnNvblJl",
+            "cXVlc3QaGS5mYWNldmF1bHQuQWN0aW9uUmVzcG9uc2USQwoJQWRkU2FtcGxl",
+            "EhsuZmFjZXZhdWx0LkFkZFNhbXBsZVJlcXVlc3QaGS5mYWNldmF1bHQuQWN0",
+            "aW9uUmVzcG9uc2USQwoLR2V0RXZlbnRMb2cSGC5mYWNldmF1bHQuR2V0TG9n",
+            "UmVxdWVzdBoYLmZhY2V2YXVsdC5FdmVudExvZ0VudHJ5MAESOQoEVW5kbxIW",
+            "LmZhY2V2YXVsdC5VbmRvUmVxdWVzdBoZLmZhY2V2YXVsdC5BY3Rpb25SZXNw",
+            "b25zZRJDCglVbmRvQmF0Y2gSGy5mYWNldmF1bHQuVW5kb0JhdGNoUmVxdWVz",
+            "dBoZLmZhY2V2YXVsdC5BY3Rpb25SZXNwb25zZRI6CgxHZXREYXNoYm9hcmQS",
+            "EC5mYWNldmF1bHQuRW1wdHkaGC5mYWNldmF1bHQuRGFzaGJvYXJkRGF0YRJJ",
+            "CgxVcGRhdGVDb25maWcSHi5mYWNldmF1bHQuQ29uZmlnVXBkYXRlUmVxdWVz",
+            "dBoZLmZhY2V2YXVsdC5Db25maWdSZXNwb25zZRI4CglHZXRDb25maWcSEC5m",
+            "YWNldmF1bHQuRW1wdHkaGS5mYWNldmF1bHQuQ29uZmlnUmVzcG9uc2USPAoN",
+            "UmVzZXREYXRhYmFzZRIQLmZhY2V2YXVsdC5FbXB0eRoZLmZhY2V2YXVsdC5B",
+            "Y3Rpb25SZXNwb25zZRIpCgRQaW5nEhAuZmFjZXZhdWx0LkVtcHR5Gg8uZmFj",
+            "ZXZhdWx0LlBvbmcSNwoIU2h1dGRvd24SEC5mYWNldmF1bHQuRW1wdHkaGS5m",
+            "YWNldmF1bHQuQWN0aW9uUmVzcG9uc2USOgoKR2V0Rm9sZGVycxIQLmZhY2V2",
+            "YXVsdC5FbXB0eRoaLmZhY2V2YXVsdC5Gb2xkZXJzUmVzcG9uc2USSwoNVXBk",
+            "YXRlRm9sZGVycxIfLmZhY2V2YXVsdC5Gb2xkZXJzVXBkYXRlUmVxdWVzdBoZ",
+            "LmZhY2V2YXVsdC5BY3Rpb25SZXNwb25zZRJECg9SdW5HcHVCZW5jaG1hcmsS",
+            "EC5mYWNldmF1bHQuRW1wdHkaHy5mYWNldmF1bHQuR3B1QmVuY2htYXJrUmVz",
+            "cG9uc2USRwoYTGF1bmNoM0RTcGhlcmVWaXN1YWxpemVyEhAuZmFjZXZhdWx0",
+            "LkVtcHR5GhkuZmFjZXZhdWx0LkFjdGlvblJlc3BvbnNlEkYKEEdldEVlclRo",
+            "cmVzaG9sZHMSEC5mYWNldmF1bHQuRW1wdHkaIC5mYWNldmF1bHQuRWVyVGhy",
+            "ZXNob2xkc1Jlc3BvbnNlQhKqAg9GYWNlVmF1bHQuUHJvdG9iBnByb3RvMw=="));
       descriptor = pbr::FileDescriptor.FromGeneratedCode(descriptorData,
           new pbr::FileDescriptor[] { },
           new pbr::GeneratedClrTypeInfo(null, null, new pbr::GeneratedClrTypeInfo[] {
@@ -154,7 +154,7 @@ namespace FaceVault.Proto {
             new pbr::GeneratedClrTypeInfo(typeof(global::FaceVault.Proto.CompositeActionRequest), global::FaceVault.Proto.CompositeActionRequest.Parser, new[]{ "ActionType", "TargetIds", "SourcePersonId", "TargetPersonId", "RequestId" }, null, null, null, null),
             new pbr::GeneratedClrTypeInfo(typeof(global::FaceVault.Proto.CompositeActionPreview), global::FaceVault.Proto.CompositeActionPreview.Parser, new[]{ "Allowed", "PreviewJson", "Message" }, null, null, null, null),
             new pbr::GeneratedClrTypeInfo(typeof(global::FaceVault.Proto.IngestRequest), global::FaceVault.Proto.IngestRequest.Parser, new[]{ "Paths", "ExcludePaths", "ForceReprocess" }, null, null, null, null),
-            new pbr::GeneratedClrTypeInfo(typeof(global::FaceVault.Proto.ProgressUpdate), global::FaceVault.Proto.ProgressUpdate.Parser, new[]{ "Total", "Processed", "Moved", "Errors", "CurrentFile", "Finished", "StatusMessage" }, null, null, null, null),
+            new pbr::GeneratedClrTypeInfo(typeof(global::FaceVault.Proto.ProgressUpdate), global::FaceVault.Proto.ProgressUpdate.Parser, new[]{ "Total", "Processed", "Moved", "Errors", "CurrentFile", "Finished", "StatusMessage", "Ingested", "Skipped" }, null, null, null, null),
             new pbr::GeneratedClrTypeInfo(typeof(global::FaceVault.Proto.ScanProgressResponse), global::FaceVault.Proto.ScanProgressResponse.Parser, new[]{ "Running", "Total", "Processed", "Moved", "CurrentFile" }, null, null, null, null),
             new pbr::GeneratedClrTypeInfo(typeof(global::FaceVault.Proto.GetStagingRequest), global::FaceVault.Proto.GetStagingRequest.Parser, new[]{ "Limit", "Offset", "FilterType" }, null, null, null, null),
             new pbr::GeneratedClrTypeInfo(typeof(global::FaceVault.Proto.StagingItem), global::FaceVault.Proto.StagingItem.Parser, new[]{ "Id", "ItemType", "PayloadJson", "CreatedAt" }, null, null, null, null),
@@ -2450,6 +2450,8 @@ namespace FaceVault.Proto {
       currentFile_ = other.currentFile_;
       finished_ = other.finished_;
       statusMessage_ = other.statusMessage_;
+      ingested_ = other.ingested_;
+      skipped_ = other.skipped_;
       _unknownFields = pb::UnknownFieldSet.Clone(other._unknownFields);
     }
 
@@ -2543,6 +2545,30 @@ namespace FaceVault.Proto {
       }
     }
 
+    /// <summary>Field number for the "ingested" field.</summary>
+    public const int IngestedFieldNumber = 8;
+    private int ingested_;
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public int Ingested {
+      get { return ingested_; }
+      set {
+        ingested_ = value;
+      }
+    }
+
+    /// <summary>Field number for the "skipped" field.</summary>
+    public const int SkippedFieldNumber = 9;
+    private int skipped_;
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public int Skipped {
+      get { return skipped_; }
+      set {
+        skipped_ = value;
+      }
+    }
+
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public override bool Equals(object other) {
@@ -2565,6 +2591,8 @@ namespace FaceVault.Proto {
       if (CurrentFile != other.CurrentFile) return false;
       if (Finished != other.Finished) return false;
       if (StatusMessage != other.StatusMessage) return false;
+      if (Ingested != other.Ingested) return false;
+      if (Skipped != other.Skipped) return false;
       return Equals(_unknownFields, other._unknownFields);
     }
 
@@ -2579,6 +2607,8 @@ namespace FaceVault.Proto {
       if (CurrentFile.Length != 0) hash ^= CurrentFile.GetHashCode();
       if (Finished != false) hash ^= Finished.GetHashCode();
       if (StatusMessage.Length != 0) hash ^= StatusMessage.GetHashCode();
+      if (Ingested != 0) hash ^= Ingested.GetHashCode();
+      if (Skipped != 0) hash ^= Skipped.GetHashCode();
       if (_unknownFields != null) {
         hash ^= _unknownFields.GetHashCode();
       }
@@ -2625,6 +2655,14 @@ namespace FaceVault.Proto {
         output.WriteRawTag(58);
         output.WriteString(StatusMessage);
       }
+      if (Ingested != 0) {
+        output.WriteRawTag(64);
+        output.WriteInt32(Ingested);
+      }
+      if (Skipped != 0) {
+        output.WriteRawTag(72);
+        output.WriteInt32(Skipped);
+      }
       if (_unknownFields != null) {
         _unknownFields.WriteTo(output);
       }
@@ -2663,6 +2701,14 @@ namespace FaceVault.Proto {
         output.WriteRawTag(58);
         output.WriteString(StatusMessage);
       }
+      if (Ingested != 0) {
+        output.WriteRawTag(64);
+        output.WriteInt32(Ingested);
+      }
+      if (Skipped != 0) {
+        output.WriteRawTag(72);
+        output.WriteInt32(Skipped);
+      }
       if (_unknownFields != null) {
         _unknownFields.WriteTo(ref output);
       }
@@ -2693,6 +2739,12 @@ namespace FaceVault.Proto {
       }
       if (StatusMessage.Length != 0) {
         size += 1 + pb::CodedOutputStream.ComputeStringSize(StatusMessage);
+      }
+      if (Ingested != 0) {
+        size += 1 + pb::CodedOutputStream.ComputeInt32Size(Ingested);
+      }
+      if (Skipped != 0) {
+        size += 1 + pb::CodedOutputStream.ComputeInt32Size(Skipped);
       }
       if (_unknownFields != null) {
         size += _unknownFields.CalculateSize();
@@ -2726,6 +2778,12 @@ namespace FaceVault.Proto {
       }
       if (other.StatusMessage.Length != 0) {
         StatusMessage = other.StatusMessage;
+      }
+      if (other.Ingested != 0) {
+        Ingested = other.Ingested;
+      }
+      if (other.Skipped != 0) {
+        Skipped = other.Skipped;
       }
       _unknownFields = pb::UnknownFieldSet.MergeFrom(_unknownFields, other._unknownFields);
     }
@@ -2774,6 +2832,14 @@ namespace FaceVault.Proto {
             StatusMessage = input.ReadString();
             break;
           }
+          case 64: {
+            Ingested = input.ReadInt32();
+            break;
+          }
+          case 72: {
+            Skipped = input.ReadInt32();
+            break;
+          }
         }
       }
     #endif
@@ -2819,6 +2885,14 @@ namespace FaceVault.Proto {
           }
           case 58: {
             StatusMessage = input.ReadString();
+            break;
+          }
+          case 64: {
+            Ingested = input.ReadInt32();
+            break;
+          }
+          case 72: {
+            Skipped = input.ReadInt32();
             break;
           }
         }
