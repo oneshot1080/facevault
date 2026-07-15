@@ -18,7 +18,7 @@ from facevault.service import photomgmt_pb2
 from facevault.service import photomgmt_pb2_grpc
 from facevault.db.database import get_session
 from facevault.db.models import Person, Photo
-from facevault.config import Config, VIDEO_EXTENSIONS
+from facevault.config import Config, IMAGE_EXTENSIONS, VIDEO_EXTENSIONS
 from facevault.service.inference_engine_cache import InferenceEngineCache
 
 logger = logging.getLogger(__name__)
@@ -60,7 +60,7 @@ def _iter_scan_files(
         if is_excluded(path, exclude_paths):
             continue
         if path.is_file():
-            if path.suffix.lower() in {".png", ".jpg", ".jpeg"} | VIDEO_EXTENSIONS:
+            if path.suffix.lower() in IMAGE_EXTENSIONS | VIDEO_EXTENSIONS:
                 yield path
             continue
         if not path.is_dir():
@@ -79,7 +79,7 @@ def _iter_scan_files(
             for filename in sorted(files):
                 file_path = root_path / filename
                 if (
-                    file_path.suffix.lower() in {".png", ".jpg", ".jpeg"} | VIDEO_EXTENSIONS
+                    file_path.suffix.lower() in IMAGE_EXTENSIONS | VIDEO_EXTENSIONS
                     and not is_excluded(file_path, exclude_paths)
                 ):
                     yield file_path
@@ -995,8 +995,9 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
     def IngestPhotos(self, request, context):
         from facevault.core.uow import UnitOfWork
         from facevault.db.database import get_session
-        from facevault.core.ingestion_service import IngestionService
-        import os
+        from facevault.core.ingestion_service import IngestionService, IngestDisposition
+        from facevault.engine.organizer import FileOrganizer
+        import uuid
         
         # 1. Collect all files from provided paths
         session = get_session()
@@ -1007,6 +1008,7 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
             gpu_backend = cfg.gpu_backend
             gpu_device_id = cfg.gpu_device_id
             scan_depth = _parse_scan_depth(cfg.get("scan_depth"))
+            output_dir = cfg.output_dir
         finally:
             session.close()
         with self._scan_lock:
@@ -1049,29 +1051,95 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
             uow = UnitOfWork(session_factory)
             face_engine, yolo_engine = self._get_engines(gpu_backend, gpu_device_id)
             svc = IngestionService(uow, face_engine=face_engine, yolo_engine=yolo_engine)
-            processed = moved = errors = 0
+            organizer = FileOrganizer(output_dir)
+            batch_id = uuid.uuid4().hex
+            processed = ingested = skipped = moved = errors = 0
             for file_path in files_to_ingest:
                 if cancel_event.is_set():
                     yield photomgmt_pb2.ProgressUpdate(
-                        total=total, processed=processed, moved=moved, errors=errors,
+                        total=total, processed=processed, ingested=ingested,
+                        skipped=skipped, moved=moved, errors=errors,
                         finished=True, status_message="Scan cancelled.",
                     )
                     return
                 try:
-                    photo = svc.ingest_file(str(file_path))
-                    processed += 1
-                    if photo and photo.status == "active":
-                        moved += 1
-                    elif photo and photo.status == "corrupt":
+                    result = svc.ingest_file(str(file_path), batch_id=batch_id)
+                    if result.disposition is IngestDisposition.SKIPPED:
+                        skipped += 1
+                    elif result.disposition is IngestDisposition.CORRUPT:
                         errors += 1
+                    elif result.disposition is IngestDisposition.INGESTED:
+                        ingested += 1
+                        # Ingestion commits in its own UoW. Re-load the row in
+                        # this transaction before moving it on disk.
+                        if result.photo is not None and result.photo.status == "active":
+                            move_session = get_session()
+                            try:
+                                from facevault.db.models import Photo
+                                photo = move_session.get(Photo, result.photo.photo_id)
+                                if photo is None:
+                                    raise ValueError("Ingested photo row is unavailable")
+                                move_result = organizer.move_ingested_photo(
+                                    move_session, photo, output_dir, batch_id=batch_id
+                                )
+                                if not move_result.moved:
+                                    move_session.rollback()
+                                    errors += 1
+                                else:
+                                    try:
+                                        move_session.commit()
+                                    except Exception:
+                                        # The filesystem move happened before the DB commit.  If the
+                                        # commit fails, put the file back so the DB path remains valid.
+                                        try:
+                                            move_session.rollback()
+                                        except Exception:
+                                            logger.exception("Failed to rollback move transaction for %s", file_path)
+                                        photo.file_path = str(move_result.source)
+                                        if move_result.destination is not None and move_result.destination.exists():
+                                            try:
+                                                move_result.source.parent.mkdir(parents=True, exist_ok=True)
+                                                if not move_result.source.exists():
+                                                    shutil.move(str(move_result.destination), str(move_result.source))
+                                                else:
+                                                    logger.error(
+                                                        "Unable to restore %s after commit failure; source exists",
+                                                        move_result.source,
+                                                    )
+                                            except Exception:
+                                                logger.exception(
+                                                    "Failed to restore %s after commit failure",
+                                                    move_result.source,
+                                                )
+                                        errors += 1
+                                        logger.error("Failed to commit move for %s", file_path)
+                                    else:
+                                        moved += 1
+                            except Exception as exc:
+                                move_session.rollback()
+                                errors += 1
+                                logger.error("Error moving %s: %s", file_path, exc)
+                            finally:
+                                move_session.close()
                 except Exception as e:
                     errors += 1
                     logger.error("Error ingesting %s: %s", file_path, e)
+                finally:
+                    processed += 1
                 yield photomgmt_pb2.ProgressUpdate(
-                    total=total, processed=processed, moved=moved, errors=errors,
-                    current_file=file_path.name, finished=(processed == total),
+                    total=total, processed=processed, ingested=ingested,
+                    skipped=skipped, moved=moved, errors=errors,
+                    current_file=file_path.name, finished=False,
                     status_message=f"Ingesting file {processed}/{total}",
                 )
+            yield photomgmt_pb2.ProgressUpdate(
+                total=total, processed=processed, ingested=ingested,
+                skipped=skipped, moved=moved, errors=errors, finished=True,
+                status_message=(
+                    f"Scan completed: {ingested} ingested, {moved} moved, "
+                    f"{skipped} skipped, {errors} errors."
+                ),
+            )
         finally:
             with self._scan_lock:
                 self._scan_cancel_event = None

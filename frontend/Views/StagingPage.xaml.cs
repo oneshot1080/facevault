@@ -72,8 +72,20 @@ namespace FaceVault.Views
             _grpcService = new GrpcService();
             _commandBus = new UserActionCommandBus(_grpcService);
             StagingListView.ItemsSource = _items;
+            Unloaded += StagingPage_Unloaded;
         }
-        private async void Page_Loaded(object sender, RoutedEventArgs e) => await LoadItemsAsync();
+        private void StagingPage_Unloaded(object sender, RoutedEventArgs e) =>
+            AppDataChangeNotifier.ScanCompleted -= OnScanCompleted;
+        private void OnScanCompleted(object? sender, EventArgs e)
+        {
+            if (IsLoaded)
+                _ = LoadItemsAsync();
+        }
+        private async void Page_Loaded(object sender, RoutedEventArgs e)
+        {
+            AppDataChangeNotifier.ScanCompleted += OnScanCompleted;
+            await LoadItemsAsync();
+        }
         private async void RepairRescanButton_Click(object sender, RoutedEventArgs e)
         {
             var originalContent = RepairRescanButton.Content;

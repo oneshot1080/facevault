@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using FaceVault.Proto;
 
 namespace FaceVault.Services;
 
@@ -11,6 +12,12 @@ public sealed class ScanProgressPresenter
     private DateTime _lastRenderedUtc = DateTime.MinValue;
 
     public string LogText => string.Join(Environment.NewLine, _logLines);
+
+    public static string FormatSummary(ProgressUpdate update)
+    {
+        ArgumentNullException.ThrowIfNull(update);
+        return $"Processed: {update.Processed} | Ingested: {update.Ingested} | Moved: {update.Moved} | Skipped: {update.Skipped} | Errors: {update.Errors}";
+    }
 
     public void AppendLog(string line)
     {

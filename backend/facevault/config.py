@@ -44,7 +44,7 @@ DEFAULTS: dict[str, str] = {
     "unknown_subdir":     "Unknown",
     "new_faces_subdir":   "New_Faces",
     "no_face_subdir":     "No_Face",
-    "scan_depth":         "0",
+    "scan_depth":         "all",
 }
 
 
@@ -141,7 +141,7 @@ class Config:
 
     @property
     def scan_depth(self) -> str:
-        return self.get("scan_depth", "0") or "0"
+        return self.get("scan_depth", "all") or "all"
 
     def ensure_output_dirs(self) -> None:
         """Create all output sub-directories."""
