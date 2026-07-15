@@ -206,5 +206,33 @@ public class ScanSessionCoordinatorTests
         lines[0].Should().Contain("line 5");
         lines[^1].Should().Contain("line 204");
     }
+
+    [Fact]
+    public async Task BurstProgress_CurrentImplementationAmplifiesPresentationNotifications()
+    {
+        var (grpc, updates) = CreateControlledGrpc();
+        var coordinator = new ScanSessionCoordinator(grpc, () => { });
+        var notifications = 0;
+        coordinator.StateChanged += (_, _) => Interlocked.Increment(ref notifications);
+
+        var running = coordinator.StartAsync("x");
+        for (var i = 1; i <= 1_000; i++)
+        {
+            await updates.Writer.WriteAsync(new ProgressUpdate
+            {
+                Total = 1_000,
+                Processed = i,
+                CurrentFile = $"{i}.jpg",
+                StatusMessage = $"Ingesting file {i}/1000"
+            });
+        }
+        updates.Writer.TryComplete();
+        await running;
+
+        coordinator.Current.LatestProgress!.Processed.Should().Be(1_000);
+        notifications.Should().BeGreaterThan(900,
+            "the pre-fix coordinator publishes almost every progress update to presentation");
+    }
+
     private static async IAsyncEnumerable<ProgressUpdate> Throwing() { await Task.Yield(); throw new InvalidOperationException("boom"); yield break; }
 }
