@@ -49,5 +49,39 @@ public class ScanSessionCoordinatorTests
     [Fact] public async Task TerminalSuccess_InvokesCompletionOnce() { var (grpc, updates) = CreateControlledGrpc(); var completed=0; var c=new ScanSessionCoordinator(grpc,()=>completed++); var run=c.StartAsync("x"); await updates.Writer.WriteAsync(new ProgressUpdate { Finished=true, Processed=1, Total=1, StatusMessage="Done"}); updates.Writer.TryComplete(); await run; completed.Should().Be(1); c.Current.Status.Should().Be("Completed"); c.Current.IsRunning.Should().BeFalse(); }
     [Fact] public async Task TerminalCancellation_DoesNotInvokeCompletion() { var (grpc, updates) = CreateControlledGrpc(); var completed=0; var c=new ScanSessionCoordinator(grpc,()=>completed++); var run=c.StartAsync("x"); await updates.Writer.WriteAsync(new ProgressUpdate { Finished=true, StatusMessage="Scan cancelled"}); updates.Writer.TryComplete(); await run; completed.Should().Be(0); c.Current.Status.Should().Be("Cancelled"); }
     [Fact] public async Task ExceptionPublishesError() { var grpc=Substitute.For<IGrpcService>(); grpc.IngestPhotosAsync(Arg.Any<List<string>>()).Returns(_ => Throwing()); var c=new ScanSessionCoordinator(grpc,()=>{}); await c.StartAsync("x"); c.Current.Status.Should().Be("Error"); c.Current.IsRunning.Should().BeFalse(); }
+    [Fact]
+    public async Task CancelAsync_WhenStopRpcFails_KeepsStreamRunningAndSurfacesFailure()
+    {
+        var (grpc, updates) = CreateControlledGrpc();
+        grpc.StopScanAsync().Returns(Task.FromException<ActionResponse>(new InvalidOperationException("stop failed")));
+        var coordinator = new ScanSessionCoordinator(grpc, () => { });
+        var running = coordinator.StartAsync("x");
+
+        await coordinator.CancelAsync();
+
+        coordinator.Current.IsRunning.Should().BeTrue();
+        coordinator.Current.IsCancelling.Should().BeFalse();
+        coordinator.Current.Status.Should().Be("Cancel failed; scan still running");
+        updates.Writer.TryComplete();
+        await running;
+    }
+
+    [Fact]
+    public async Task StreamUpdates_KeepCoordinatorLogCappedAtPresenterLimit()
+    {
+        var (grpc, updates) = CreateControlledGrpc();
+        var coordinator = new ScanSessionCoordinator(grpc, () => { });
+        var running = coordinator.StartAsync("x");
+
+        for (var i = 0; i < 205; i++)
+            await updates.Writer.WriteAsync(new ProgressUpdate { StatusMessage = $"line {i}" });
+        updates.Writer.TryComplete();
+        await running;
+
+        var lines = coordinator.Current.LogText.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
+        lines.Should().HaveCount(200);
+        lines[0].Should().Contain("line 5");
+        lines[^1].Should().Contain("line 204");
+    }
     private static async IAsyncEnumerable<ProgressUpdate> Throwing() { await Task.Yield(); throw new InvalidOperationException("boom"); yield break; }
 }

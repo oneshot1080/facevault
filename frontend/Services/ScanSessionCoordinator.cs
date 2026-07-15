@@ -35,8 +35,19 @@ public sealed class ScanSessionCoordinator : IScanSessionCoordinator
             if (_activeScan is null || _activeScan.IsCompleted || !Current.IsRunning) return;
             Publish(Current with { IsCancelling = true, Status = "Cancelling..." });
         }
-        try { await _grpc.StopScanAsync(); }
-        catch { Publish(Current with { IsRunning = false, IsCancelling = false, Status = "Error" }); }
+        try
+        {
+            var response = await _grpc.StopScanAsync();
+            if (!response.Success)
+                Publish(Current with { IsRunning = true, IsCancelling = false, Status = "Cancel failed; scan still running" });
+        }
+        catch
+        {
+            // A failed cancellation RPC does not prove that the streamed scan stopped.
+            // Keep ownership (and IsRunning) with the active stream until it reaches a
+            // terminal update or fails independently.
+            Publish(Current with { IsRunning = true, IsCancelling = false, Status = "Cancel failed; scan still running" });
+        }
     }
 
     private async Task RunScanAsync(string path)
