@@ -92,6 +92,42 @@ public class ScanSessionCoordinatorTests
     }
 
     [Fact]
+    public async Task TerminalSnapshot_WinsWhenStopFailureOverlapsPublication()
+    {
+        var (grpc, updates) = CreateControlledGrpc();
+        var stop = new TaskCompletionSource<ActionResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
+        grpc.StopScanAsync().Returns(stop.Task);
+        var terminalEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseTerminal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var coordinator = new ScanSessionCoordinator(grpc, () => { });
+        coordinator.StateChanged += (_, snapshot) =>
+        {
+            if (snapshot.Status == "Completed")
+            {
+                terminalEntered.TrySetResult();
+                releaseTerminal.Task.GetAwaiter().GetResult();
+            }
+        };
+
+        var running = coordinator.StartAsync("x");
+        var cancelling = coordinator.CancelAsync();
+        await WaitUntilAsync(() => coordinator.Current.IsCancelling);
+
+        await updates.Writer.WriteAsync(new ProgressUpdate { Finished = true, StatusMessage = "Done" });
+        await terminalEntered.Task;
+        stop.SetException(new InvalidOperationException("stop failed"));
+        await Task.Delay(50);
+
+        coordinator.Current.IsRunning.Should().BeFalse();
+        coordinator.Current.Status.Should().Be("Completed");
+
+        releaseTerminal.SetResult();
+        updates.Writer.TryComplete();
+        await running;
+        await cancelling;
+    }
+
+    [Fact]
     public async Task StreamUpdates_KeepCoordinatorLogCappedAtPresenterLimit()
     {
         var (grpc, updates) = CreateControlledGrpc();
