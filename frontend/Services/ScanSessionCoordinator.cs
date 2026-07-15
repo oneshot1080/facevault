@@ -4,19 +4,37 @@ namespace FaceVault.Services;
 
 public sealed class ScanSessionCoordinator : IScanSessionCoordinator
 {
+    private static readonly TimeSpan NotificationInterval = TimeSpan.FromMilliseconds(100);
     private readonly IGrpcService _grpc;
     private readonly Action _scanCompleted;
+    private readonly IScanNotificationScheduler _notificationScheduler;
     private ScanProgressPresenter _presenter = new();
     private readonly object _gate = new();
     private Task? _activeScan;
     private Task? _cancellationTask;
     private bool _completionRaised;
+    private DateTimeOffset _lastNotificationUtc = DateTimeOffset.MinValue;
+    private CancellationTokenSource? _pendingNotification;
+    private long _receivedProgressCount;
+    private long _emittedNotificationCount;
 
     public ScanSessionSnapshot Current { get; private set; } = ScanSessionSnapshot.Idle;
     public event EventHandler<ScanSessionSnapshot>? StateChanged;
 
     public ScanSessionCoordinator(IGrpcService grpc, Action scanCompleted)
-    { _grpc = grpc; _scanCompleted = scanCompleted; }
+        : this(grpc, scanCompleted, new SystemScanNotificationScheduler())
+    {
+    }
+
+    public ScanSessionCoordinator(
+        IGrpcService grpc,
+        Action scanCompleted,
+        IScanNotificationScheduler notificationScheduler)
+    {
+        _grpc = grpc;
+        _scanCompleted = scanCompleted;
+        _notificationScheduler = notificationScheduler;
+    }
 
     public Task StartAsync(string path)
     {
@@ -34,9 +52,9 @@ public sealed class ScanSessionCoordinator : IScanSessionCoordinator
 
     public Task CancelAsync()
     {
-        EventHandler<ScanSessionSnapshot>? handler;
+        NotificationPlan plan;
         ScanSessionSnapshot snapshot;
-        Task cancellation;
+        TaskCompletionSource completion;
         lock (_gate)
         {
             if (_activeScan is not { IsCompleted: false } || !Current.IsRunning)
@@ -46,12 +64,19 @@ public sealed class ScanSessionCoordinator : IScanSessionCoordinator
 
             snapshot = Current with { IsCancelling = true, Status = "Cancelling..." };
             Current = snapshot;
-            handler = StateChanged;
-            cancellation = StopScanAndHandleAsync();
-            _cancellationTask = cancellation;
+            plan = CreateNotificationPlanLocked(snapshot, terminal: false);
+            completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            _cancellationTask = completion.Task;
         }
-        handler?.Invoke(this, snapshot);
-        return cancellation;
+        ExecuteNotificationPlan(plan, snapshot, terminal: false);
+        _ = StopScanAndCompleteAsync(completion);
+        return completion.Task;
+    }
+
+    private async Task StopScanAndCompleteAsync(TaskCompletionSource completion)
+    {
+        await StopScanAndHandleAsync();
+        completion.TrySetResult();
     }
 
     private async Task StopScanAndHandleAsync()
@@ -64,42 +89,50 @@ public sealed class ScanSessionCoordinator : IScanSessionCoordinator
         }
         catch
         {
-            // A failed cancellation RPC does not prove that the streamed scan stopped.
-            // Keep ownership (and IsRunning) with the active stream until it reaches a
-            // terminal update or fails independently.
             PublishCancellationFailureIfStillRunning();
         }
     }
 
     private void PublishCancellationFailureIfStillRunning()
     {
-        // A terminal stream update owns the final snapshot. A delayed RPC
-        // failure must not resurrect a completed or failed scan.
         TryPublish(
             current => current with { IsRunning = true, IsCancelling = false, Status = "Error" },
-            current => current.IsRunning);
+            current => current.IsRunning,
+            terminal: true);
     }
 
     private async Task RunScanAsync(string path, TaskCompletionSource completion)
     {
-        _presenter = new ScanProgressPresenter(); _completionRaised = false;
-        Publish(new ScanSessionSnapshot(true, false, path, "Scanning...", null, _presenter.LogText));
+        _presenter = new ScanProgressPresenter();
+        _completionRaised = false;
+        _receivedProgressCount = 0;
+        _emittedNotificationCount = 0;
+        UpdateCurrent(new ScanSessionSnapshot(true, false, path, "Scanning...", null, _presenter.LogText), terminal: false);
         try
         {
             await foreach (var update in _grpc.IngestPhotosAsync(new List<string> { path }))
             {
+                Interlocked.Increment(ref _receivedProgressCount);
                 _presenter.AppendLog($"{update.StatusMessage} - File: {update.CurrentFile}");
                 var cancelled = update.Finished && update.StatusMessage.StartsWith("Scan cancelled", StringComparison.OrdinalIgnoreCase);
                 var status = !update.Finished ? (update.StatusMessage.StartsWith("Discovering", StringComparison.OrdinalIgnoreCase) ? "Discovering files..." : "Scanning...")
                     : cancelled ? "Cancelled" : update.Errors > 0 ? "Completed with errors" : "Completed";
                 var cancelling = IsCurrentCancelling();
-                Publish(new ScanSessionSnapshot(!update.Finished, cancelling && !update.Finished, path, status, update, _presenter.LogText));
-                if (update.Finished && !cancelled && !_completionRaised) { _completionRaised = true; _scanCompleted(); }
+                var terminal = update.Finished;
+                UpdateCurrent(new ScanSessionSnapshot(!terminal, cancelling && !terminal, path, status, update, _presenter.LogText), terminal);
+                if (terminal && !cancelled && !_completionRaised)
+                {
+                    _completionRaised = true;
+                    _scanCompleted();
+                }
             }
-            if (IsCurrentRunning()) Publish(Current with { IsRunning = false, IsCancelling = false, Status = "Completed" });
+            if (IsCurrentRunning())
+                UpdateCurrent(Current with { IsRunning = false, IsCancelling = false, Status = "Completed" }, terminal: true);
         }
         catch
-        { Publish(Current with { IsRunning = false, IsCancelling = false, Path = path, Status = "Error" }); }
+        {
+            UpdateCurrent(Current with { IsRunning = false, IsCancelling = false, Path = path, Status = "Error" }, terminal: true);
+        }
         finally
         {
             lock (_gate) { _activeScan = null; }
@@ -108,26 +141,130 @@ public sealed class ScanSessionCoordinator : IScanSessionCoordinator
     }
 
     private bool IsCurrentRunning()
-    { lock (_gate) return Current.IsRunning; }
+    {
+        lock (_gate) return Current.IsRunning;
+    }
 
     private bool IsCurrentCancelling()
-    { lock (_gate) return Current.IsCancelling; }
+    {
+        lock (_gate) return Current.IsCancelling;
+    }
 
-    private void Publish(ScanSessionSnapshot snapshot)
-    { TryPublish(_ => snapshot); }
+    private void UpdateCurrent(ScanSessionSnapshot snapshot, bool terminal)
+    {
+        NotificationPlan plan;
+        lock (_gate)
+        {
+            Current = snapshot;
+            plan = CreateNotificationPlanLocked(snapshot, terminal);
+        }
+        ExecuteNotificationPlan(plan, snapshot, terminal);
+    }
 
-    private bool TryPublish(Func<ScanSessionSnapshot, ScanSessionSnapshot> update, Func<ScanSessionSnapshot, bool>? guard = null)
+    private bool TryPublish(
+        Func<ScanSessionSnapshot, ScanSessionSnapshot> update,
+        Func<ScanSessionSnapshot, bool>? guard = null,
+        bool terminal = false)
     {
         ScanSessionSnapshot snapshot;
-        EventHandler<ScanSessionSnapshot>? handler;
+        NotificationPlan plan;
         lock (_gate)
         {
             if (guard is not null && !guard(Current)) return false;
             snapshot = update(Current);
             Current = snapshot;
-            handler = StateChanged;
+            plan = CreateNotificationPlanLocked(snapshot, terminal);
         }
-        handler?.Invoke(this, snapshot);
+        ExecuteNotificationPlan(plan, snapshot, terminal);
         return true;
     }
+
+    private NotificationPlan CreateNotificationPlanLocked(ScanSessionSnapshot snapshot, bool terminal)
+    {
+        if (terminal)
+        {
+            var pending = _pendingNotification;
+            _pendingNotification = null;
+            _lastNotificationUtc = _notificationScheduler.UtcNow;
+            _emittedNotificationCount++;
+            return new NotificationPlan(StateChanged, pending, TimeSpan.Zero, null);
+        }
+
+        if (_pendingNotification is not null)
+            return default;
+
+        var elapsed = _notificationScheduler.UtcNow - _lastNotificationUtc;
+        if (elapsed >= NotificationInterval)
+        {
+            _lastNotificationUtc = _notificationScheduler.UtcNow;
+            _emittedNotificationCount++;
+            return new NotificationPlan(StateChanged, null, TimeSpan.Zero, null);
+        }
+
+        var pendingToStart = new CancellationTokenSource();
+        _pendingNotification = pendingToStart;
+        return new NotificationPlan(null, null, NotificationInterval - elapsed, pendingToStart);
+    }
+
+    private void ExecuteNotificationPlan(NotificationPlan plan, ScanSessionSnapshot snapshot, bool terminal)
+    {
+        plan.PendingToCancel?.Cancel();
+        NotifySubscribers(plan.ImmediateHandler, snapshot);
+        if (plan.PendingToStart is not null)
+            _ = EmitLatestAfterDelayAsync(plan.Delay, plan.PendingToStart);
+        if (terminal)
+            System.Diagnostics.Debug.WriteLine($"Scan notifications: received={_receivedProgressCount}, emitted={_emittedNotificationCount}");
+    }
+
+    private async Task EmitLatestAfterDelayAsync(TimeSpan delay, CancellationTokenSource pending)
+    {
+        try
+        {
+            await _notificationScheduler.DelayAsync(delay, pending.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (pending.IsCancellationRequested)
+        {
+            return;
+        }
+        catch (Exception exception)
+        {
+            System.Diagnostics.Debug.WriteLine($"Scan notification scheduling failed: {exception}");
+            return;
+        }
+
+        ScanSessionSnapshot snapshot;
+        EventHandler<ScanSessionSnapshot>? handler;
+        lock (_gate)
+        {
+            if (!ReferenceEquals(_pendingNotification, pending)) return;
+            _pendingNotification = null;
+            _lastNotificationUtc = _notificationScheduler.UtcNow;
+            snapshot = Current;
+            handler = StateChanged;
+            _emittedNotificationCount++;
+        }
+        NotifySubscribers(handler, snapshot);
+    }
+
+    private void NotifySubscribers(EventHandler<ScanSessionSnapshot>? handler, ScanSessionSnapshot snapshot)
+    {
+        if (handler is null) return;
+        foreach (EventHandler<ScanSessionSnapshot> subscriber in handler.GetInvocationList())
+        {
+            try
+            {
+                subscriber(this, snapshot);
+            }
+            catch (Exception exception)
+            {
+                System.Diagnostics.Debug.WriteLine($"Scan state subscriber failed: {exception}");
+            }
+        }
+    }
+
+    private readonly record struct NotificationPlan(
+        EventHandler<ScanSessionSnapshot>? ImmediateHandler,
+        CancellationTokenSource? PendingToCancel,
+        TimeSpan Delay,
+        CancellationTokenSource? PendingToStart);
 }

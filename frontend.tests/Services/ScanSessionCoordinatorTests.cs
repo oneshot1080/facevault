@@ -250,10 +250,11 @@ public class ScanSessionCoordinatorTests
     }
 
     [Fact]
-    public async Task BurstProgress_CurrentImplementationAmplifiesPresentationNotifications()
+    public async Task BurstProgress_UpdatesEverySnapshotButCoalescesPresentationNotifications()
     {
         var (grpc, updates) = CreateControlledGrpc();
-        var coordinator = new ScanSessionCoordinator(grpc, () => { });
+        var scheduler = new ManualScanNotificationScheduler();
+        var coordinator = new ScanSessionCoordinator(grpc, () => { }, scheduler);
         var notifications = 0;
         coordinator.StateChanged += (_, _) => Interlocked.Increment(ref notifications);
 
@@ -268,12 +269,46 @@ public class ScanSessionCoordinatorTests
                 StatusMessage = $"Ingesting file {i}/1000"
             });
         }
+        await WaitUntilAsync(() => coordinator.Current.LatestProgress?.Processed == 1_000);
+
+        coordinator.Current.LatestProgress!.Processed.Should().Be(1_000);
+        notifications.Should().BeLessThan(1_000);
+
+        scheduler.AdvanceBy(TimeSpan.FromMilliseconds(100));
+        await WaitUntilAsync(() => notifications > 0);
+        coordinator.Current.LatestProgress!.Processed.Should().Be(1_000);
+
+        updates.Writer.TryComplete();
+        await running;
+    }
+
+    [Fact]
+    public async Task TerminalUpdate_BypassesPendingThrottleAndCannotBeOverwritten()
+    {
+        var (grpc, updates) = CreateControlledGrpc();
+        var scheduler = new ManualScanNotificationScheduler();
+        var coordinator = new ScanSessionCoordinator(grpc, () => { }, scheduler);
+        var statuses = new List<string>();
+        coordinator.StateChanged += (_, snapshot) => statuses.Add(snapshot.Status);
+
+        var running = coordinator.StartAsync("x");
+        await updates.Writer.WriteAsync(new ProgressUpdate
+        {
+            Total = 2, Processed = 1, StatusMessage = "Ingesting file 1/2"
+        });
+        await WaitUntilAsync(() => coordinator.Current.LatestProgress?.Processed == 1);
+
+        await updates.Writer.WriteAsync(new ProgressUpdate
+        {
+            Total = 2, Processed = 2, Finished = true, StatusMessage = "Done"
+        });
         updates.Writer.TryComplete();
         await running;
 
-        coordinator.Current.LatestProgress!.Processed.Should().Be(1_000);
-        notifications.Should().BeGreaterThan(900,
-            "the pre-fix coordinator publishes almost every progress update to presentation");
+        statuses[^1].Should().Be("Completed");
+        scheduler.AdvanceBy(TimeSpan.FromMilliseconds(100));
+        await Task.Yield();
+        statuses[^1].Should().Be("Completed");
     }
 
     private static async IAsyncEnumerable<ProgressUpdate> Throwing() { await Task.Yield(); throw new InvalidOperationException("boom"); yield break; }
