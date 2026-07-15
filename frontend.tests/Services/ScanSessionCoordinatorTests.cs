@@ -52,9 +52,28 @@ public class ManualScanNotificationSchedulerTests
 public class ScanSessionCoordinatorTests
 {
 
+    private sealed class CountingSynchronizationContext : SynchronizationContext
+    {
+        private int _postCount;
+
+        public int PostCount => Volatile.Read(ref _postCount);
+
+        public override void Post(SendOrPostCallback callback, object? state)
+        {
+            Interlocked.Increment(ref _postCount);
+            ThreadPool.QueueUserWorkItem(_ => callback(state));
+        }
+    }
+
     private static async IAsyncEnumerable<ProgressUpdate> ReadUpdates(ChannelReader<ProgressUpdate> reader)
     {
         await foreach (var update in reader.ReadAllAsync()) yield return update;
+    }
+
+    private static async IAsyncEnumerable<ProgressUpdate> ReadUpdatesWithoutContext(ChannelReader<ProgressUpdate> reader)
+    {
+        await foreach (var update in reader.ReadAllAsync().ConfigureAwait(false))
+            yield return update;
     }
 
     private static (IGrpcService Grpc, Channel<ProgressUpdate> Updates) CreateControlledGrpc()
@@ -71,6 +90,38 @@ public class ScanSessionCoordinatorTests
         for (var i = 0; i < 100 && !predicate(); i++) await Task.Delay(10);
         predicate().Should().BeTrue();
     }
+
+    [Fact]
+    public async Task StartAsync_StreamProcessing_DoesNotPostToCapturedSynchronizationContext()
+    {
+        var grpc = Substitute.For<IGrpcService>();
+        var updates = Channel.CreateUnbounded<ProgressUpdate>();
+        grpc.IngestPhotosAsync(Arg.Any<List<string>>()).Returns(_ => ReadUpdatesWithoutContext(updates.Reader));
+        var coordinator = new ScanSessionCoordinator(grpc, () => { });
+        var originalContext = SynchronizationContext.Current;
+        var context = new CountingSynchronizationContext();
+
+        try
+        {
+            SynchronizationContext.SetSynchronizationContext(context);
+            var running = coordinator.StartAsync("x");
+            SynchronizationContext.SetSynchronizationContext(originalContext);
+
+            await Task.Run(() =>
+            {
+                updates.Writer.TryWrite(new ProgressUpdate { StatusMessage = "Ingesting file 1/1" });
+                updates.Writer.TryComplete();
+            });
+
+            await running.WaitAsync(TimeSpan.FromSeconds(2));
+            context.PostCount.Should().Be(0);
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(originalContext);
+        }
+    }
+
     [Fact]
     public void InitialSnapshot_IsIdleAndEmpty()
     {

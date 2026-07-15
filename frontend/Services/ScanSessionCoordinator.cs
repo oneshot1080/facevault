@@ -112,7 +112,9 @@ public sealed class ScanSessionCoordinator : IScanSessionCoordinator
         UpdateCurrent(new ScanSessionSnapshot(true, false, path, "Scanning...", null, _presenter.LogText), terminal: false);
         try
         {
-            await foreach (var update in _grpc.IngestPhotosAsync(new List<string> { path }))
+            await foreach (var update in _grpc
+                .IngestPhotosAsync(new List<string> { path })
+                .ConfigureAwait(false))
             {
                 Interlocked.Increment(ref _receivedProgressCount);
                 _presenter.AppendLog($"{update.StatusMessage} - File: {update.CurrentFile}");
