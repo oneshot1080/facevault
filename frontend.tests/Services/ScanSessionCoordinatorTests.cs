@@ -67,6 +67,31 @@ public class ScanSessionCoordinatorTests
     }
 
     [Fact]
+    public async Task CancelAsync_StaleFailureAfterStreamFinished_DoesNotRepublishRunningState()
+    {
+        var (grpc, updates) = CreateControlledGrpc();
+        var stop = new TaskCompletionSource<ActionResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
+        grpc.StopScanAsync().Returns(stop.Task);
+        var coordinator = new ScanSessionCoordinator(grpc, () => { });
+        var running = coordinator.StartAsync("x");
+        var cancelling = coordinator.CancelAsync();
+        await WaitUntilAsync(() => coordinator.Current.IsCancelling);
+
+        await updates.Writer.WriteAsync(new ProgressUpdate { Finished = true, StatusMessage = "Done" });
+        updates.Writer.TryComplete();
+        await running;
+        coordinator.Current.IsRunning.Should().BeFalse();
+        coordinator.Current.Status.Should().Be("Completed");
+
+        stop.SetException(new InvalidOperationException("stop failed"));
+        await cancelling;
+
+        coordinator.Current.IsRunning.Should().BeFalse();
+        coordinator.Current.IsCancelling.Should().BeFalse();
+        coordinator.Current.Status.Should().Be("Completed");
+    }
+
+    [Fact]
     public async Task StreamUpdates_KeepCoordinatorLogCappedAtPresenterLimit()
     {
         var (grpc, updates) = CreateControlledGrpc();
