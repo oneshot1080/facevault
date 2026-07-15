@@ -10,11 +10,13 @@ public sealed class ScanSessionCoordinator : IScanSessionCoordinator
     private readonly IScanNotificationScheduler _notificationScheduler;
     private ScanProgressPresenter _presenter = new();
     private readonly object _gate = new();
+    private readonly object _deliveryGate = new();
     private Task? _activeScan;
     private Task? _cancellationTask;
     private bool _completionRaised;
     private DateTimeOffset _lastNotificationUtc = DateTimeOffset.MinValue;
     private CancellationTokenSource? _pendingNotification;
+    private long _notificationGeneration;
     private long _receivedProgressCount;
     private long _emittedNotificationCount;
 
@@ -186,8 +188,9 @@ public sealed class ScanSessionCoordinator : IScanSessionCoordinator
             var pending = _pendingNotification;
             _pendingNotification = null;
             _lastNotificationUtc = _notificationScheduler.UtcNow;
+            _notificationGeneration++;
             _emittedNotificationCount++;
-            return new NotificationPlan(StateChanged, pending, TimeSpan.Zero, null);
+            return new NotificationPlan(StateChanged, pending, TimeSpan.Zero, null, _notificationGeneration);
         }
 
         if (_pendingNotification is not null)
@@ -198,25 +201,28 @@ public sealed class ScanSessionCoordinator : IScanSessionCoordinator
         {
             _lastNotificationUtc = _notificationScheduler.UtcNow;
             _emittedNotificationCount++;
-            return new NotificationPlan(StateChanged, null, TimeSpan.Zero, null);
+            return new NotificationPlan(StateChanged, null, TimeSpan.Zero, null, _notificationGeneration);
         }
 
         var pendingToStart = new CancellationTokenSource();
         _pendingNotification = pendingToStart;
-        return new NotificationPlan(null, null, NotificationInterval - elapsed, pendingToStart);
+        return new NotificationPlan(null, null, NotificationInterval - elapsed, pendingToStart, _notificationGeneration);
     }
 
     private void ExecuteNotificationPlan(NotificationPlan plan, ScanSessionSnapshot snapshot, bool terminal)
     {
         plan.PendingToCancel?.Cancel();
-        NotifySubscribers(plan.ImmediateHandler, snapshot);
+        NotifySubscribers(plan.ImmediateHandler, snapshot, plan.Generation);
         if (plan.PendingToStart is not null)
-            _ = EmitLatestAfterDelayAsync(plan.Delay, plan.PendingToStart);
+            _ = EmitLatestAfterDelayAsync(plan.Delay, plan.PendingToStart, plan.Generation);
         if (terminal)
             System.Diagnostics.Debug.WriteLine($"Scan notifications: received={_receivedProgressCount}, emitted={_emittedNotificationCount}");
     }
 
-    private async Task EmitLatestAfterDelayAsync(TimeSpan delay, CancellationTokenSource pending)
+    private async Task EmitLatestAfterDelayAsync(
+        TimeSpan delay,
+        CancellationTokenSource pending,
+        long generation)
     {
         try
         {
@@ -243,21 +249,31 @@ public sealed class ScanSessionCoordinator : IScanSessionCoordinator
             handler = StateChanged;
             _emittedNotificationCount++;
         }
-        NotifySubscribers(handler, snapshot);
+        NotifySubscribers(handler, snapshot, generation);
     }
 
-    private void NotifySubscribers(EventHandler<ScanSessionSnapshot>? handler, ScanSessionSnapshot snapshot)
+    private void NotifySubscribers(
+        EventHandler<ScanSessionSnapshot>? handler,
+        ScanSessionSnapshot snapshot,
+        long generation)
     {
         if (handler is null) return;
-        foreach (EventHandler<ScanSessionSnapshot> subscriber in handler.GetInvocationList())
+        lock (_deliveryGate)
         {
-            try
+            lock (_gate)
             {
-                subscriber(this, snapshot);
+                if (generation != _notificationGeneration) return;
             }
-            catch (Exception exception)
+            foreach (EventHandler<ScanSessionSnapshot> subscriber in handler.GetInvocationList())
             {
-                System.Diagnostics.Debug.WriteLine($"Scan state subscriber failed: {exception}");
+                try
+                {
+                    subscriber(this, snapshot);
+                }
+                catch (Exception exception)
+                {
+                    System.Diagnostics.Debug.WriteLine($"Scan state subscriber failed: {exception}");
+                }
             }
         }
     }
@@ -266,5 +282,6 @@ public sealed class ScanSessionCoordinator : IScanSessionCoordinator
         EventHandler<ScanSessionSnapshot>? ImmediateHandler,
         CancellationTokenSource? PendingToCancel,
         TimeSpan Delay,
-        CancellationTokenSource? PendingToStart);
+        CancellationTokenSource? PendingToStart,
+        long Generation);
 }
