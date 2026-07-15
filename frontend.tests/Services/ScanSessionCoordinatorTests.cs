@@ -8,8 +8,50 @@ using Xunit;
 
 namespace FaceVault.Tests.Services;
 
+public class ManualScanNotificationSchedulerTests
+{
+    [Fact]
+    public void ManualScheduler_AdvanceBy99Milliseconds_Leaves100MillisecondDelayIncomplete()
+    {
+        var scheduler = new ManualScanNotificationScheduler();
+        var delay = scheduler.DelayAsync(TimeSpan.FromMilliseconds(100), CancellationToken.None);
+
+        scheduler.AdvanceBy(TimeSpan.FromMilliseconds(99));
+
+        delay.IsCompleted.Should().BeFalse();
+        scheduler.UtcNow.Should().Be(DateTimeOffset.UnixEpoch.AddMilliseconds(99));
+    }
+
+    [Fact]
+    public void ManualScheduler_AdvanceByRemainingMillisecond_Completes100MillisecondDelay()
+    {
+        var scheduler = new ManualScanNotificationScheduler();
+        var delay = scheduler.DelayAsync(TimeSpan.FromMilliseconds(100), CancellationToken.None);
+        scheduler.AdvanceBy(TimeSpan.FromMilliseconds(99));
+
+        scheduler.AdvanceBy(TimeSpan.FromMilliseconds(1));
+
+        delay.IsCompletedSuccessfully.Should().BeTrue();
+    }
+
+    [Fact]
+    public void ManualScheduler_AdvanceAfterCancellation_CancelsDelay()
+    {
+        var scheduler = new ManualScanNotificationScheduler();
+        using var cancellation = new CancellationTokenSource();
+        var delay = scheduler.DelayAsync(TimeSpan.FromMilliseconds(100), cancellation.Token);
+        cancellation.Cancel();
+
+        scheduler.AdvanceBy(TimeSpan.FromMilliseconds(100));
+
+        delay.IsCanceled.Should().BeTrue();
+    }
+
+}
+
 public class ScanSessionCoordinatorTests
 {
+
     private static async IAsyncEnumerable<ProgressUpdate> ReadUpdates(ChannelReader<ProgressUpdate> reader)
     {
         await foreach (var update in reader.ReadAllAsync()) yield return update;

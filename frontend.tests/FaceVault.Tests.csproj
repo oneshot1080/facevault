@@ -38,6 +38,8 @@
     <Compile Include="..\frontend\Services\ScanSessionCoordinator.cs" Link="Services\ScanSessionCoordinator.cs" />
     <Compile Include="..\frontend\Services\ScanSessionRegistration.cs" Link="Services\ScanSessionRegistration.cs" />
     <Compile Include="..\frontend\Services\ScanPageStateMapper.cs" Link="Services\ScanPageStateMapper.cs" />
+    <Compile Include="..\frontend\Services\IScanNotificationScheduler.cs" Link="Services\IScanNotificationScheduler.cs" />
+    <Compile Include="..\frontend\Services\SystemScanNotificationScheduler.cs" Link="Services\SystemScanNotificationScheduler.cs" />
     <Compile Include="..\frontend\Protos\Photomgmt.cs" Link="Protos\Photomgmt.cs" />
     <Compile Include="..\frontend\Protos\PhotomgmtGrpc.cs" Link="Protos\PhotomgmtGrpc.cs" />
   </ItemGroup>
