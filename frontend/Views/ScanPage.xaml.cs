@@ -1,24 +1,52 @@
 // FaceVault/Views/ScanPage.xaml.cs
 using System;
-using System.Collections.Generic;
 using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using FaceVault.Services;
-using FaceVault.Proto;
 
 namespace FaceVault.Views
 {
     public partial class ScanPage : Page
     {
-        private readonly IGrpcService _grpcService;
-        private readonly ScanProgressPresenter _progressPresenter = new();
-        private bool _isScanRunning;
+        private IScanSessionCoordinator Session => App.ScanSession;
 
         public ScanPage()
         {
             this.InitializeComponent();
-            _grpcService = new GrpcService();
+            Loaded += ScanPage_Loaded;
+            Unloaded += ScanPage_Unloaded;
+        }
+
+        private void ScanPage_Loaded(object sender, RoutedEventArgs e)
+        {
+            Session.StateChanged += Session_StateChanged;
+            Render(Session.Current);
+        }
+
+        private void ScanPage_Unloaded(object sender, RoutedEventArgs e)
+        {
+            Session.StateChanged -= Session_StateChanged;
+        }
+
+        private void Session_StateChanged(object? sender, ScanSessionSnapshot snapshot)
+        {
+            _ = DispatcherQueue.TryEnqueue(() => Render(snapshot));
+        }
+
+        private void Render(ScanSessionSnapshot snapshot)
+        {
+            var view = ScanPageStateMapper.Map(snapshot);
+            ScanPathTextBox.Text = view.Path;
+            StatusLabel.Text = view.Status;
+            StartScanButton.IsEnabled = view.StartEnabled;
+            CancelScanButton.IsEnabled = view.CancelEnabled;
+            ScanProgressBar.Maximum = view.ProgressMaximum;
+            ScanProgressBar.Value = view.ProgressValue;
+            ProgressPercentText.Text = view.PercentText;
+            CurrentFileText.Text = view.CurrentFileText;
+            SummaryText.Text = view.SummaryText;
+            LogConsoleTextBox.Text = view.LogText;
         }
 
         private async void BrowseButton_Click(object sender, RoutedEventArgs e)
@@ -33,101 +61,36 @@ namespace FaceVault.Views
 
                 var folder = await folderPicker.PickSingleFolderAsync();
                 if (folder != null)
-                {
                     ScanPathTextBox.Text = folder.Path;
-                }
             }
             catch (Exception ex)
             {
-                AppendLog($"Error browsing folder: {ex.Message}", force: true);
+                AppendLog($"Error browsing folder: {ex.Message}");
             }
         }
 
-        private async void StartScanButton_Click(object sender, RoutedEventArgs e)
+        private void StartScanButton_Click(object sender, RoutedEventArgs e)
         {
             var path = ScanPathTextBox.Text?.Trim();
             if (string.IsNullOrEmpty(path))
             {
-                AppendLog("Error: Scan path cannot be empty.", force: true);
+                AppendLog("Error: Scan path cannot be empty.");
                 return;
             }
 
-            StartScanButton.IsEnabled = false;
-            CancelScanButton.IsEnabled = true;
-            ScanProgressBar.Value = 0;
-            ProgressPercentText.Text = "0%";
-            StatusLabel.Text = "Scanning...";
-            AppendLog($"Starting scan for path: {path}...", force: true);
-            _isScanRunning = true;
-
-            try
-            {
-                var progressStream = _grpcService.IngestPhotosAsync(new List<string> { path });
-                ProgressUpdate? finalProgress = null;
-                await foreach (var update in progressStream)
-                {
-                    if (update.Finished)
-                        finalProgress = update;
-
-                    ScanProgressBar.Maximum = update.Total;
-                    ScanProgressBar.Value = update.Processed;
-                    int percent = update.Total > 0 ? (int)((double)update.Processed / update.Total * 100) : 0;
-                    ProgressPercentText.Text = update.Total > 0 ? $"{percent}%" : "…";
-                    CurrentFileText.Text = $"Current File: {update.CurrentFile}";
-                    SummaryText.Text = ScanProgressPresenter.FormatSummary(update);
-                    if (!update.Finished)
-                        StatusLabel.Text = update.StatusMessage.StartsWith("Discovering") ? "Discovering files..." : "Scanning...";
-                    AppendLog($"[{DateTime.Now:HH:mm:ss}] {update.StatusMessage} - File: {update.CurrentFile}");
-                    if (update.Finished && update.StatusMessage.StartsWith("Scan cancelled"))
-                    {
-                        StatusLabel.Text = "Cancelled";
-                        return;
-                    }
-                }
-                
-                var completedWithErrors = finalProgress?.Errors > 0;
-                StatusLabel.Text = completedWithErrors == true ? "Completed with errors" : "Completed";
-                AppendLog(completedWithErrors == true ? "Scan finished with errors." : "Scan finished successfully.", force: true);
-                if (finalProgress?.Finished == true)
-                    AppDataChangeNotifier.PublishScanCompleted();
-            }
-            catch (Exception ex)
-            {
-                StatusLabel.Text = "Error";
-                AppendLog($"Scan error: {ex.Message}", force: true);
-            }
-            finally
-            {
-                StartScanButton.IsEnabled = true;
-                CancelScanButton.IsEnabled = false;
-                _isScanRunning = false;
-            }
+            _ = Session.StartAsync(path);
         }
 
         private async void CancelScanButton_Click(object sender, RoutedEventArgs e)
         {
-            if (_isScanRunning)
-            {
-                CancelScanButton.IsEnabled = false;
-                StatusLabel.Text = "Cancelling...";
-                AppendLog("Cancelling scan...", force: true);
-                try
-                {
-                    await _grpcService.StopScanAsync();
-                }
-                catch (Exception ex)
-                {
-                    StatusLabel.Text = "Error";
-                    AppendLog($"Could not cancel scan: {ex.Message}", force: true);
-                }
-            }
+            await Session.CancelAsync();
         }
 
-        private void AppendLog(string line, bool force = false)
+        private void AppendLog(string line)
         {
-            _progressPresenter.AppendLog(line);
-            if (_progressPresenter.ShouldRenderLog(DateTime.UtcNow, force))
-                LogConsoleTextBox.Text = _progressPresenter.LogText;
+            LogConsoleTextBox.Text = string.IsNullOrEmpty(LogConsoleTextBox.Text)
+                ? line
+                : $"{LogConsoleTextBox.Text}{Environment.NewLine}{line}";
         }
     }
 }
