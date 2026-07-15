@@ -9,6 +9,7 @@ public sealed class ScanSessionCoordinator : IScanSessionCoordinator
     private ScanProgressPresenter _presenter = new();
     private readonly object _gate = new();
     private Task? _activeScan;
+    private Task? _cancellationTask;
     private bool _completionRaised;
 
     public ScanSessionSnapshot Current { get; private set; } = ScanSessionSnapshot.Idle;
@@ -25,17 +26,36 @@ public sealed class ScanSessionCoordinator : IScanSessionCoordinator
             if (_activeScan is { IsCompleted: false }) return Task.CompletedTask;
             var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             _activeScan = completion.Task;
+            _cancellationTask = null;
             _ = RunScanAsync(path, completion);
             return completion.Task;
         }
     }
 
-    public async Task CancelAsync()
+    public Task CancelAsync()
     {
-        var published = TryPublish(
-            current => current with { IsCancelling = true, Status = "Cancelling..." },
-            current => _activeScan is { IsCompleted: false } && current.IsRunning);
-        if (!published) return;
+        EventHandler<ScanSessionSnapshot>? handler;
+        ScanSessionSnapshot snapshot;
+        Task cancellation;
+        lock (_gate)
+        {
+            if (_activeScan is not { IsCompleted: false } || !Current.IsRunning)
+                return Task.CompletedTask;
+            if (Current.IsCancelling)
+                return _cancellationTask ?? Task.CompletedTask;
+
+            snapshot = Current with { IsCancelling = true, Status = "Cancelling..." };
+            Current = snapshot;
+            handler = StateChanged;
+            cancellation = StopScanAndHandleAsync();
+            _cancellationTask = cancellation;
+        }
+        handler?.Invoke(this, snapshot);
+        return cancellation;
+    }
+
+    private async Task StopScanAndHandleAsync()
+    {
         try
         {
             var response = await _grpc.StopScanAsync();
