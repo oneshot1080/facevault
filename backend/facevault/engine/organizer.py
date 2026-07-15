@@ -10,7 +10,11 @@ from typing import Optional
 
 from sqlalchemy.orm import Session
 
-from facevault.db.models import EventLog, OperationHistory, Photo
+from facevault.db.models import EventLog, Photo
+try:  # Legacy undo support; current schema has no OperationHistory table.
+    from facevault.db.models import OperationHistory
+except ImportError:  # pragma: no cover - retained only for old databases
+    OperationHistory = None
 
 logger = logging.getLogger(__name__)
 
@@ -141,6 +145,9 @@ class FileOrganizer:
         operation_id: int,
     ) -> bool:
         """Attempt to reverse a recorded operation. Returns True on success."""
+        if OperationHistory is None:
+            logger.warning("undo is unavailable in the current schema")
+            return False
         op = session.get(OperationHistory, operation_id)
         if op is None:
             logger.warning("undo: operation %d not found", operation_id)

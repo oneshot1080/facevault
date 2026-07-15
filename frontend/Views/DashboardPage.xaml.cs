@@ -20,10 +20,21 @@ namespace FaceVault.Views
             _grpcService = new GrpcService();
             ActivityLogList.ItemsSource = _recentLogs;
             this.Loaded += DashboardPage_Loaded;
+            this.Unloaded += DashboardPage_Unloaded;
+        }
+
+        private void DashboardPage_Unloaded(object sender, RoutedEventArgs e) =>
+            AppDataChangeNotifier.ScanCompleted -= OnScanCompleted;
+
+        private void OnScanCompleted(object? sender, EventArgs e)
+        {
+            if (IsLoaded)
+                _ = RefreshDashboardAsync();
         }
 
         private async void DashboardPage_Loaded(object sender, RoutedEventArgs e)
         {
+            AppDataChangeNotifier.ScanCompleted += OnScanCompleted;
             await RefreshDashboardAsync();
         }
 

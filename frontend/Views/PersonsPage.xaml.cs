@@ -60,10 +60,21 @@ namespace FaceVault.Views
             PersonsListView.ItemsSource = _filteredPersons;
             PersonPhotosGridView.ItemsSource = _selectedPhotos;
             this.Loaded += PersonsPage_Loaded;
+            this.Unloaded += PersonsPage_Unloaded;
+        }
+
+        private void PersonsPage_Unloaded(object sender, RoutedEventArgs e) =>
+            AppDataChangeNotifier.ScanCompleted -= OnScanCompleted;
+
+        private void OnScanCompleted(object? sender, EventArgs e)
+        {
+            if (IsLoaded)
+                _ = LoadPersonsAsync();
         }
 
         private async void PersonsPage_Loaded(object sender, RoutedEventArgs e)
         {
+            AppDataChangeNotifier.ScanCompleted += OnScanCompleted;
             await LoadPersonsAsync();
         }
 

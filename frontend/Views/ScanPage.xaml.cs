@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using FaceVault.Services;
+using FaceVault.Proto;
 
 namespace FaceVault.Views
 {
@@ -62,15 +63,20 @@ namespace FaceVault.Views
             try
             {
                 var progressStream = _grpcService.IngestPhotosAsync(new List<string> { path });
+                ProgressUpdate? finalProgress = null;
                 await foreach (var update in progressStream)
                 {
+                    if (update.Finished)
+                        finalProgress = update;
+
                     ScanProgressBar.Maximum = update.Total;
                     ScanProgressBar.Value = update.Processed;
                     int percent = update.Total > 0 ? (int)((double)update.Processed / update.Total * 100) : 0;
                     ProgressPercentText.Text = update.Total > 0 ? $"{percent}%" : "…";
                     CurrentFileText.Text = $"Current File: {update.CurrentFile}";
-                    SummaryText.Text = $"Processed: {update.Processed} | Moved: {update.Moved} | Errors: {update.Errors}";
-                    StatusLabel.Text = update.StatusMessage.StartsWith("Discovering") ? "Discovering files..." : "Scanning...";
+                    SummaryText.Text = ScanProgressPresenter.FormatSummary(update);
+                    if (!update.Finished)
+                        StatusLabel.Text = update.StatusMessage.StartsWith("Discovering") ? "Discovering files..." : "Scanning...";
                     AppendLog($"[{DateTime.Now:HH:mm:ss}] {update.StatusMessage} - File: {update.CurrentFile}");
                     if (update.Finished && update.StatusMessage.StartsWith("Scan cancelled"))
                     {
@@ -79,8 +85,11 @@ namespace FaceVault.Views
                     }
                 }
                 
-                StatusLabel.Text = "Completed";
-                AppendLog("Scan finished successfully.", force: true);
+                var completedWithErrors = finalProgress?.Errors > 0;
+                StatusLabel.Text = completedWithErrors == true ? "Completed with errors" : "Completed";
+                AppendLog(completedWithErrors == true ? "Scan finished with errors." : "Scan finished successfully.", force: true);
+                if (finalProgress?.Finished == true)
+                    AppDataChangeNotifier.PublishScanCompleted();
             }
             catch (Exception ex)
             {

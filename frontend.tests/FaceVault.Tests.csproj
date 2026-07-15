@@ -32,6 +32,7 @@
     <Compile Include="..\frontend\Services\StagingResolutionPolicy.cs" Link="Services\StagingResolutionPolicy.cs" />
     <Compile Include="..\frontend\Services\ScanDepthPolicy.cs" Link="Services\ScanDepthPolicy.cs" />
     <Compile Include="..\frontend\Services\ScanProgressPresenter.cs" Link="Services\ScanProgressPresenter.cs" />
+    <Compile Include="..\frontend\Services\AppDataChangeNotifier.cs" Link="Services\AppDataChangeNotifier.cs" />
     <Compile Include="..\frontend\Protos\Photomgmt.cs" Link="Protos\Photomgmt.cs" />
     <Compile Include="..\frontend\Protos\PhotomgmtGrpc.cs" Link="Protos\PhotomgmtGrpc.cs" />
   </ItemGroup>

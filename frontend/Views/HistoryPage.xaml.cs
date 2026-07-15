@@ -23,10 +23,21 @@ namespace FaceVault.Views
             _grpcService = new GrpcService();
             HistoryListView.ItemsSource = _filteredEvents;
             this.Loaded += HistoryPage_Loaded;
+            this.Unloaded += HistoryPage_Unloaded;
+        }
+
+        private void HistoryPage_Unloaded(object sender, RoutedEventArgs e) =>
+            AppDataChangeNotifier.ScanCompleted -= OnScanCompleted;
+
+        private void OnScanCompleted(object? sender, EventArgs e)
+        {
+            if (IsLoaded)
+                _ = LoadHistoryAsync();
         }
 
         private async void HistoryPage_Loaded(object sender, RoutedEventArgs e)
         {
+            AppDataChangeNotifier.ScanCompleted += OnScanCompleted;
             await LoadHistoryAsync();
         }
 

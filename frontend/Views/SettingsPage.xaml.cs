@@ -51,7 +51,7 @@ namespace FaceVault.Views
                 }
 
                 ScanDepthComboBox.Text = ScanDepthPolicy.ToDisplayValue(
-                    settings.TryGetValue("scan_depth", out string scanDepth) ? scanDepth : "0");
+                    settings.TryGetValue("scan_depth", out string scanDepth) ? scanDepth : "all");
 
                 RefineTriggerCountTextBox.Text = settings.TryGetValue("refine_trigger_count", out string refineCount) ? refineCount : "200";
                 PersonMergeThresholdTextBox.Text = settings.TryGetValue("person_merge_threshold", out string mergeThreshold) ? mergeThreshold : "0.32";
