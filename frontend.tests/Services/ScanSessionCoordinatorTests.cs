@@ -311,5 +311,49 @@ public class ScanSessionCoordinatorTests
         statuses[^1].Should().Be("Completed");
     }
 
+    [Fact]
+    public async Task DelayedRunningNotification_CannotPublishAfterTerminalNotification()
+    {
+        var (grpc, updates) = CreateControlledGrpc();
+        var scheduler = new ManualScanNotificationScheduler();
+        var coordinator = new ScanSessionCoordinator(grpc, () => { }, scheduler);
+        var delayedRunningEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseDelayedRunning = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var statuses = new List<string>();
+
+        var running = coordinator.StartAsync("x");
+        await WaitUntilAsync(() => coordinator.Current.IsRunning);
+        coordinator.StateChanged += (_, snapshot) =>
+        {
+            if (snapshot.Status == "Scanning...")
+            {
+                delayedRunningEntered.TrySetResult();
+                releaseDelayedRunning.Task.GetAwaiter().GetResult();
+            }
+        };
+        coordinator.StateChanged += (_, snapshot) => statuses.Add(snapshot.Status);
+
+        await updates.Writer.WriteAsync(new ProgressUpdate
+        {
+            Total = 2, Processed = 1, StatusMessage = "Ingesting file 1/2"
+        });
+        await WaitUntilAsync(() => coordinator.Current.LatestProgress?.Processed == 1);
+
+        scheduler.AdvanceBy(TimeSpan.FromMilliseconds(100));
+        await delayedRunningEntered.Task;
+
+        await updates.Writer.WriteAsync(new ProgressUpdate
+        {
+            Total = 2, Processed = 2, Finished = true, StatusMessage = "Done"
+        });
+        updates.Writer.TryComplete();
+        await WaitUntilAsync(() => coordinator.Current.Status == "Completed");
+
+        releaseDelayedRunning.SetResult();
+        await running;
+
+        statuses.Should().Equal("Scanning...", "Completed");
+    }
+
     private static async IAsyncEnumerable<ProgressUpdate> Throwing() { await Task.Yield(); throw new InvalidOperationException("boom"); yield break; }
 }
