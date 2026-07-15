@@ -1,6 +1,8 @@
 import hashlib
 import json
 from datetime import datetime
+from dataclasses import dataclass
+from enum import Enum
 from pathlib import Path
 from typing import Optional
 import cv2
@@ -15,6 +17,19 @@ from facevault.core.linker import link_faces_to_bodies, suppress_overlapping_fac
 from facevault.core.loader import load_active_subclusters_with_exemplars
 from facevault.core.assignment import assign_face_to_subclusters
 from facevault.config import VIDEO_EXTENSIONS
+
+
+class IngestDisposition(str, Enum):
+    INGESTED = "ingested"
+    SKIPPED = "skipped"
+    CORRUPT = "corrupt"
+
+
+@dataclass(frozen=True)
+class IngestResult:
+    photo: Optional[Photo]
+    disposition: IngestDisposition
+    reason: str
 
 class IngestionService:
     DETECT_CONF_MIN = 0.5
@@ -42,11 +57,11 @@ class IngestionService:
                 h.update(chunk)
         return h.hexdigest()
 
-    def _ingest_video(self, file_path: str, batch_id: str = None) -> Optional[Photo]:
+    def _ingest_video(self, file_path: str, batch_id: str = None) -> IngestResult:
         with self.uow:
             existing = self.uow.session.query(Photo).filter_by(file_path=file_path).first()
             if existing:
-                return None
+                return IngestResult(None, IngestDisposition.SKIPPED, "existing_path")
 
         file_hash = self._hash_file(file_path)
         with self.uow:
@@ -55,8 +70,8 @@ class IngestionService:
                 if not Path(existing.file_path).is_file() and Path(file_path).is_file():
                     existing.file_path = file_path
                     self.uow.commit()
-                    return existing
-                return None
+                    return IngestResult(existing, IngestDisposition.INGESTED, "rebound_missing_path")
+                return IngestResult(None, IngestDisposition.SKIPPED, "existing_hash")
 
             result = self.face_engine.analyze_video(Path(file_path)) if self.face_engine else None
             photo = Photo(
@@ -79,7 +94,9 @@ class IngestionService:
                     batch_id=batch_id,
                 )
                 self.uow.commit()
-                return photo
+                if result is not None and result.error:
+                    return IngestResult(photo, IngestDisposition.CORRUPT, "decoder_failed")
+                return IngestResult(photo, IngestDisposition.INGESTED, "new_file")
 
             model_ver = self.uow.session.query(ModelVersion).filter_by(
                 model_name="buffalo_l", version_tag="latest"
@@ -135,15 +152,15 @@ class IngestionService:
                 batch_id=batch_id,
             )
             self.uow.commit()
-            return photo
+            return IngestResult(photo, IngestDisposition.INGESTED, "new_file")
 
-    def ingest_file(self, file_path: str, batch_id: str = None) -> Optional[Photo]:
+    def ingest_file(self, file_path: str, batch_id: str = None) -> IngestResult:
         if Path(file_path).suffix.lower() in VIDEO_EXTENSIONS:
             return self._ingest_video(file_path, batch_id)
         with self.uow:
             existing = self.uow.session.query(Photo).filter_by(file_path=file_path).first()
             if existing:
-                return None
+                return IngestResult(None, IngestDisposition.SKIPPED, "existing_path")
 
         file_hash = self._hash_file(file_path)
         
@@ -154,8 +171,8 @@ class IngestionService:
                 if not Path(existing.file_path).is_file() and Path(file_path).is_file():
                     existing.file_path = file_path
                     self.uow.commit()
-                    return existing
-                return None
+                    return IngestResult(existing, IngestDisposition.INGESTED, "rebound_missing_path")
+                return IngestResult(None, IngestDisposition.SKIPPED, "existing_hash")
 
             image = cv2.imread(file_path)
             if image is None:
@@ -167,7 +184,7 @@ class IngestionService:
                 )
                 self.uow.session.add(photo)
                 self.uow.commit()
-                return photo
+                return IngestResult(photo, IngestDisposition.CORRUPT, "decoder_failed")
 
             h, w = image.shape[:2]
             photo = Photo(
@@ -367,4 +384,4 @@ class IngestionService:
             )
 
             self.uow.commit()
-            return photo
+            return IngestResult(photo, IngestDisposition.INGESTED, "new_file")

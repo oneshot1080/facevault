@@ -8,7 +8,7 @@ from sqlalchemy.orm import sessionmaker
 
 from facevault.db.models import Base, Photo, Face, Body, Embedding, StagingItem, ModelVersion, EventLog
 from facevault.core.uow import UnitOfWork
-from facevault.core.ingestion_service import IngestionService
+from facevault.core.ingestion_service import IngestionService, IngestDisposition, IngestResult
 from facevault.engine.face_engine import FaceResult
 
 @pytest.fixture
@@ -27,12 +27,50 @@ def test_ingest_duplicate_file_is_skipped(session_factory, tmp_path):
     cv2.imwrite(str(test_file), img)
     
     # Ingest first time
-    photo1 = svc.ingest_file(str(test_file))
-    assert photo1 is not None
+    first = svc.ingest_file(str(test_file))
+    assert isinstance(first, IngestResult)
+    assert first.disposition is IngestDisposition.INGESTED
+    assert first.photo is not None
     
     # Ingest second time (same file content)
-    photo2 = svc.ingest_file(str(test_file))
-    assert photo2 is None # Skipped due to deduplication
+    second = svc.ingest_file(str(test_file))
+    assert second.disposition is IngestDisposition.SKIPPED
+    assert second.reason == "existing_path"
+    assert second.photo is None
+
+
+def test_ingest_new_image_returns_ingested_result(session_factory, tmp_path):
+    path = tmp_path / "new.jpg"
+    cv2.imwrite(str(path), np.zeros((20, 20, 3), dtype=np.uint8))
+    result = IngestionService(UnitOfWork(session_factory)).ingest_file(str(path))
+    assert isinstance(result, IngestResult)
+    assert result.disposition is IngestDisposition.INGESTED
+    assert result.photo is not None
+    assert result.reason == "new_file"
+
+
+def test_ingest_existing_hash_returns_skipped_result(session_factory, tmp_path):
+    source = tmp_path / "source.jpg"
+    duplicate = tmp_path / "duplicate.jpg"
+    image = np.zeros((20, 20, 3), dtype=np.uint8)
+    cv2.imwrite(str(source), image)
+    cv2.imwrite(str(duplicate), image)
+    service = IngestionService(UnitOfWork(session_factory))
+    service.ingest_file(str(source))
+    result = service.ingest_file(str(duplicate))
+    assert result.disposition is IngestDisposition.SKIPPED
+    assert result.reason == "existing_hash"
+    assert result.photo is None
+
+
+def test_ingest_corrupt_image_returns_corrupt_result(session_factory, tmp_path):
+    path = tmp_path / "broken.jpg"
+    path.write_bytes(b"not-an-image")
+    result = IngestionService(UnitOfWork(session_factory)).ingest_file(str(path))
+    assert result.disposition is IngestDisposition.CORRUPT
+    assert result.reason == "decoder_failed"
+    assert result.photo is not None
+    assert result.photo.status == "corrupt"
 
 
 def test_ingest_rebinds_a_missing_duplicate_photo_path(session_factory, tmp_path):
@@ -55,7 +93,9 @@ def test_ingest_rebinds_a_missing_duplicate_photo_path(session_factory, tmp_path
     rebound = svc.ingest_file(str(source))
 
     session.expire_all()
-    assert rebound is not None
+    assert rebound.disposition is IngestDisposition.INGESTED
+    assert rebound.reason == "rebound_missing_path"
+    assert rebound.photo is not None
     assert session.get(Photo, photo_id).file_path == str(source)
     assert session.query(Photo).count() == 1
     session.close()
@@ -144,7 +184,7 @@ def test_ingest_image_extracts_faces_and_bodies(session_factory, tmp_path):
     assert yolo_engine.initialized is True
 
     # Ingest photo
-    photo = svc.ingest_file(str(test_file))
+    photo = svc.ingest_file(str(test_file)).photo
     assert photo is not None
 
     # Verify records in database inside a session
@@ -227,7 +267,7 @@ def test_ingest_video_persists_one_representative_face(session_factory, tmp_path
     )
     service = IngestionService(UnitOfWork(session_factory), face_engine=face_engine)
 
-    photo = service.ingest_file(str(video))
+    photo = service.ingest_file(str(video)).photo
 
     session = session_factory()
     photo_db = session.query(Photo).one()
@@ -270,7 +310,7 @@ def test_ingest_triggers_online_assignment(session_factory, tmp_path):
     svc = IngestionService(uow, face_engine=face_engine, yolo_engine=yolo_engine)
 
     # Run ingestion
-    photo = svc.ingest_file(str(test_file))
+    photo = svc.ingest_file(str(test_file)).photo
     assert photo is not None
 
     # Verify that assignment has automatically created a Subcluster and Person
