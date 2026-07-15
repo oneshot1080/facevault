@@ -23,8 +23,10 @@ public sealed class ScanSessionCoordinator : IScanSessionCoordinator
         lock (_gate)
         {
             if (_activeScan is { IsCompleted: false }) return Task.CompletedTask;
-            _activeScan = RunScanAsync(path);
-            return _activeScan;
+            var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            _activeScan = completion.Task;
+            _ = RunScanAsync(path, completion);
+            return completion.Task;
         }
     }
 
@@ -58,7 +60,7 @@ public sealed class ScanSessionCoordinator : IScanSessionCoordinator
             current => current.IsRunning);
     }
 
-    private async Task RunScanAsync(string path)
+    private async Task RunScanAsync(string path, TaskCompletionSource completion)
     {
         _presenter = new ScanProgressPresenter(); _completionRaised = false;
         Publish(new ScanSessionSnapshot(true, false, path, "Scanning...", null, _presenter.LogText));
@@ -78,7 +80,11 @@ public sealed class ScanSessionCoordinator : IScanSessionCoordinator
         }
         catch
         { Publish(Current with { IsRunning = false, IsCancelling = false, Path = path, Status = "Error" }); }
-        finally { lock (_gate) { _activeScan = null; } }
+        finally
+        {
+            lock (_gate) { _activeScan = null; }
+            completion.TrySetResult();
+        }
     }
 
     private bool IsCurrentRunning()
