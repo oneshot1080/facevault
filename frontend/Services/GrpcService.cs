@@ -185,7 +185,7 @@ namespace FaceVault.Services
                 request.Paths.Add(path);
             }
             using var call = _client.IngestPhotos(request);
-            while (await call.ResponseStream.MoveNext(default))
+            while (await call.ResponseStream.MoveNext(default).ConfigureAwait(false))
             {
                 yield return call.ResponseStream.Current;
             }
