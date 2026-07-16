@@ -108,8 +108,18 @@ def rebuild_subclusters(session: Session, subcluster_ids: set[int]) -> set[int]:
         subcluster.status = "inactive" if subcluster.member_count == 0 else "active"
         person = session.get(Person, subcluster.person_id) if subcluster.person_id else None
         if person is not None:
-            person.dynamic_threshold = compute_accept_threshold(
-                subcluster.member_count, subcluster.intra_mean or 0.0, subcluster.intra_std or 0.0
-            )
+            primary_id = person.primary_subcluster_id
+            if primary_id is None:
+                primary_id = (
+                    session.query(Subcluster.subcluster_id)
+                    .filter(Subcluster.person_id == person.person_id)
+                    .order_by(Subcluster.subcluster_id)
+                    .first()
+                )
+                primary_id = primary_id[0] if primary_id else None
+            if primary_id == subcluster_id:
+                person.dynamic_threshold = compute_accept_threshold(
+                    subcluster.member_count, subcluster.intra_mean or 0.0, subcluster.intra_std or 0.0
+                )
         rebuilt.add(subcluster_id)
     return rebuilt
