@@ -179,7 +179,7 @@ def find_managed_hash(output_dir: Path, preview_dir: Path, file_hash: str) -> Pa
     for candidate in sorted(path for path in output_dir.rglob("*") if path.is_file()):
         try:
             resolved = candidate.resolve()
-            if resolved.is_relative_to(preview_dir):
+            if not resolved.is_relative_to(output_dir) or resolved.is_relative_to(preview_dir):
                 continue
             if _sha256(resolved) == file_hash:
                 return resolved

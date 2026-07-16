@@ -8,7 +8,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from facevault.config import Config
-from facevault.core.staging_media_service import StagingMediaService
+from facevault.core.staging_media_service import StagingMediaService, find_managed_hash
 from facevault.db.models import AppConfig, Base, Face, Photo, StagingItem
 
 
@@ -101,3 +101,31 @@ def test_preview_uses_first_video_frame(service, case):
     preview = service.ensure_preview(case)
 
     assert preview is not None and preview.is_file()
+
+
+def test_hash_relink_rejects_output_symlink_that_escapes_managed_directory(tmp_path):
+    output = tmp_path / "managed-output"
+    output.mkdir()
+    external = tmp_path / "external.jpg"
+    Image.new("RGB", (8, 8), "green").save(external)
+    escaped = output / "escaped.jpg"
+    try:
+        escaped.symlink_to(external)
+    except OSError:
+        pytest.skip("Windows symlink creation is unavailable")
+
+    found = find_managed_hash(output, tmp_path / "previews", hashlib.sha256(external.read_bytes()).hexdigest())
+
+    assert found is None
+
+
+def test_replacement_boundaries_and_confirmed_attachment(service, case, replacement):
+    service.embedding_distance = lambda *_: 0.30
+    assert service.check_replacement(case, replacement).accepted
+    service.embedding_distance = lambda *_: 0.40
+    assert service.check_replacement(case, replacement).confirmation_required
+
+    attached = service.attach_replacement(case, replacement, confirmed=True)
+
+    assert attached.state == "replacement_attached"
+    assert json.loads(case.payload_json)["replacement_path"] == str(replacement.resolve())

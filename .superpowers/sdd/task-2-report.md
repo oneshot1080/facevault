@@ -18,3 +18,9 @@
 
 - The standard sandbox prevents pytest from creating temporary directories; verification used the approved elevated runner with an explicit `D:\tmp` basetemp.
 - GitNexus found `validate_event_type` to have LOW upstream risk (one direct caller, two affected flows). The worktree index did not contain the new Task-1 migration symbols, so its impact result was UNKNOWN; the migration change is restricted to reuse of the same managed-output hash semantics.
+
+## Review follow-up
+
+- Added resolved-path containment for hash relinking: an entry discovered under managed output is rejected if resolving it escapes that directory, including symlinks.
+- Added a symlink-escape regression test that skips when Windows does not permit symlink creation, plus threshold-boundary and confirmed-replacement attachment coverage.
+- GREEN: `11 passed, 1 skipped` for the media and migration focused suites under `gpu_env`; the symlink test was skipped on this Windows environment because symlink creation was unavailable.
