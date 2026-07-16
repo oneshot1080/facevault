@@ -229,8 +229,14 @@ namespace FaceVault.Views
                 if (await confirmation.ShowAsync() != ContentDialogResult.Primary) return;
             }
             var response = await _grpcService.AttachStagingReplacementAsync(card.Item.Id, file.Path, check.ConfirmationRequired);
-            if (!response.Success) await ShowMessageAsync("Source not attached", StagingResolutionPolicy.FailureMessage(response));
-            else await LoadItemsAsync();
+            if (!response.Success)
+            {
+                // Keep the card visible so the user can pick another source and retry.
+                await ShowMessageAsync("Source not attached", StagingResolutionPolicy.ReplacementFailureMessage(card.Item.SourceState));
+                return;
+            }
+
+            await LoadItemsAsync();
         }
         private Task ShowMessageAsync(string title, string message) => new ContentDialog { Title = title, Content = message, CloseButtonText = "Close", XamlRoot = XamlRoot }.ShowAsync().AsTask();
         private async Task ShowPersonDialogAsync(StagingCard card, bool create)
