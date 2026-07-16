@@ -499,6 +499,7 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
                             raise ValueError(errors[0])
                 item.resolution, item.resolved_at = request.resolution, datetime.utcnow()
             session.commit()
+            planner.complete_allocations(allocation_results)
             return photomgmt_pb2.ActionResponse(success=True, message="Resolved staging items successfully.")
         except Exception as e:
             planner = locals().get("planner")

@@ -32,6 +32,7 @@ class StagingAllocationService:
         config = Config(session)
         self.media = StagingMediaService(session, config)
         self.organizer = FileOrganizer(Path(output_dir) if output_dir is not None else config.output_dir)
+        self.journal = FilesystemOperationJournal(self.organizer.output_dir / ".facevault-allocation-journal.json")
 
     def allocate_photo(self, photo_id: int, additional_person_ids=()) -> AllocationResult:
         photo = self.session.get(Photo, photo_id)
@@ -52,16 +53,22 @@ class StagingAllocationService:
             additional_person_ids=self._allocation_person_ids(photo_id, additional_person_ids),
         )
         allocation = self._result(photo_id, result, source_path)
+        if result.primary_destination is not None or result.copied_destinations:
+            operation = self.journal.record(source_path, result.primary_destination, result.copied_destinations)
+            allocation = AllocationResult(**{**allocation.__dict__, "operation_id": operation.operation_id})
         return allocation
 
-    @staticmethod
-    def rollback_allocations(results) -> None:
+    def rollback_allocations(self, results) -> None:
         """Undo filesystem effects for allocations whose DB transaction failed."""
-        journal = FilesystemOperationJournal()
+        journal = self.journal
         for result in results:
             if result.primary_destination is not None or result.copied_destinations:
-                journal.record(result.source_path, result.primary_destination, result.copied_destinations)
+                if result.operation_id is None:
+                    journal.record(result.source_path, result.primary_destination, result.copied_destinations)
         journal.rollback()
+
+    def complete_allocations(self, results) -> None:
+        self.journal.mark_complete(result.operation_id for result in results if result.operation_id)
 
     def allocate_group(self, subcluster_id: int, person_id: int) -> list[AllocationResult]:
         photo_ids = [

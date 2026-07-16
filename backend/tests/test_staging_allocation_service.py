@@ -210,3 +210,16 @@ def test_rollback_allocations_restores_move_and_removes_copies(tmp_path):
     assert all(not path.exists() for path in result.copied_destinations)
     session.close(); engine.dispose()
 
+
+def test_durable_journal_reconciles_after_restart(tmp_path):
+    from facevault.core.filesystem_operation import FilesystemOperationJournal
+    source = tmp_path / "source.jpg"; destination = tmp_path / "managed" / source.name
+    destination.parent.mkdir(); destination.write_bytes(b"image")
+    journal_path = tmp_path / "managed" / ".facevault-allocation-journal.json"
+    journal = FilesystemOperationJournal(journal_path)
+    journal.record(source, destination, ())
+    assert journal_path.is_file()
+    FilesystemOperationJournal.reconcile_file(journal_path)
+    assert source.is_file()
+    assert not destination.exists()
+    assert not journal_path.exists()

@@ -64,6 +64,10 @@ def init_db(db_path: Path | None = None) -> None:
     normalization_session = sessionmaker(bind=_engine, expire_on_commit=False)()
     try:
         config = Config(normalization_session)
+        from facevault.core.filesystem_operation import FilesystemOperationJournal
+        FilesystemOperationJournal.reconcile_file(
+            config.output_dir / ".facevault-allocation-journal.json"
+        )
         normalize_unresolved_staging_cases(
             normalization_session,
             config.output_dir,

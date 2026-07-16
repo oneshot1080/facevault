@@ -25,8 +25,23 @@ class FilesystemOperation:
 class FilesystemOperationJournal:
     """Track and undo a set of move/copy operations."""
 
-    def __init__(self) -> None:
+    def __init__(self, journal_path: Path | None = None) -> None:
         self.operations: list[FilesystemOperation] = []
+        self.journal_path = Path(journal_path) if journal_path else None
+
+    def _persist(self) -> None:
+        if self.journal_path is None:
+            return
+        if not self.operations:
+            try:
+                self.journal_path.unlink()
+            except FileNotFoundError:
+                pass
+            return
+        self.journal_path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = self.journal_path.with_suffix(self.journal_path.suffix + ".tmp")
+        temporary.write_text(self.export(), encoding="utf-8")
+        temporary.replace(self.journal_path)
 
     def record(self, source: Path | None, primary_destination: Path | None,
                copied_destinations=()) -> FilesystemOperation:
@@ -36,11 +51,16 @@ class FilesystemOperationJournal:
             copied_destinations=[Path(path) for path in copied_destinations],
         )
         self.operations.append(operation)
+        self._persist()
         return operation
 
-    def mark_complete(self) -> None:
+    def mark_complete(self, operation_ids=None) -> None:
+        wanted = set(operation_ids or (operation.operation_id for operation in self.operations))
         for operation in self.operations:
-            operation.completed = True
+            if operation.operation_id in wanted:
+                operation.completed = True
+        self.operations = [operation for operation in self.operations if not operation.completed]
+        self._persist()
 
     def rollback(self) -> None:
         for operation in reversed(self.operations):
@@ -60,6 +80,30 @@ class FilesystemOperationJournal:
             except OSError:
                 # Leave the journal operation unresolved for a later repair.
                 continue
+        self.operations.clear()
+        self._persist()
+
+    @classmethod
+    def reconcile_file(cls, journal_path: Path) -> None:
+        """Undo operations left by a crashed process, then remove the journal."""
+        if not journal_path.is_file():
+            return
+        journal = cls(journal_path)
+        try:
+            entries = json.loads(journal_path.read_text(encoding="utf-8"))
+            for entry in entries if isinstance(entries, list) else []:
+                if entry.get("completed"):
+                    continue
+                journal.operations.append(FilesystemOperation(
+                    operation_id=str(entry.get("operation_id") or uuid.uuid4().hex),
+                    source=Path(entry["source"]) if entry.get("source") else None,
+                    primary_destination=Path(entry["primary_destination"]) if entry.get("primary_destination") else None,
+                    copied_destinations=[Path(value) for value in entry.get("copied_destinations", [])],
+                ))
+            journal.rollback()
+        except (OSError, ValueError, TypeError, KeyError):
+            # Keep malformed journals for manual repair rather than deleting data.
+            return
 
     def export(self) -> str:
         return json.dumps([
@@ -72,4 +116,3 @@ class FilesystemOperationJournal:
             }
             for operation in self.operations
         ])
-
