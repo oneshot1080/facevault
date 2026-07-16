@@ -45,7 +45,8 @@ def test_ingest_refine_merge_and_undo_flow(tmp_path):
 
     with Session() as session:
         assert session.query(Face).count() == 2
-        assert session.query(Person).count() == 2
+        # Initial ingestion keeps unmatched faces in unidentified groups.
+        assert session.query(Person).count() == 0
         candidates = build_candidate_set(session, since=None, max_batch=5000)
         embeddings = {
             face.face_id: np.frombuffer(session.get(Embedding, face.embedding_id).vector, dtype=np.float32)
@@ -55,9 +56,15 @@ def test_ingest_refine_merge_and_undo_flow(tmp_path):
 
     job_id = RefinementService(Session).run(embeddings, request_id="e2e-request")
     with Session() as session:
-        assert session.query(EventLog).filter_by(event_type="new_subcluster_created").count() == 2
+        # Refinement only generates suggestions; unresolved groups stay staged
+        # until the user explicitly creates a person.
+        assert session.query(EventLog).filter_by(event_type="new_subcluster_created").count() == 0
+        assert session.query(Person).count() == 0
         assert session.get(BackgroundJob, job_id).status == "completed"
-        person = session.query(Person).first()
+        # Simulate explicit user resolution before exercising merge/undo.
+        person = Person(display_name="Resolved", status="active")
+        session.add(person)
+        session.flush()
         event = EventLog(
             event_type="person_merge_confirmed",
             actor="user",

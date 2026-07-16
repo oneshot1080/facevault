@@ -292,9 +292,10 @@ def test_ingest_image_extracts_faces_and_bodies(session_factory, tmp_path):
     vector_data = np.frombuffer(emb1.vector, dtype=np.float32)
     assert np.allclose(vector_data, np.ones((512,), dtype=np.float32) * 0.5)
 
-    # No staging item is created for a face discarded before quality scoring.
+    # Accepted unmatched faces are grouped in Staging for later bulk resolution.
     staging_items = session.query(StagingItem).all()
-    assert len(staging_items) == 0
+    assert len(staging_items) == 1
+    assert staging_items[0].item_type == "unidentified_group"
 
     # Verify bodies and linking
     bodies_db = session.query(Body).order_by(Body.body_id).all()
@@ -442,16 +443,16 @@ def test_ingest_triggers_online_assignment(session_factory, tmp_path):
     photo = svc.ingest_file(str(test_file)).photo
     assert photo is not None
 
-    # Verify that assignment has automatically created a Subcluster and Person
+    # Verify that assignment has automatically created an unidentified group.
     session = session_factory()
     subs = session.query(Subcluster).all()
     assert len(subs) == 1
     assert subs[0].member_count == 1
 
-    persons = session.query(Person).all()
-    assert len(persons) == 1
-    exemplar_ids = json.loads(subs[0].exemplar_face_ids)
-    assert persons[0].display_name == f"Person_{exemplar_ids[0]}" # Based on format 'Person_{face_id}'
+    assert session.query(Person).count() == 0
+    staging = session.query(StagingItem).all()
+    assert len(staging) == 1
+    assert staging[0].item_type == "unidentified_group"
 
     # Check member linkage
     members = session.query(SubclusterMember).all()

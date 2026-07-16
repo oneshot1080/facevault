@@ -118,16 +118,18 @@ def test_assign_new_subcluster(session_factory):
         assign_face_to_subclusters(uow, face_id=4, embedding=new_vec, subclusters_with_exemplars=[])
         uow.commit()
         
-    # Verify new subcluster and person created
+    # Unmatched faces create an unidentified staging group; no temporary person.
     session = session_factory()
     subclusters = session.query(Subcluster).all()
     assert len(subclusters) == 1
     assert subclusters[0].member_count == 1
     
-    persons = session.query(Person).all()
-    assert len(persons) == 1
+    assert session.query(Person).count() == 0
+    staging = session.query(StagingItem).all()
+    assert len(staging) == 1
+    assert staging[0].item_type == "unidentified_group"
     
-    logs = session.query(EventLog).filter_by(event_type="new_subcluster_created").all()
+    logs = session.query(EventLog).filter_by(event_type="unidentified_group_created").all()
     assert len(logs) == 1
     session.close()
 
