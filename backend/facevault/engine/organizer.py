@@ -304,8 +304,19 @@ class FileOrganizer:
         if not stable.exists():
             name = re.sub(r'[<>:"/\\|?*]', "_", person.display_name or "").strip(" .")
             legacy = self.output_dir / name if name else None
-            if legacy is not None and legacy.exists() and legacy.is_dir():
-                return legacy
+            marker = legacy / ".facevault-person-id" if legacy is not None else None
+            if (
+                legacy is not None
+                and legacy.exists()
+                and legacy.is_dir()
+                and marker is not None
+                and marker.is_file()
+            ):
+                try:
+                    if marker.read_text(encoding="utf-8").strip() == str(person.person_id):
+                        return legacy
+                except OSError:
+                    pass
         return stable
 
     def restore_organization(self, source: Path, result: OrganizationResult) -> None:

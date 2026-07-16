@@ -82,3 +82,24 @@ def test_refinement_rpc_streams_completion_when_empty(grpc_client):
     updates = list(grpc_client.TriggerRefinement(photomgmt_pb2.RefineRequest(max_candidates=10)))
     assert updates
     assert updates[-1].finished is True
+
+
+def test_person_name_validation_rejects_empty_and_sanitized_collision(grpc_client):
+    from facevault.db.database import get_session
+    session = get_session()
+    session.add(Person(person_id=11, display_name="A/B", status="active"))
+    session.commit()
+    session.close()
+
+    empty = grpc_client.CreatePerson(photomgmt_pb2.CreatePersonRequest(name="   "))
+    assert not empty.success
+    collision = grpc_client.CreatePerson(photomgmt_pb2.CreatePersonRequest(name="A\\B"))
+    assert not collision.success
+
+
+def test_create_person_rejects_missing_sample_path(grpc_client):
+    response = grpc_client.CreatePerson(photomgmt_pb2.CreatePersonRequest(
+        name="Missing Sample", sample_path="C:\\does-not-exist\\photo.jpg"
+    ))
+    assert not response.success
+    assert "does not exist" in response.message

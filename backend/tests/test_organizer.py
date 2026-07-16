@@ -7,6 +7,8 @@ from sqlalchemy.orm import sessionmaker
 
 from facevault.db.models import Base, EventLog, Photo
 from facevault.engine.organizer import FileOrganizer, MoveResult
+from facevault.core.file_hash import sha256_file
+from facevault.db.models import Person
 
 
 @pytest.fixture
@@ -85,3 +87,30 @@ def test_move_failure_preserves_source_and_database_path(session, tmp_path, monk
     assert photo.file_path == str(source)
     assert result.error == "denied"
     assert session.query(EventLog).count() == 0
+
+
+def test_content_hash_same_bytes_different_names(tmp_path):
+    first = tmp_path / "first.jpg"
+    second = tmp_path / "renamed.jpg"
+    first.write_bytes(b"same-content")
+    second.write_bytes(b"same-content")
+    assert sha256_file(first) == sha256_file(second)
+
+
+def test_person_directory_is_stable_and_legacy_requires_owner_marker(tmp_path):
+    organizer = FileOrganizer(tmp_path)
+    person = Person(person_id=42, display_name="Alice", status="active")
+    legacy = tmp_path / "Alice"
+    legacy.mkdir()
+    assert organizer._person_directory(person) == tmp_path / "Person_42"
+    (legacy / ".facevault-person-id").write_text("42", encoding="utf-8")
+    assert organizer._person_directory(person) == legacy
+
+
+def test_person_directory_does_not_reuse_legacy_folder_owned_by_other_person(tmp_path):
+    organizer = FileOrganizer(tmp_path)
+    legacy = tmp_path / "Alice"
+    legacy.mkdir()
+    (legacy / ".facevault-person-id").write_text("7", encoding="utf-8")
+    person = Person(person_id=42, display_name="Alice", status="active")
+    assert organizer._person_directory(person) == tmp_path / "Person_42"

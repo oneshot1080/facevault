@@ -773,7 +773,10 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
                 trigger_reason = {"action": "create_person", "name": request.name}
                 
                 # If sample path provided, copy to facevault samples folder
-                if request.sample_path and os.path.exists(request.sample_path):
+                if request.sample_path and not os.path.isfile(request.sample_path):
+                    uow.rollback()
+                    return photomgmt_pb2.ActionResponse(success=False, message="Sample path does not exist")
+                if request.sample_path and os.path.isfile(request.sample_path):
                     sample_path = Path(request.sample_path)
                     dest_dir = Path.home() / ".facevault" / "samples" / str(person.person_id)
                     dest_dir.mkdir(parents=True, exist_ok=True)
@@ -850,6 +853,8 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
                 if copied_sample is not None:
                     try:
                         copied_sample.unlink(missing_ok=True)
+                        if copied_sample.parent.exists() and not any(copied_sample.parent.iterdir()):
+                            copied_sample.parent.rmdir()
                     except OSError:
                         logger.warning("Unable to clean failed person sample %s", copied_sample)
                 return photomgmt_pb2.ActionResponse(success=False, message=str(e))
@@ -885,6 +890,8 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
                 res = face_engine.analyze_image(str(dest_file))
                 if not res.has_face or res.embedding is None:
                     copied_sample.unlink(missing_ok=True)
+                    if copied_sample.parent.exists() and not any(copied_sample.parent.iterdir()):
+                        copied_sample.parent.rmdir()
                     copied_sample = None
                     return photomgmt_pb2.ActionResponse(success=False, message="No face detected in sample image")
                 
@@ -999,6 +1006,8 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
                 if copied_sample is not None:
                     try:
                         copied_sample.unlink(missing_ok=True)
+                        if copied_sample.parent.exists() and not any(copied_sample.parent.iterdir()):
+                            copied_sample.parent.rmdir()
                     except OSError:
                         logger.warning("Unable to clean failed person sample %s", copied_sample)
                 return photomgmt_pb2.ActionResponse(success=False, message=str(e))

@@ -53,19 +53,6 @@ namespace FaceVault.Views
 
     public partial class PersonsPage : Page
     {
-        public static bool TryCreateLocalMediaUri(string path, out Uri? uri)
-        {
-            uri = null;
-            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return false;
-            try
-            {
-                var fullPath = Path.GetFullPath(path);
-                uri = new UriBuilder("file", "", -1, fullPath).Uri;
-                return true;
-            }
-            catch (Exception) { return false; }
-        }
-
         private readonly IGrpcService _grpcService;
         private readonly UserActionCommandBus _commandBus;
         private List<PersonViewModel> _allPersons = new List<PersonViewModel>();
@@ -163,7 +150,7 @@ namespace FaceVault.Views
                 {
                     try
                     {
-                        if (TryCreateLocalMediaUri(selected.Item.PhotoPaths[0], out var uri))
+                        if (LocalMediaUriPolicy.TryCreate(selected.Item.PhotoPaths[0], out var uri))
                             PersonAvatarImage.Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(uri);
                         else
                             StatusText.Text = "Preview unavailable: source is missing.";
@@ -650,7 +637,7 @@ namespace FaceVault.Views
                     LargePreviewVideo.Visibility = Visibility.Visible;
                     try
                     {
-                        if (!TryCreateLocalMediaUri(photo.FilePath, out var uri))
+                        if (!LocalMediaUriPolicy.TryCreate(photo.FilePath, out var uri))
                         {
                             StatusText.Text = "Preview unavailable: source is missing.";
                             PreviewOverlay.Visibility = Visibility.Collapsed;
@@ -670,7 +657,7 @@ namespace FaceVault.Views
                     LargePreviewImage.Visibility = Visibility.Visible;
                     try
                     {
-                        if (!TryCreateLocalMediaUri(photo.FilePath, out var uri))
+                        if (!LocalMediaUriPolicy.TryCreate(photo.FilePath, out var uri))
                         {
                             StatusText.Text = "Preview unavailable: source is missing.";
                             PreviewOverlay.Visibility = Visibility.Collapsed;
