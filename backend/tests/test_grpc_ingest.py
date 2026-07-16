@@ -39,6 +39,25 @@ def test_grpc_ingestion_stream(grpc_client, tmp_path):
     assert updates[-1].finished is True
 
 
+def test_grpc_ingestion_propagates_force_reprocess(grpc_client, tmp_path, monkeypatch):
+    test_file = tmp_path / "force.jpg"
+    cv2.imwrite(str(test_file), np.zeros((100, 100, 3), dtype=np.uint8))
+    from facevault.core.ingestion_service import IngestionService
+    original = IngestionService.ingest_file
+    seen = []
+
+    def wrapped(self, file_path, batch_id=None, force_reprocess=False):
+        seen.append(force_reprocess)
+        return original(self, file_path, batch_id=batch_id, force_reprocess=force_reprocess)
+
+    monkeypatch.setattr(IngestionService, "ingest_file", wrapped)
+    updates = list(grpc_client.IngestPhotos(
+        photomgmt_pb2.IngestRequest(paths=[str(tmp_path)], force_reprocess=True)
+    ))
+    assert updates[-1].finished is True
+    assert seen == [True]
+
+
 @pytest.mark.parametrize(
     ("value", "expected"),
     [("0", 0), ("2", 2), ("all", None), ("ALL", None), ("invalid", 0)],

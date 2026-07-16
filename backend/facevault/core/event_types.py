@@ -28,6 +28,9 @@ EVENT_TYPES = frozenset({
     "photo_ingested",
     "video_ingested",
     "face_unmatched_staged",
+    "unidentified_group_created",
+    "unidentified_group_extended",
+    "photo_force_rescanned",
     "staging_item_resolved",
 })
 

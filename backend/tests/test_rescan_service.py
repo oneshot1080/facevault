@@ -53,6 +53,22 @@ def test_remove_existing_photo_deletes_only_target_graph():
     engine.dispose()
 
 
+def test_remove_existing_photo_prefers_path_over_hash_fallback():
+    engine, factory = session_factory()
+    session = factory()
+    path_match = Photo(file_path="target.jpg", file_hash="new-hash")
+    hash_match = Photo(file_path="other.jpg", file_hash="old-hash")
+    session.add_all([path_match, hash_match])
+    session.commit()
+    result = remove_existing_photo(session, "target.jpg", "old-hash")
+    session.commit()
+    assert result.photo_id == path_match.photo_id
+    assert session.query(Photo).filter_by(file_path="target.jpg").count() == 0
+    assert session.query(Photo).filter_by(file_path="other.jpg").count() == 1
+    session.close()
+    engine.dispose()
+
+
 def test_rebuild_subcluster_caps_exemplars_and_marks_empty_inactive():
     engine, factory = session_factory()
     session = factory()

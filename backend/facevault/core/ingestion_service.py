@@ -16,6 +16,7 @@ from facevault.core.quality import calculate_quality_score
 from facevault.core.linker import link_faces_to_bodies, suppress_overlapping_faces
 from facevault.core.loader import load_active_subclusters_with_exemplars
 from facevault.core.assignment import assign_face_to_subclusters
+from facevault.core.rescan_service import remove_existing_photo, rebuild_subclusters
 from facevault.config import VIDEO_EXTENSIONS
 
 
@@ -57,16 +58,18 @@ class IngestionService:
                 h.update(chunk)
         return h.hexdigest()
 
-    def _ingest_video(self, file_path: str, batch_id: str = None) -> IngestResult:
-        with self.uow:
-            existing = self.uow.session.query(Photo).filter_by(file_path=file_path).first()
-            if existing:
-                return IngestResult(None, IngestDisposition.SKIPPED, "existing_path")
+    def _ingest_video(self, file_path: str, batch_id: str = None, force_reprocess: bool = False) -> IngestResult:
+        if not force_reprocess:
+            with self.uow:
+                existing = self.uow.session.query(Photo).filter_by(file_path=file_path).first()
+                if existing:
+                    return IngestResult(None, IngestDisposition.SKIPPED, "existing_path")
 
         file_hash = self._hash_file(file_path)
         with self.uow:
+            removal = remove_existing_photo(self.uow.session, file_path, file_hash) if force_reprocess else None
             existing = self.uow.session.query(Photo).filter_by(file_hash=file_hash).first()
-            if existing:
+            if existing and not force_reprocess:
                 if not Path(existing.file_path).is_file() and Path(file_path).is_file():
                     existing.file_path = file_path
                 self.uow.commit()
@@ -76,6 +79,9 @@ class IngestionService:
                 return IngestResult(None, IngestDisposition.SKIPPED, "existing_hash")
 
             result = self.face_engine.analyze_video(Path(file_path)) if self.face_engine else None
+            if force_reprocess and (result is None or result.error):
+                self.uow.rollback()
+                return IngestResult(None, IngestDisposition.CORRUPT, "decoder_failed_preserved_existing")
             photo = Photo(
                 file_path=file_path,
                 file_hash=file_hash,
@@ -87,12 +93,15 @@ class IngestionService:
 
             if result is None or not result.has_face or result.embedding is None:
                 self.uow.event_log.add_log(
-                    event_type="video_ingested",
+                    event_type="photo_force_rescanned" if force_reprocess else "video_ingested",
                     actor="system",
                     target_type="photo",
                     target_id=photo.photo_id,
                     trigger_reason={"reason": "video_frame_sampling", "file_path": file_path},
-                    after_state={"faces_detected": 0, "error": result.error if result else None},
+                    after_state={"faces_detected": 0, "error": result.error if result else None,
+                                 "old_photo_id": removal.photo_id if removal else None,
+                                 "replacement_photo_id": photo.photo_id if force_reprocess else None,
+                                 "rebuilt_subcluster_ids": []},
                     batch_id=batch_id,
                 )
                 self.uow.commit()
@@ -144,32 +153,38 @@ class IngestionService:
                 embedding=vector,
                 subclusters_with_exemplars=load_active_subclusters_with_exemplars(self.uow.session),
             )
+            rebuilt_ids = rebuild_subclusters(self.uow.session, removal.affected_subcluster_ids) if removal else set()
             self.uow.event_log.add_log(
-                event_type="video_ingested",
+                event_type="photo_force_rescanned" if force_reprocess else "video_ingested",
                 actor="system",
                 target_type="photo",
                 target_id=photo.photo_id,
                 trigger_reason={"reason": "video_frame_sampling", "file_path": file_path},
-                after_state={"faces_detected": 1, "sample_count": result.face_count},
+                after_state={"faces_detected": 1, "sample_count": result.face_count,
+                             "old_photo_id": removal.photo_id if removal else None,
+                             "replacement_photo_id": photo.photo_id if force_reprocess else None,
+                             "rebuilt_subcluster_ids": sorted(rebuilt_ids)},
                 batch_id=batch_id,
             )
             self.uow.commit()
             return IngestResult(photo, IngestDisposition.INGESTED, "new_file")
 
-    def ingest_file(self, file_path: str, batch_id: str = None) -> IngestResult:
+    def ingest_file(self, file_path: str, batch_id: str = None, force_reprocess: bool = False) -> IngestResult:
         if Path(file_path).suffix.lower() in VIDEO_EXTENSIONS:
-            return self._ingest_video(file_path, batch_id)
-        with self.uow:
-            existing = self.uow.session.query(Photo).filter_by(file_path=file_path).first()
-            if existing:
-                return IngestResult(None, IngestDisposition.SKIPPED, "existing_path")
+            return self._ingest_video(file_path, batch_id, force_reprocess)
+        if not force_reprocess:
+            with self.uow:
+                existing = self.uow.session.query(Photo).filter_by(file_path=file_path).first()
+                if existing:
+                    return IngestResult(None, IngestDisposition.SKIPPED, "existing_path")
 
         file_hash = self._hash_file(file_path)
         
         with self.uow:
+            removal = remove_existing_photo(self.uow.session, file_path, file_hash) if force_reprocess else None
             # Check for duplicate
             existing = self.uow.session.query(Photo).filter_by(file_hash=file_hash).first()
-            if existing:
+            if existing and not force_reprocess:
                 if not Path(existing.file_path).is_file() and Path(file_path).is_file():
                     existing.file_path = file_path
                     self.uow.commit()
@@ -178,6 +193,9 @@ class IngestionService:
 
             image = cv2.imread(file_path)
             if image is None:
+                if removal is not None:
+                    self.uow.rollback()
+                    return IngestResult(None, IngestDisposition.CORRUPT, "decoder_failed_preserved_existing")
                 photo = Photo(
                     file_path=file_path,
                     file_hash=file_hash,
@@ -376,7 +394,7 @@ class IngestionService:
 
             # Log events into event_log
             self.uow.event_log.add_log(
-                event_type="photo_ingested",
+                event_type="photo_force_rescanned" if force_reprocess else "photo_ingested",
                 actor="system",
                 target_type="photo",
                 target_id=photo.photo_id,
@@ -384,7 +402,10 @@ class IngestionService:
                 after_state={
                     "file_hash": file_hash,
                     "faces_detected": len(detected_faces),
-                    "bodies_detected": len(detected_bodies)
+                    "bodies_detected": len(detected_bodies),
+                    "old_photo_id": removal.photo_id if removal else None,
+                    "replacement_photo_id": photo.photo_id if force_reprocess else None,
+                    "rebuilt_subcluster_ids": sorted(rebuild_subclusters(self.uow.session, removal.affected_subcluster_ids)) if removal else [],
                 },
                 batch_id=batch_id
             )

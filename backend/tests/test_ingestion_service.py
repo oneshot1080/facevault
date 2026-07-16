@@ -63,6 +63,43 @@ def test_ingest_existing_hash_returns_skipped_result(session_factory, tmp_path):
     assert result.photo is None
 
 
+def test_force_reprocess_replaces_photo_and_logs_event(session_factory, tmp_path):
+    path = tmp_path / "force.jpg"
+    cv2.imwrite(str(path), np.zeros((20, 20, 3), dtype=np.uint8))
+    service = IngestionService(UnitOfWork(session_factory))
+    first = service.ingest_file(str(path), batch_id="first")
+    forced = service.ingest_file(str(path), batch_id="rescan", force_reprocess=True)
+
+    assert forced.disposition is IngestDisposition.INGESTED
+    assert forced.photo is not None
+    session = session_factory()
+    assert session.query(Photo).count() == 1
+    assert session.query(Face).filter_by(photo_id=forced.photo.photo_id).count() == 0
+    event = session.query(EventLog).filter_by(event_type="photo_force_rescanned").one()
+    payload = json.loads(event.after_state)
+    assert event.batch_id == "rescan"
+    assert payload["old_photo_id"] == first.photo.photo_id
+    assert payload["replacement_photo_id"] == forced.photo.photo_id
+    session.close()
+
+
+def test_force_reprocess_decode_failure_preserves_existing_photo(session_factory, tmp_path):
+    path = tmp_path / "force-broken.jpg"
+    cv2.imwrite(str(path), np.zeros((20, 20, 3), dtype=np.uint8))
+    service = IngestionService(UnitOfWork(session_factory))
+    first = service.ingest_file(str(path))
+    path.write_bytes(b"not-an-image")
+
+    result = service.ingest_file(str(path), force_reprocess=True)
+
+    assert result.disposition is IngestDisposition.CORRUPT
+    assert result.reason == "decoder_failed_preserved_existing"
+    session = session_factory()
+    assert session.get(Photo, first.photo.photo_id) is not None
+    assert session.query(Photo).count() == 1
+    session.close()
+
+
 def test_ingest_corrupt_image_returns_corrupt_result(session_factory, tmp_path):
     path = tmp_path / "broken.jpg"
     path.write_bytes(b"not-an-image")
@@ -136,6 +173,37 @@ class MockYoloEngine:
 
     def detect_bodies(self, image):
         return self.bodies
+
+
+def test_force_reprocess_rebuilds_face_embedding_graph(session_factory, tmp_path):
+    path = tmp_path / "force-face.jpg"
+    cv2.imwrite(str(path), np.zeros((200, 200, 3), dtype=np.uint8))
+    face = MockFace((50, 50, 100, 100), 0.99, (0.0, 0.0, 0.0), np.ones(512, dtype=np.float32))
+    service = IngestionService(UnitOfWork(session_factory), face_engine=MockFaceEngine([face]))
+    first = service.ingest_file(str(path))
+    forced = service.ingest_file(str(path), batch_id="force-face", force_reprocess=True)
+    session = session_factory()
+    assert session.query(Photo).count() == 1
+    assert session.query(Face).filter_by(photo_id=forced.photo.photo_id).count() == 1
+    assert session.query(Embedding).count() == 1
+    assert session.query(EventLog).filter_by(event_type="photo_force_rescanned").one().batch_id == "force-face"
+    session.close()
+
+
+def test_force_reprocess_video_replaces_and_logs(session_factory, tmp_path):
+    path = tmp_path / "force.mp4"
+    path.write_bytes(b"video-content")
+    result = FaceResult(has_face=True, embedding=np.ones(512, dtype=np.float32), bbox=(1, 2, 10, 20), det_score=0.9, face_count=1)
+    service = IngestionService(UnitOfWork(session_factory), face_engine=MockFaceEngine([], video_result=result))
+    service.ingest_file(str(path))
+    forced = service.ingest_file(str(path), batch_id="force-video", force_reprocess=True)
+    session = session_factory()
+    assert forced.disposition is IngestDisposition.INGESTED
+    assert session.query(Photo).count() == 1
+    event = session.query(EventLog).filter_by(event_type="photo_force_rescanned").one()
+    assert event.batch_id == "force-video"
+    assert json.loads(event.after_state)["old_photo_id"] is not None
+    session.close()
 
 def test_ingest_image_extracts_faces_and_bodies(session_factory, tmp_path):
     # Create a 200x200 black image

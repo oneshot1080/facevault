@@ -1106,7 +1106,11 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
                     )
                     return
                 try:
-                    result = svc.ingest_file(str(file_path), batch_id=batch_id)
+                    result = svc.ingest_file(
+                        str(file_path),
+                        batch_id=batch_id,
+                        force_reprocess=bool(request.force_reprocess),
+                    )
                     if result.disposition is IngestDisposition.SKIPPED:
                         skipped += 1
                     elif result.disposition is IngestDisposition.CORRUPT:

@@ -46,7 +46,11 @@ def _payload_references(payload: str, face_ids: set[int], subcluster_ids: set[in
 
 def remove_existing_photo(session: Session, file_path: str, file_hash: str) -> RescanRemovalResult | None:
     """Remove the matching photo and all recognition graph rows in the session transaction."""
-    photo = session.query(Photo).filter((Photo.file_path == file_path) | (Photo.file_hash == file_hash)).first()
+    # Prefer an exact path match.  Only fall back to hash when no path row
+    # exists, preventing a stale hash from deleting an unrelated path.
+    photo = session.query(Photo).filter_by(file_path=file_path).first()
+    if photo is None:
+        photo = session.query(Photo).filter_by(file_hash=file_hash).first()
     if photo is None:
         return None
     photo_id, original_path, original_hash = photo.photo_id, photo.file_path, photo.file_hash
