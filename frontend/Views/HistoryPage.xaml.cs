@@ -120,7 +120,14 @@ namespace FaceVault.Views
                 }
                 else
                 {
-                    StatusText.Text = $"Undo failed: {response.Message}";
+                    var detail = response.Message;
+                    if (detail.Contains("filesystem_conflict", StringComparison.OrdinalIgnoreCase))
+                        detail = "Undo blocked: the file was changed or moved outside FaceVault. " + detail;
+                    else if (detail.Contains("already_reverted", StringComparison.OrdinalIgnoreCase))
+                        detail = "Undo skipped: this event was already reverted. " + detail;
+                    else if (detail.Contains("not_found", StringComparison.OrdinalIgnoreCase))
+                        detail = "Undo failed: event no longer exists. " + detail;
+                    StatusText.Text = $"Undo failed: {detail}";
                 }
             }
             catch (Exception ex)

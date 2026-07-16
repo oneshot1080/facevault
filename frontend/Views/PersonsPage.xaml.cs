@@ -558,8 +558,28 @@ namespace FaceVault.Views
             var selected = _allPersons.Where(p => p.IsSelected).ToList();
             if (selected.Count != 2) return;
 
+            // Do not silently infer direction from selection order. Ask the
+            // user to confirm which identity is the source and which survives.
             var source = selected[0];
             var target = selected[1];
+            var direction = new ComboBox { Header = "Merge source (will be archived)", ItemsSource = selected, DisplayMemberPath = "Name", SelectedIndex = 0 };
+            var survivor = new ComboBox { Header = "Merge target (will survive)", ItemsSource = selected, DisplayMemberPath = "Name", SelectedIndex = 1, Margin = new Thickness(0, 12, 0, 0) };
+            var directionPanel = new StackPanel { Children = { direction, survivor } };
+            var directionDialog = new ContentDialog {
+                Title = "Choose merge direction",
+                Content = directionPanel,
+                PrimaryButtonText = "Continue",
+                CloseButtonText = "Cancel",
+                DefaultButton = ContentDialogButton.Primary,
+                XamlRoot = this.XamlRoot
+            };
+            if (await directionDialog.ShowAsync() != ContentDialogResult.Primary || direction.SelectedItem == survivor.SelectedItem)
+            {
+                StatusText.Text = "Merge cancelled: choose two different source and target identities.";
+                return;
+            }
+            source = (PersonViewModel)direction.SelectedItem;
+            target = (PersonViewModel)survivor.SelectedItem;
 
             try
             {

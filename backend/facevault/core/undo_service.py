@@ -15,6 +15,8 @@ class UndoResult:
     event_id: int
     batch_id: str | None
     restored: bool
+    status: str = "success"
+    message: str = ""
 
 
 class UndoService:
@@ -25,12 +27,21 @@ class UndoService:
     def undo_event(self, event_id: int) -> UndoResult:
         event = self.session.get(EventLog, event_id)
         if event is None:
-            raise ValueError(f"Event log entry not found: {event_id}")
+            return UndoResult(event_id, None, False, "not_found", f"Event log entry not found: {event_id}")
+        already = self.session.query(EventLog).filter(
+            EventLog.event_type == "person_merge_reverted",
+            EventLog.trigger_reason.contains(f'"event_id": {event_id}'),
+        ).first()
+        if already:
+            return UndoResult(event_id, event.batch_id, False, "already_reverted", f"Event {event_id} was already reverted")
         if event.before_state is None:
             raise ValueError(f"Event {event_id} has no before_state")
 
         before = json.loads(event.before_state)
-        self._restore(event, before)
+        try:
+            self._restore(event, before)
+        except FileNotFoundError as exc:
+            return UndoResult(event_id, event.batch_id, False, "filesystem_conflict", str(exc))
         self.event_log.add_log(
             event_type="person_merge_reverted",
             actor="user",
@@ -41,7 +52,7 @@ class UndoService:
             trigger_reason={"action": "undo", "event_id": event_id},
             batch_id=event.batch_id,
         )
-        return UndoResult(event_id, event.batch_id, True)
+        return UndoResult(event_id, event.batch_id, True, "success", f"Event {event_id} reverted")
 
     def undo_batch(self, batch_id: str) -> list[UndoResult]:
         events = (
@@ -51,7 +62,7 @@ class UndoService:
             .all()
         )
         if not events:
-            raise ValueError(f"No reversible events found for batch: {batch_id}")
+            return [UndoResult(0, batch_id, False, "not_found", f"No reversible events found for batch: {batch_id}")]
         return [self.undo_event(event.event_id) for event in events]
 
     def _restore(self, event: EventLog, before: dict) -> None:

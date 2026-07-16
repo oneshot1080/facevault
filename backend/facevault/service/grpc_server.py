@@ -18,7 +18,7 @@ from facevault.service import photomgmt_pb2
 from facevault.service import photomgmt_pb2_grpc
 from facevault.db.database import get_session
 from facevault.db.models import Person, Photo
-from facevault.config import Config, IMAGE_EXTENSIONS, VIDEO_EXTENSIONS
+from facevault.config import Config, IMAGE_EXTENSIONS, VIDEO_EXTENSIONS, validate_setting, validate_folder_sets
 from facevault.service.inference_engine_cache import InferenceEngineCache
 from facevault.core.file_hash import sha256_file
 
@@ -366,19 +366,24 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
         session = get_session()
         try:
             cfg = Config(session)
-            before = {key: cfg.get(key) for key in request.settings.keys()}
-            for key, val in request.settings.items():
+            validated = {key: validate_setting(key, val) for key, val in request.settings.items()}
+            watched = validated.get("watched_folders", cfg.get("watched_folders") or "").split(",")
+            excluded = validated.get("exclude_folders", cfg.get("exclude_folders") or "").split(",")
+            output = validated.get("output_dir", cfg.get("output_dir") or "")
+            validate_folder_sets(watched, excluded, output)
+            before = {key: cfg.get(key) for key in validated}
+            for key, val in validated.items():
                 cfg.set(key, val)
-            after = {key: cfg.get(key) or "" for key in request.settings.keys()}
+            after = {key: cfg.get(key) or "" for key in validated}
             from facevault.core.event_log_repo import EventLogRepository
             EventLogRepository(session).add_log(
                 "config_changed", "user", "config", 0,
-                {"reason": "user_config_update", "keys": sorted(request.settings.keys())},
+                {"reason": "user_config_update", "keys": sorted(validated.keys())},
                 before_state=before,
                 after_state=after,
             )
             session.commit()
-            if {"gpu_backend", "gpu_device_id"} & set(request.settings):
+            if {"gpu_backend", "gpu_device_id"} & set(validated):
                 self._engine_cache.invalidate()
             # Return fresh config
             return photomgmt_pb2.ConfigResponse(settings=after)
@@ -1143,16 +1148,33 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
             
             logs = query.order_by(DBEventLog.event_id.desc()).limit(request.limit or 50).offset(request.offset or 0).all()
             for log in logs:
+                raw_before, raw_after, raw_reason = log.before_state or "", log.after_state or "", log.trigger_reason or ""
+                malformed = []
+                for label, raw in (("before_state", raw_before), ("after_state", raw_after), ("trigger_reason", raw_reason)):
+                    if raw:
+                        try:
+                            json.loads(raw)
+                        except (TypeError, ValueError):
+                            malformed.append(label)
+                event_type = log.event_type
+                if malformed:
+                    event_type = "data_error"
+                    raw_reason = json.dumps({
+                        "data_error": malformed,
+                        "raw_trigger_reason": raw_reason,
+                        "raw_before_state": raw_before,
+                        "raw_after_state": raw_after,
+                    }, sort_keys=True)
                 yield photomgmt_pb2.EventLogEntry(
                     event_id=log.event_id,
                     timestamp=log.ts.isoformat() if log.ts else "",
-                    event_type=log.event_type,
+                    event_type=event_type,
                     actor=log.actor or "",
                     target_type=log.target_type,
                     target_id=log.target_id,
-                    before_state=log.before_state or "",
-                    after_state=log.after_state or "",
-                    trigger_reason=log.trigger_reason or "",
+                    before_state=raw_before,
+                    after_state=raw_after,
+                    trigger_reason=raw_reason,
                     batch_id=log.batch_id or ""
                 )
         finally:
@@ -1397,9 +1419,17 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
             from facevault.core.undo_service import UndoService
             result = UndoService(session, EventLogRepository(session)).undo_batch(request.batch_id)
             session.commit()
+            summary = {
+                "batch_id": request.batch_id,
+                "results": [
+                    {"event_id": r.event_id, "status": r.status, "message": r.message}
+                    for r in result
+                ],
+            }
+            failed = [r for r in result if not r.restored]
             return photomgmt_pb2.ActionResponse(
-                success=True,
-                message=f"Undid {len(result)} event(s) in batch {request.batch_id}",
+                success=not failed,
+                message=json.dumps(summary, sort_keys=True),
             )
         except Exception as exc:
             session.rollback()
@@ -1550,8 +1580,11 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
         session = get_session()
         try:
             cfg = Config(session)
-            cfg.set("watched_folders", ",".join(request.watched_folders))
-            cfg.set("exclude_folders", ",".join(request.exclude_folders))
+            watched = list(request.watched_folders)
+            excluded = list(request.exclude_folders)
+            validate_folder_sets(watched, excluded, str(cfg.output_dir))
+            cfg.set("watched_folders", validate_setting("watched_folders", ",".join(watched)))
+            cfg.set("exclude_folders", validate_setting("exclude_folders", ",".join(excluded)))
             return photomgmt_pb2.ActionResponse(
                 success=True,
                 message="Folders updated successfully."
