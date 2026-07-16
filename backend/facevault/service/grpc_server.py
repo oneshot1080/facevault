@@ -147,6 +147,9 @@ def _staging_payload_for_display(session, item) -> dict:
             "review_reason",
             "low_quality_face" if payload.get("quality_score") is not None else "ambiguous_identity_match",
         )
+    if item.item_type == "unidentified_group":
+        subcluster = session.get(Subcluster, payload.get("subcluster_id"))
+        payload["member_count"] = subcluster.member_count if subcluster else 0
     return payload
 
 
@@ -353,7 +356,7 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
     def ResolveStagingItems(self, request, context):
         session = get_session()
         try:
-            from facevault.db.models import StagingItem, Person, Subcluster, SubclusterMember, Face, Embedding
+            from facevault.db.models import StagingItem, Person, Subcluster, SubclusterMember, Face, Embedding, EventLog
             for sid in request.staging_ids:
                 item = session.get(StagingItem, sid)
                 if item:
@@ -365,6 +368,39 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
                         payload = json.loads(item.payload_json)
                         if item.item_type == "suggested_split" and request.resolution.startswith("split:"):
                             _resolve_split(session, item, request.resolution)
+                            continue
+                        if item.item_type == "unidentified_group" and request.resolution.startswith(("create:", "assign:")):
+                            subcluster = session.get(Subcluster, payload.get("subcluster_id"))
+                            if subcluster is None or subcluster.status != "unidentified":
+                                raise ValueError("Unidentified group is unavailable")
+                            if request.resolution.startswith("create:"):
+                                display_name = request.resolution[7:].strip()
+                                if not display_name:
+                                    raise ValueError("A person name is required")
+                                person = session.query(Person).filter_by(display_name=display_name, status="active").first()
+                                if person is None:
+                                    person = Person(display_name=display_name, status="active")
+                                    session.add(person)
+                                    session.flush()
+                            else:
+                                person = session.get(Person, int(request.resolution[7:]))
+                                if person is None or person.status != "active":
+                                    raise ValueError("Target person not found")
+                            subcluster.person_id = person.person_id
+                            subcluster.status = "active"
+                            if person.primary_subcluster_id is None:
+                                person.primary_subcluster_id = subcluster.subcluster_id
+                            session.add(EventLog(
+                                event_type="unidentified_group_resolved",
+                                actor="user",
+                                target_type="subcluster",
+                                target_id=subcluster.subcluster_id,
+                                trigger_reason=json.dumps({"resolution": request.resolution}),
+                                after_state=json.dumps({
+                                    "person_id": person.person_id,
+                                    "member_count": subcluster.member_count,
+                                }),
+                            ))
                             continue
                         face_id = payload.get("face_id")
                         face = session.get(Face, face_id) if face_id else None
@@ -1086,42 +1122,29 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
                                 photo = move_session.get(Photo, result.photo.photo_id)
                                 if photo is None:
                                     raise ValueError("Ingested photo row is unavailable")
-                                move_result = organizer.move_ingested_photo(
-                                    move_session, photo, output_dir, batch_id=batch_id
+                                original_path = Path(photo.file_path)
+                                organization = organizer.organize_scanned_photo(
+                                    move_session, photo, batch_id=batch_id
                                 )
-                                if not move_result.moved:
+                                if organization.primary_destination is None or organization.error:
                                     move_session.rollback()
+                                    organizer.restore_organization(original_path, organization)
                                     errors += 1
                                 else:
                                     try:
                                         move_session.commit()
                                     except Exception:
-                                        # The filesystem move happened before the DB commit.  If the
-                                        # commit fails, put the file back so the DB path remains valid.
+                                        # The filesystem changes happen before the DB commit.  Put the
+                                        # original file and any identity copies back on commit failure.
                                         try:
                                             move_session.rollback()
                                         except Exception:
-                                            logger.exception("Failed to rollback move transaction for %s", file_path)
-                                        photo.file_path = str(move_result.source)
-                                        if move_result.destination is not None and move_result.destination.exists():
-                                            try:
-                                                move_result.source.parent.mkdir(parents=True, exist_ok=True)
-                                                if not move_result.source.exists():
-                                                    shutil.move(str(move_result.destination), str(move_result.source))
-                                                else:
-                                                    logger.error(
-                                                        "Unable to restore %s after commit failure; source exists",
-                                                        move_result.source,
-                                                    )
-                                            except Exception:
-                                                logger.exception(
-                                                    "Failed to restore %s after commit failure",
-                                                    move_result.source,
-                                                )
+                                            logger.exception("Failed to rollback organization transaction for %s", file_path)
+                                        organizer.restore_organization(original_path, organization)
                                         errors += 1
-                                        logger.error("Failed to commit move for %s", file_path)
+                                        logger.error("Failed to commit organization for %s", file_path)
                                     else:
-                                        moved += 1
+                                        moved += 1 + len(organization.copied_destinations)
                             except Exception as exc:
                                 move_session.rollback()
                                 errors += 1

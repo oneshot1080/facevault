@@ -41,6 +41,15 @@
             <Button x:Name="MergeButton" Content="Merge Selected" Click="MergeButton_Click" 
                     IsEnabled="False" Background="{ThemeResource AccentPurpleBrush}" Foreground="White" BorderBrush="Transparent" HorizontalAlignment="Stretch"/>
             <TextBlock x:Name="StatusText" VerticalAlignment="Center" Foreground="#10B981" FontWeight="SemiBold" TextWrapping="Wrap"/>
+            <Expander Header="Scan Activity" IsExpanded="True">
+                <ListView x:Name="ScanActivityList" MaxHeight="160" SelectionMode="None" Background="Transparent">
+                    <ListView.ItemTemplate>
+                        <DataTemplate x:DataType="local:ScanActivityItem">
+                            <TextBlock Text="{x:Bind Text}" TextWrapping="Wrap" Foreground="{ThemeResource TextSecondaryBrush}" Margin="0,3"/>
+                        </DataTemplate>
+                    </ListView.ItemTemplate>
+                </ListView>
+            </Expander>
         </StackPanel>
 
         <!-- Left: Persons List -->

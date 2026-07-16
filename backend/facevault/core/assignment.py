@@ -1,9 +1,19 @@
 import json
+from dataclasses import dataclass
+
 import numpy as np
-from facevault.db.models import Face, Subcluster, Person, StagingItem, SubclusterMember
+from facevault.db.models import Subcluster, StagingItem, SubclusterMember
 from facevault.core.uow import UnitOfWork
 from facevault.core.threshold import compute_accept_threshold
 from facevault.core.exemplars import cosine_distance, update_exemplars
+
+
+@dataclass(frozen=True)
+class AssignmentResult:
+    person_id: int | None
+    subcluster_id: int
+    staged: bool
+
 
 def assign_face_to_subclusters(
     uow: UnitOfWork,
@@ -73,7 +83,11 @@ def assign_face_to_subclusters(
                     "accept_threshold_used": accept_thresh
                 }
             )
-            return
+            return AssignmentResult(
+                person_id=best_subcluster.person_id,
+                subcluster_id=best_subcluster.subcluster_id,
+                staged=False,
+            )
             
         elif best_distance <= review_thresh:
             # Uncertain -> Stage
@@ -99,40 +113,92 @@ def assign_face_to_subclusters(
                     "threshold": accept_thresh
                 }
             )
-            return
+            return AssignmentResult(
+                person_id=None,
+                subcluster_id=best_subcluster.subcluster_id,
+                staged=True,
+            )
 
-    # No existing subcluster is close enough: create the first subcluster for
-    # this newly observed identity. Person_{face_id} is an intentionally
-    # provisional display name and remains editable from the UI.
-    face_obj = uow.session.query(Face).filter_by(face_id=face_id).first()
-    if face_obj is None:
-        face_obj = Face(face_id=face_id, embedding_id=None)
-        uow.session.add(face_obj)
-        uow.session.flush()
+    unidentified_groups = (
+        uow.session.query(Subcluster)
+        .filter(Subcluster.person_id.is_(None), Subcluster.status == "unidentified")
+        .all()
+    )
+    matching_group = None
+    matching_distance = 1.0
+    for group in unidentified_groups:
+        if not group.centroid_vector:
+            continue
+        group_embedding = np.frombuffer(group.centroid_vector, dtype=np.float32)
+        if group_embedding.size != embedding.size:
+            continue
+        distance = cosine_distance(embedding, group_embedding)
+        threshold = compute_accept_threshold(
+            group.member_count,
+            group.intra_mean or 0.32,
+            group.intra_std or 0.0,
+            k=k,
+        )
+        if distance <= threshold and distance < matching_distance:
+            matching_group = group
+            matching_distance = distance
 
-    person = Person(display_name=f"Person_{face_id}", status="active")
-    uow.session.add(person)
-    uow.session.flush()
+    if matching_group is not None:
+        exemplar_face_ids = json.loads(matching_group.exemplar_face_ids or "[]")
+        exemplar_face_ids.append(face_id)
+        matching_group.exemplar_face_ids = json.dumps(exemplar_face_ids)
+        matching_group.member_count += 1
+        uow.session.add(SubclusterMember(
+            subcluster_id=matching_group.subcluster_id,
+            face_id=face_id,
+            distance_to_nearest_exemplar=matching_distance,
+            assignment_method="unidentified_group",
+        ))
+        uow.event_log.add_log(
+            event_type="unidentified_group_extended",
+            actor="system",
+            target_type="subcluster",
+            target_id=matching_group.subcluster_id,
+            trigger_reason={
+                "algorithm": "online_assignment",
+                "reason": "matches_unidentified_group",
+                "distance_to_nearest_exemplar": matching_distance,
+            },
+        )
+        return AssignmentResult(
+            person_id=None,
+            subcluster_id=matching_group.subcluster_id,
+            staged=True,
+        )
+
+    # A face with no confirmed match is staged in an identity-less group. A
+    # person is only created after the user resolves the group from Staging.
     subcluster = Subcluster(
-        person_id=person.person_id,
+        person_id=None,
         exemplar_face_ids=json.dumps([face_id]),
         centroid_vector=embedding.astype(np.float32).tobytes(),
         member_count=1,
         intra_mean=0.0,
         intra_std=0.0,
-        status="active",
+        status="unidentified",
     )
     uow.session.add(subcluster)
     uow.session.flush()
-    person.primary_subcluster_id = subcluster.subcluster_id
     uow.session.add(SubclusterMember(
         subcluster_id=subcluster.subcluster_id,
         face_id=face_id,
         distance_to_nearest_exemplar=0.0,
         assignment_method="auto",
     ))
+    uow.session.add(StagingItem(
+        item_type="unidentified_group",
+        payload_json=json.dumps({
+            "subcluster_id": subcluster.subcluster_id,
+            "face_id": face_id,
+        }),
+    ))
     uow.event_log.add_log(
-        event_type="new_subcluster_created",
+        event_type="unidentified_group_created",
         actor="system",
         target_type="subcluster",
         target_id=subcluster.subcluster_id,
@@ -143,10 +209,9 @@ def assign_face_to_subclusters(
             "accept_threshold_used": None,
         },
         after_state={
-            "person_id": person.person_id,
             "subcluster_id": subcluster.subcluster_id,
             "exemplar_face_ids": [face_id],
             "member_count": 1,
         },
     )
-    return
+    return AssignmentResult(person_id=None, subcluster_id=subcluster.subcluster_id, staged=True)

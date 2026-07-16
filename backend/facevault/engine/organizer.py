@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
@@ -10,7 +11,7 @@ from typing import Optional
 
 from sqlalchemy.orm import Session
 
-from facevault.db.models import EventLog, Photo
+from facevault.db.models import EventLog, Face, Person, Photo, Subcluster, SubclusterMember
 try:  # Legacy undo support; current schema has no OperationHistory table.
     from facevault.db.models import OperationHistory
 except ImportError:  # pragma: no cover - retained only for old databases
@@ -24,6 +25,15 @@ class MoveResult:
     moved: bool
     source: Path
     destination: Optional[Path]
+    error: Optional[str] = None
+
+
+@dataclass(frozen=True)
+class OrganizationResult:
+    primary_destination: Optional[Path]
+    copied_destinations: tuple[Path, ...]
+    unknown: bool
+    staged_faces: int
     error: Optional[str] = None
 
 
@@ -119,6 +129,141 @@ class FileOrganizer:
             photo.file_path = str(source)
             session.rollback()
             return MoveResult(False, source, None, str(exc))
+
+    def organize_scanned_photo(
+        self,
+        session: Session,
+        photo: Photo,
+        batch_id: str | None = None,
+    ) -> OrganizationResult:
+        """Move one scanned file to its canonical identity folder and copy it
+        for any additional confirmed identities.
+
+        A confirmed identity is an active person linked to an active
+        subcluster containing a face from this photo.  Files without such an
+        identity always go to ``Unknown``; unidentified faces remain in
+        Staging through their assignment group.
+        """
+        face_ids = [face_id for (face_id,) in session.query(Face.face_id).filter_by(photo_id=photo.photo_id)]
+        recognized_people = []
+        staged_faces = 0
+        if face_ids:
+            recognized_people = (
+                session.query(Person)
+                .join(Subcluster, Subcluster.person_id == Person.person_id)
+                .join(SubclusterMember, SubclusterMember.subcluster_id == Subcluster.subcluster_id)
+                .filter(
+                    SubclusterMember.face_id.in_(face_ids),
+                    Person.status == "active",
+                    Subcluster.status == "active",
+                )
+                .order_by(Person.person_id)
+                .distinct()
+                .all()
+            )
+            staged_faces = (
+                session.query(Face.face_id)
+                .join(SubclusterMember, SubclusterMember.face_id == Face.face_id)
+                .join(Subcluster, Subcluster.subcluster_id == SubclusterMember.subcluster_id)
+                .filter(Face.face_id.in_(face_ids), Subcluster.status == "unidentified")
+                .distinct()
+                .count()
+            )
+
+        destinations = (
+            [self._person_directory(person) for person in recognized_people]
+            if recognized_people
+            else [self.output_dir / "Unknown"]
+        )
+        move_result = self.move_ingested_photo(session, photo, destinations[0], batch_id=batch_id)
+        if not move_result.moved or move_result.destination is None:
+            return OrganizationResult(None, (), not recognized_people, staged_faces, move_result.error)
+
+        copied_destinations: list[Path] = []
+        for person, destination_dir in zip(recognized_people[1:], destinations[1:]):
+            copied_path = self._copy_file(move_result.destination, destination_dir)
+            if copied_path is None:
+                return OrganizationResult(
+                    move_result.destination,
+                    tuple(copied_destinations),
+                    False,
+                    staged_faces,
+                    self._last_move_error,
+                )
+            copied_destinations.append(copied_path)
+            session.add(EventLog(
+                event_type="photo_organized",
+                actor="system",
+                target_type="photo",
+                target_id=photo.photo_id,
+                after_state=json.dumps({
+                    "file_path": str(copied_path),
+                    "person_id": person.person_id,
+                    "person_name": person.display_name,
+                    "action": "copied",
+                }),
+                trigger_reason=json.dumps({"reason": "scan_organization"}),
+                batch_id=batch_id,
+            ))
+
+        primary_person = recognized_people[0] if recognized_people else None
+        session.add(EventLog(
+            event_type="photo_organized",
+            actor="system",
+            target_type="photo",
+            target_id=photo.photo_id,
+            after_state=json.dumps({
+                "file_path": str(move_result.destination),
+                "person_id": primary_person.person_id if primary_person else None,
+                "person_name": primary_person.display_name if primary_person else "Unknown",
+                "action": "moved",
+                "staged_faces": staged_faces,
+            }),
+            trigger_reason=json.dumps({"reason": "scan_organization"}),
+            batch_id=batch_id,
+        ))
+        return OrganizationResult(
+            move_result.destination,
+            tuple(copied_destinations),
+            not recognized_people,
+            staged_faces,
+        )
+
+    def _copy_file(self, source: Path, destination_dir: Path) -> Optional[Path]:
+        """Copy *source* into *destination_dir*, resolving name collisions."""
+        self._last_move_error = None
+        try:
+            destination_dir.mkdir(parents=True, exist_ok=True)
+            destination = destination_dir / source.name
+            counter = 1
+            while destination.exists():
+                destination = destination_dir / f"{source.stem}_{counter}{source.suffix}"
+                counter += 1
+            shutil.copy2(source, destination)
+            return destination
+        except Exception as exc:
+            self._last_move_error = str(exc)
+            logger.error("Failed to copy %s to %s: %s", source, destination_dir, exc)
+            return None
+
+    def _person_directory(self, person: Person) -> Path:
+        name = re.sub(r'[<>:"/\\|?*]', "_", person.display_name or "Unnamed").strip(" .")
+        return self.output_dir / (name or f"Person_{person.person_id}")
+
+    def restore_organization(self, source: Path, result: OrganizationResult) -> None:
+        """Best-effort filesystem rollback when the caller cannot commit."""
+        for copied_path in result.copied_destinations:
+            try:
+                if copied_path.exists():
+                    copied_path.unlink()
+            except Exception:
+                logger.exception("Failed to remove copied file after rollback: %s", copied_path)
+        if result.primary_destination is not None and result.primary_destination.exists() and not source.exists():
+            try:
+                source.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(result.primary_destination), str(source))
+            except Exception:
+                logger.exception("Failed to restore moved file after rollback: %s", source)
 
     # ------------------------------------------------------------------
     # DB-aware move with history

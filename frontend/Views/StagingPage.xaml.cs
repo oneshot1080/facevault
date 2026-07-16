@@ -32,10 +32,11 @@ namespace FaceVault.Views
                 "suggested_split" => ("One person may contain two identities", "Choose a destination for each proposed face group.", "Split into people", ""),
                 "body_hint" => ("Body-context identity hint", "This suggestion is based on nearby photos and co-occurrence, not a face match.", "Accept hint", ""),
                 "bulk_import_onboarding" => ("Imported face cluster needs a person", "Assign this imported cluster or create a new person.", "Assign person", "Create person"),
+                "unidentified_group" => ("Unidentified face group", $"{GetInt("member_count")} photos appear to be the same new person. Assign them together or create one person.", "Assign person", "Create person"),
                 _ => ("Review item", "This item requires a manual decision.", "Accept", ""),
             };
             var metrics = new List<string>();
-            foreach (var key in new[] { "quality_score", "detection_confidence", "distance", "confidence", "signal", "occurrence_count" })
+            foreach (var key in new[] { "member_count", "quality_score", "detection_confidence", "distance", "confidence", "signal", "occurrence_count" })
                 if (Payload.TryGetProperty(key, out var value)) metrics.Add($"{key.Replace('_', ' ')}: {value}");
             Metrics = string.Join(" • ", metrics);
             var previewUri = StagingPreview.GetFileUri(GetString("preview_path"));

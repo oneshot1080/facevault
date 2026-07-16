@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
+using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -44,6 +45,11 @@ namespace FaceVault.Views
         public string DisplayText => $"ID: {Id} | Samples: {SampleCount} | Threshold: {DynamicThreshold:F3}";
     }
 
+    public sealed class ScanActivityItem
+    {
+        public string Text { get; init; } = "";
+    }
+
     public partial class PersonsPage : Page
     {
         private readonly IGrpcService _grpcService;
@@ -51,6 +57,7 @@ namespace FaceVault.Views
         private List<PersonViewModel> _allPersons = new List<PersonViewModel>();
         private ObservableCollection<PersonViewModel> _filteredPersons = new ObservableCollection<PersonViewModel>();
         private readonly ObservableCollection<PhotoItemViewModel> _selectedPhotos = new();
+        private readonly ObservableCollection<ScanActivityItem> _scanActivity = new();
 
         public PersonsPage()
         {
@@ -59,6 +66,7 @@ namespace FaceVault.Views
             _commandBus = new UserActionCommandBus(_grpcService);
             PersonsListView.ItemsSource = _filteredPersons;
             PersonPhotosGridView.ItemsSource = _selectedPhotos;
+            ScanActivityList.ItemsSource = _scanActivity;
             this.Loaded += PersonsPage_Loaded;
             this.Unloaded += PersonsPage_Unloaded;
         }
@@ -66,16 +74,46 @@ namespace FaceVault.Views
         private void PersonsPage_Unloaded(object sender, RoutedEventArgs e) =>
             AppDataChangeNotifier.ScanCompleted -= OnScanCompleted;
 
-        private void OnScanCompleted(object? sender, EventArgs e)
+        private async void OnScanCompleted(object? sender, EventArgs e)
         {
             if (IsLoaded)
-                _ = LoadPersonsAsync();
+            {
+                await LoadPersonsAsync();
+                await LoadScanActivityAsync();
+            }
         }
 
         private async void PersonsPage_Loaded(object sender, RoutedEventArgs e)
         {
             AppDataChangeNotifier.ScanCompleted += OnScanCompleted;
             await LoadPersonsAsync();
+            await LoadScanActivityAsync();
+        }
+
+        private async Task LoadScanActivityAsync()
+        {
+            _scanActivity.Clear();
+            await foreach (var entry in _grpcService.GetEventLogAsync("all"))
+            {
+                if (entry.EventType != "photo_organized") continue;
+                try
+                {
+                    using var state = JsonDocument.Parse(entry.AfterState);
+                    var root = state.RootElement;
+                    var path = root.TryGetProperty("file_path", out var filePath) ? filePath.GetString() : "scanned file";
+                    var name = root.TryGetProperty("person_name", out var personName) ? personName.GetString() : "Unknown";
+                    var action = root.TryGetProperty("action", out var operation) ? operation.GetString() : "moved";
+                    _scanActivity.Add(new ScanActivityItem
+                    {
+                        Text = $"{System.IO.Path.GetFileName(path)} → {name}{(action == "copied" ? " (copy)" : "")}",
+                    });
+                }
+                catch (JsonException)
+                {
+                    // Ignore malformed legacy events.
+                }
+                if (_scanActivity.Count == 200) break;
+            }
         }
 
         private Task LoadConsoleLogsAsync()

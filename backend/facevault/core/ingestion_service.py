@@ -69,8 +69,10 @@ class IngestionService:
             if existing:
                 if not Path(existing.file_path).is_file() and Path(file_path).is_file():
                     existing.file_path = file_path
-                    self.uow.commit()
-                    return IngestResult(existing, IngestDisposition.INGESTED, "rebound_missing_path")
+                self.uow.commit()
+                self.uow.session.refresh(existing)
+                self.uow.session.expunge(existing)
+                return IngestResult(existing, IngestDisposition.INGESTED, "rebound_missing_path")
                 return IngestResult(None, IngestDisposition.SKIPPED, "existing_hash")
 
             result = self.face_engine.analyze_video(Path(file_path)) if self.face_engine else None
@@ -184,6 +186,8 @@ class IngestionService:
                 )
                 self.uow.session.add(photo)
                 self.uow.commit()
+                self.uow.session.refresh(photo)
+                self.uow.session.expunge(photo)
                 return IngestResult(photo, IngestDisposition.CORRUPT, "decoder_failed")
 
             h, w = image.shape[:2]
@@ -386,4 +390,6 @@ class IngestionService:
             )
 
             self.uow.commit()
+            self.uow.session.refresh(photo)
+            self.uow.session.expunge(photo)
             return IngestResult(photo, IngestDisposition.INGESTED, "new_file")
