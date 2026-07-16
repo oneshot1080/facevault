@@ -21,6 +21,10 @@ Review-strengthening command:
 
 `python -m pytest backend/tests/test_ingestion_service.py backend/tests/test_rescan_service.py -q --basetemp D:\\python\\facevault\\.pytest-tmp -k 'force or corrupt_image or remove_existing_photo_prefers'` -> `6 passed, 11 deselected in 0.42s`.
 
+Final ordering fix command:
+
+`python -m pytest backend/tests/test_ingestion_service.py -q --basetemp D:\\python\\facevault\\.pytest-tmp -k 'force or corrupt_image'` -> `5 passed, 8 deselected in 0.44s`.
+
 Full backend suite:
 
 `88 passed, 1 skipped, 6 failed` in `88.82s`.

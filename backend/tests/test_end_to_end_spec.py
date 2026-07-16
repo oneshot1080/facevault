@@ -12,7 +12,17 @@ from facevault.core.refinement_candidates import build_candidate_set
 from facevault.core.refinement_service import RefinementService
 from facevault.core.undo_service import UndoService
 from facevault.core.uow import UnitOfWork
-from facevault.db.models import BackgroundJob, Base, EventLog, Person, Embedding, Face
+from facevault.db.models import (
+    BackgroundJob,
+    Base,
+    EventLog,
+    Face,
+    Embedding,
+    Person,
+    StagingItem,
+    Subcluster,
+    SubclusterMember,
+)
 
 
 class FakeFaceEngine:
@@ -61,6 +71,19 @@ def test_ingest_refine_merge_and_undo_flow(tmp_path):
         assert session.query(EventLog).filter_by(event_type="new_subcluster_created").count() == 0
         assert session.query(Person).count() == 0
         assert session.get(BackgroundJob, job_id).status == "completed"
+        unresolved = (
+            session.query(Subcluster)
+            .filter_by(person_id=None, status="unidentified")
+            .all()
+        )
+        assert len(unresolved) == 2
+        unresolved_ids = {sub.subcluster_id for sub in unresolved}
+        memberships = session.query(SubclusterMember).all()
+        assert len(memberships) == 2
+        assert {membership.subcluster_id for membership in memberships} == unresolved_ids
+        staging = session.query(StagingItem).filter_by(item_type="unidentified_group").all()
+        assert len(staging) == 2
+        assert {json.loads(item.payload_json)["subcluster_id"] for item in staging} == unresolved_ids
         # Simulate explicit user resolution before exercising merge/undo.
         person = Person(display_name="Resolved", status="active")
         session.add(person)

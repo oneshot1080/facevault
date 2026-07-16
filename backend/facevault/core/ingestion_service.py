@@ -68,6 +68,7 @@ class IngestionService:
         file_hash = self._hash_file(file_path)
         with self.uow:
             removal = remove_existing_photo(self.uow.session, file_path, file_hash) if force_reprocess else None
+            rebuilt_ids = rebuild_subclusters(self.uow.session, removal.affected_subcluster_ids) if removal else set()
             existing = self.uow.session.query(Photo).filter_by(file_hash=file_hash).first()
             if existing and not force_reprocess:
                 if not Path(existing.file_path).is_file() and Path(file_path).is_file():
@@ -153,7 +154,7 @@ class IngestionService:
                 embedding=vector,
                 subclusters_with_exemplars=load_active_subclusters_with_exemplars(self.uow.session),
             )
-            rebuilt_ids = rebuild_subclusters(self.uow.session, removal.affected_subcluster_ids) if removal else set()
+            rebuilt_ids |= rebuild_subclusters(self.uow.session, removal.affected_subcluster_ids) if removal else set()
             self.uow.event_log.add_log(
                 event_type="photo_force_rescanned" if force_reprocess else "video_ingested",
                 actor="system",
@@ -182,6 +183,7 @@ class IngestionService:
         
         with self.uow:
             removal = remove_existing_photo(self.uow.session, file_path, file_hash) if force_reprocess else None
+            rebuilt_ids = rebuild_subclusters(self.uow.session, removal.affected_subcluster_ids) if removal else set()
             # Check for duplicate
             existing = self.uow.session.query(Photo).filter_by(file_hash=file_hash).first()
             if existing and not force_reprocess:
@@ -392,6 +394,7 @@ class IngestionService:
                         subclusters_with_exemplars=active_subs
                     )
 
+            rebuilt_ids |= rebuild_subclusters(self.uow.session, removal.affected_subcluster_ids) if removal else set()
             # Log events into event_log
             self.uow.event_log.add_log(
                 event_type="photo_force_rescanned" if force_reprocess else "photo_ingested",
@@ -405,7 +408,7 @@ class IngestionService:
                     "bodies_detected": len(detected_bodies),
                     "old_photo_id": removal.photo_id if removal else None,
                     "replacement_photo_id": photo.photo_id if force_reprocess else None,
-                    "rebuilt_subcluster_ids": sorted(rebuild_subclusters(self.uow.session, removal.affected_subcluster_ids)) if removal else [],
+                    "rebuilt_subcluster_ids": sorted(rebuilt_ids),
                 },
                 batch_id=batch_id
             )

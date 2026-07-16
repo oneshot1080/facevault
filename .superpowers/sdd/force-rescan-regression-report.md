@@ -17,9 +17,10 @@ created only after explicit user resolution.
 - `test_ingest_image_extracts_faces_and_bodies`: verifies accepted unmatched
   face staging.
 - `test_ingest_refine_merge_and_undo_flow`: verifies refinement leaves groups
-  unresolved, then creates a person explicitly before exercising merge/undo.
+  unresolved, verifies their memberships and staging payloads, then creates a
+  person explicitly before exercising merge/undo.
 
 ## Verification
 
 - Affected tests: **4 passed**.
-- Full backend suite: **98 passed, 1 skipped** in 164.68 seconds.
+- Full backend suite: **98 passed, 1 skipped** in 142.43 seconds.
