@@ -39,7 +39,7 @@ namespace FaceVault.Views
             foreach (var key in new[] { "member_count", "quality_score", "detection_confidence", "distance", "confidence", "signal", "occurrence_count" })
                 if (Payload.TryGetProperty(key, out var value)) metrics.Add($"{key.Replace('_', ' ')}: {value}");
             Metrics = string.Join(" • ", metrics);
-            var previewUri = StagingPreview.GetFileUri(GetString("preview_path"));
+            var previewUri = StagingPreview.GetFileUri(item);
             if (previewUri is not null) Preview = new BitmapImage(previewUri);
         }
         public StagingItem Item { get; }
@@ -52,6 +52,9 @@ namespace FaceVault.Views
         public BitmapImage? Preview { get; }
         public bool HasPreview => Preview is not null;
         public string PreviewHint => HasPreview ? "Double-click to view the full image" : "Original image is unavailable";
+        public string SourceState => Item.SourceState;
+        public string SystemTags => string.Join(", ", Item.Tags.OrderBy(t => t, StringComparer.OrdinalIgnoreCase));
+        public bool IsSourceUnavailable => Item.SourceState is "missing" or "replacement_pending";
         public Visibility PreviewVisibility => HasPreview ? Visibility.Visible : Visibility.Collapsed;
         public Visibility MissingPreviewVisibility => HasPreview ? Visibility.Collapsed : Visibility.Visible;
         public Visibility PrimaryVisibility => string.IsNullOrEmpty(PrimaryAction) ? Visibility.Collapsed : Visibility.Visible;

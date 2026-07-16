@@ -44,4 +44,9 @@ public static class StagingResolutionPolicy
         => string.IsNullOrWhiteSpace(response.Message)
             ? "The backend did not resolve this staging item."
             : response.Message;
+
+    public static string ReplacementFailureMessage(string sourceState)
+        => string.Equals(sourceState, "replacement_pending", System.StringComparison.OrdinalIgnoreCase)
+            ? "The replacement is no longer available. Choose the source file again and check replacement before attaching."
+            : "The source file could not be attached. Choose the source file and try again.";
 }
