@@ -4,7 +4,7 @@ import grpc
 import json
 from concurrent import futures
 from facevault.service import photomgmt_pb2, photomgmt_pb2_grpc
-from facevault.service.grpc_server import PhotoManagementServicer
+from facevault.service.grpc_server import PhotoManagementServicer, _cleanup_copied_sample
 from facevault.db.database import init_db
 from facevault.db.models import Base, Person, Subcluster, EventLog
 
@@ -103,3 +103,14 @@ def test_create_person_rejects_missing_sample_path(grpc_client):
     ))
     assert not response.success
     assert "does not exist" in response.message
+
+
+@pytest.mark.parametrize("failure", ["inference", "transaction"])
+def test_failed_sample_cleanup_removes_copy_and_empty_directory(tmp_path, failure):
+    copied = tmp_path / "samples" / "9" / "sample.jpg"
+    copied.parent.mkdir(parents=True)
+    copied.write_bytes(b"sample")
+    # Both inference and transaction failure paths use the same cleanup hook.
+    _cleanup_copied_sample(copied)
+    assert not copied.exists()
+    assert not copied.parent.exists()

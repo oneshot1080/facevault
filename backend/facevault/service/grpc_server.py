@@ -74,6 +74,17 @@ def _validate_person_name(name: str, session, exclude_id: int | None = None) -> 
     return None
 
 
+def _cleanup_copied_sample(path: Path | None) -> None:
+    if path is None:
+        return
+    try:
+        path.unlink(missing_ok=True)
+        if path.parent.exists() and not any(path.parent.iterdir()):
+            path.parent.rmdir()
+    except OSError:
+        logger.warning("Unable to clean failed person sample %s", path)
+
+
 def _iter_scan_files(
     paths: list[Path],
     exclude_paths: list[Path],
@@ -852,9 +863,7 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
                 uow.rollback()
                 if copied_sample is not None:
                     try:
-                        copied_sample.unlink(missing_ok=True)
-                        if copied_sample.parent.exists() and not any(copied_sample.parent.iterdir()):
-                            copied_sample.parent.rmdir()
+                        _cleanup_copied_sample(copied_sample)
                     except OSError:
                         logger.warning("Unable to clean failed person sample %s", copied_sample)
                 return photomgmt_pb2.ActionResponse(success=False, message=str(e))
@@ -889,9 +898,7 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
                 face_engine, _ = self._get_engines(cfg.gpu_backend, cfg.gpu_device_id)
                 res = face_engine.analyze_image(str(dest_file))
                 if not res.has_face or res.embedding is None:
-                    copied_sample.unlink(missing_ok=True)
-                    if copied_sample.parent.exists() and not any(copied_sample.parent.iterdir()):
-                        copied_sample.parent.rmdir()
+                    _cleanup_copied_sample(copied_sample)
                     copied_sample = None
                     return photomgmt_pb2.ActionResponse(success=False, message="No face detected in sample image")
                 
@@ -1005,9 +1012,7 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
                 uow.rollback()
                 if copied_sample is not None:
                     try:
-                        copied_sample.unlink(missing_ok=True)
-                        if copied_sample.parent.exists() and not any(copied_sample.parent.iterdir()):
-                            copied_sample.parent.rmdir()
+                        _cleanup_copied_sample(copied_sample)
                     except OSError:
                         logger.warning("Unable to clean failed person sample %s", copied_sample)
                 return photomgmt_pb2.ActionResponse(success=False, message=str(e))

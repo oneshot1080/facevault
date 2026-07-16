@@ -102,7 +102,11 @@ def test_person_directory_is_stable_and_legacy_requires_owner_marker(tmp_path):
     person = Person(person_id=42, display_name="Alice", status="active")
     legacy = tmp_path / "Alice"
     legacy.mkdir()
-    assert organizer._person_directory(person) == tmp_path / "Person_42"
+    stable = organizer._person_directory(person)
+    assert stable == tmp_path / "Person_42"
+    assert (stable / ".facevault-person-id").read_text(encoding="utf-8") == "42"
+    (stable / ".facevault-person-id").unlink()
+    stable.rmdir()
     (legacy / ".facevault-person-id").write_text("42", encoding="utf-8")
     assert organizer._person_directory(person) == legacy
 

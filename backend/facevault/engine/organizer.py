@@ -5,6 +5,7 @@ import json
 import logging
 import re
 import shutil
+import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
@@ -317,7 +318,26 @@ class FileOrganizer:
                         return legacy
                 except OSError:
                     pass
+        self._ensure_person_marker(stable, person.person_id)
         return stable
+
+    @staticmethod
+    def _ensure_person_marker(directory: Path, person_id: int) -> None:
+        """Create an ownership marker atomically for a stable allocation dir."""
+        try:
+            directory.mkdir(parents=True, exist_ok=True)
+            marker = directory / ".facevault-person-id"
+            if marker.exists():
+                if marker.read_text(encoding="utf-8").strip() != str(person_id):
+                    raise ValueError("person directory ownership marker mismatch")
+                return
+            temporary = directory / f".facevault-person-id.{os.getpid()}.tmp"
+            temporary.write_text(str(person_id), encoding="utf-8")
+            os.replace(temporary, marker)
+        except ValueError:
+            raise
+        except OSError:
+            logger.exception("Unable to establish ownership marker for %s", directory)
 
     def restore_organization(self, source: Path, result: OrganizationResult) -> None:
         """Best-effort filesystem rollback when the caller cannot commit."""
