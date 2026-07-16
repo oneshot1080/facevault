@@ -62,4 +62,30 @@ public sealed class StagingResolutionPolicyTests
         Assert.Contains("Choose the source file", message);
         Assert.Contains("try again", message);
     }
+
+    [Fact]
+    public void ReplacementRejectedMessage_preserves_reason_and_requests_another_source()
+    {
+        var message = StagingResolutionPolicy.ReplacementRejectedMessage("Distance is too high.");
+
+        Assert.Contains("Distance is too high.", message);
+        Assert.Contains("Choose another source", message);
+        Assert.Contains("check similarity", message);
+    }
+
+    [Fact]
+    public void ReplacementRejectedMessage_has_actionable_default()
+    {
+        var message = StagingResolutionPolicy.ReplacementRejectedMessage("");
+
+        Assert.Contains("Choose another source", message);
+        Assert.Contains("check similarity", message);
+    }
+
+    [Fact]
+    public void Replacement_reload_only_happens_after_successful_attach()
+    {
+        Assert.False(StagingResolutionPolicy.ShouldReloadAfterReplacement(new ActionResponse { Success = false }));
+        Assert.True(StagingResolutionPolicy.ShouldReloadAfterReplacement(new ActionResponse { Success = true }));
+    }
 }

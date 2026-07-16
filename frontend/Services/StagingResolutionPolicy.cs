@@ -40,6 +40,8 @@ public static class StagingResolutionPolicy
 
     public static bool ShouldRemoveCard(ActionResponse response) => response.Success;
 
+    public static bool ShouldReloadAfterReplacement(ActionResponse response) => response.Success;
+
     public static string FailureMessage(ActionResponse response)
         => string.IsNullOrWhiteSpace(response.Message)
             ? "The backend did not resolve this staging item."
@@ -49,4 +51,9 @@ public static class StagingResolutionPolicy
         => string.Equals(sourceState, "replacement_pending", System.StringComparison.OrdinalIgnoreCase)
             ? "The replacement is no longer available. Choose the source file again and check replacement before attaching."
             : "The source file could not be attached. Choose the source file and try again.";
+
+    public static string ReplacementRejectedMessage(string? backendMessage)
+        => string.IsNullOrWhiteSpace(backendMessage)
+            ? "This source does not match the staging identity. Choose another source and check similarity."
+            : $"{backendMessage} Choose another source and check similarity.";
 }

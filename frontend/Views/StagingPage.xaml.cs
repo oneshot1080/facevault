@@ -220,7 +220,7 @@ namespace FaceVault.Views
             var check = await _grpcService.CheckStagingReplacementAsync(card.Item.Id, file.Path);
             if (!check.Accepted && !check.ConfirmationRequired)
             {
-                await ShowMessageAsync("Replacement rejected", check.Message);
+                await ShowMessageAsync("Replacement rejected", StagingResolutionPolicy.ReplacementRejectedMessage(check.Message));
                 return;
             }
             if (check.ConfirmationRequired)
@@ -229,7 +229,7 @@ namespace FaceVault.Views
                 if (await confirmation.ShowAsync() != ContentDialogResult.Primary) return;
             }
             var response = await _grpcService.AttachStagingReplacementAsync(card.Item.Id, file.Path, check.ConfirmationRequired);
-            if (!response.Success)
+            if (!StagingResolutionPolicy.ShouldReloadAfterReplacement(response))
             {
                 // Keep the card visible so the user can pick another source and retry.
                 await ShowMessageAsync("Source not attached", StagingResolutionPolicy.ReplacementFailureMessage(card.Item.SourceState));
