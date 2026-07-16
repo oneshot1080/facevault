@@ -1,6 +1,7 @@
 import pytest
 import os
 import json
+from pathlib import Path
 import cv2
 import numpy as np
 from sqlalchemy import create_engine
@@ -32,8 +33,12 @@ def test_ingest_duplicate_file_is_skipped(session_factory, tmp_path):
     assert first.disposition is IngestDisposition.INGESTED
     assert first.photo is not None
     
-    # Ingest second time (same file content)
-    second = svc.ingest_file(str(test_file))
+    # Allocation moves the source into managed output; re-ingest that managed path.
+    managed_path = first.photo.file_path
+    assert managed_path != str(test_file)
+    assert Path(managed_path).is_file()
+    assert not test_file.exists()
+    second = svc.ingest_file(managed_path)
     assert second.disposition is IngestDisposition.SKIPPED
     assert second.reason == "existing_path"
     assert second.photo is None
@@ -68,7 +73,7 @@ def test_force_reprocess_replaces_photo_and_logs_event(session_factory, tmp_path
     cv2.imwrite(str(path), np.zeros((20, 20, 3), dtype=np.uint8))
     service = IngestionService(UnitOfWork(session_factory))
     first = service.ingest_file(str(path), batch_id="first")
-    forced = service.ingest_file(str(path), batch_id="rescan", force_reprocess=True)
+    forced = service.ingest_file(first.photo.file_path, batch_id="rescan", force_reprocess=True)
 
     assert forced.disposition is IngestDisposition.INGESTED
     assert forced.photo is not None
@@ -88,9 +93,9 @@ def test_force_reprocess_decode_failure_preserves_existing_photo(session_factory
     cv2.imwrite(str(path), np.zeros((20, 20, 3), dtype=np.uint8))
     service = IngestionService(UnitOfWork(session_factory))
     first = service.ingest_file(str(path))
-    path.write_bytes(b"not-an-image")
+    Path(first.photo.file_path).write_bytes(b"not-an-image")
 
-    result = service.ingest_file(str(path), force_reprocess=True)
+    result = service.ingest_file(first.photo.file_path, force_reprocess=True)
 
     assert result.disposition is IngestDisposition.CORRUPT
     assert result.reason == "decoder_failed_preserved_existing"
@@ -181,7 +186,7 @@ def test_force_reprocess_rebuilds_face_embedding_graph(session_factory, tmp_path
     face = MockFace((50, 50, 100, 100), 0.99, (0.0, 0.0, 0.0), np.ones(512, dtype=np.float32))
     service = IngestionService(UnitOfWork(session_factory), face_engine=MockFaceEngine([face]))
     first = service.ingest_file(str(path))
-    forced = service.ingest_file(str(path), batch_id="force-face", force_reprocess=True)
+    forced = service.ingest_file(first.photo.file_path, batch_id="force-face", force_reprocess=True)
     session = session_factory()
     assert session.query(Photo).count() == 1
     assert session.query(Face).filter_by(photo_id=forced.photo.photo_id).count() == 1
@@ -195,8 +200,11 @@ def test_force_reprocess_video_replaces_and_logs(session_factory, tmp_path):
     path.write_bytes(b"video-content")
     result = FaceResult(has_face=True, embedding=np.ones(512, dtype=np.float32), bbox=(1, 2, 10, 20), det_score=0.9, face_count=1)
     service = IngestionService(UnitOfWork(session_factory), face_engine=MockFaceEngine([], video_result=result))
-    service.ingest_file(str(path))
-    forced = service.ingest_file(str(path), batch_id="force-video", force_reprocess=True)
+    first = service.ingest_file(str(path))
+    session = session_factory()
+    managed_path = session.query(Photo).one().file_path
+    session.close()
+    forced = service.ingest_file(managed_path, batch_id="force-video", force_reprocess=True)
     session = session_factory()
     assert forced.disposition is IngestDisposition.INGESTED
     assert session.query(Photo).count() == 1
@@ -363,10 +371,12 @@ def test_ingest_pairs_accepted_face_with_its_detector_after_low_confidence_rejec
         yolo_engine=MockYoloEngine([(80, 80, 150, 150, 0.9)]),
     )
 
-    service.ingest_file(str(test_file))
+    ingested = service.ingest_file(str(test_file))
+    assert ingested.photo is not None
+    assert not test_file.exists()
 
     session = session_factory()
-    ingested_photo = session.query(Photo).filter_by(file_path=str(test_file)).one()
+    ingested_photo = session.get(Photo, ingested.photo.photo_id)
     face = session.query(Face).filter_by(photo_id=ingested_photo.photo_id).one()
     body = session.query(Body).one()
     stored_embedding = session.get(Embedding, face.embedding_id)
