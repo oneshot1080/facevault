@@ -223,3 +223,20 @@ def test_durable_journal_reconciles_after_restart(tmp_path):
     assert source.is_file()
     assert not destination.exists()
     assert not journal_path.exists()
+
+
+def test_journal_updates_collision_destination_and_retains_failed_copy_cleanup(tmp_path, monkeypatch):
+    from facevault.core.filesystem_operation import FilesystemOperationJournal
+    source = tmp_path / "source.jpg"; destination = tmp_path / "managed" / source.name
+    destination.parent.mkdir(); destination.write_bytes(b"existing")
+    journal_path = tmp_path / "managed" / ".journal.json"
+    journal = FilesystemOperationJournal(journal_path)
+    operation = journal.prepare(source, destination)
+    actual = tmp_path / "managed" / "source_1.jpg"
+    actual.write_bytes(b"new")
+    journal.update(operation.operation_id, [actual], actual)
+    original_unlink = actual.unlink
+    monkeypatch.setattr(type(actual), "unlink", lambda self, missing_ok=False: (_ for _ in ()).throw(OSError("locked")))
+    journal.rollback()
+    assert journal_path.is_file()
+    monkeypatch.setattr(type(actual), "unlink", original_unlink)

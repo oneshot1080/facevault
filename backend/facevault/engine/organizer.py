@@ -210,6 +210,8 @@ class FileOrganizer:
         if not move_result.moved or move_result.destination is None:
             return OrganizationResult(None, (), not recognized_people, staged_faces, move_result.error,
                                       journal_operation.operation_id if journal_operation else None)
+        if journal_operation is not None:
+            journal.update(journal_operation.operation_id, (), move_result.destination)
 
         copied_destinations: list[Path] = []
         copy_targets = zip(recognized_people, destinations)
@@ -222,7 +224,7 @@ class FileOrganizer:
             if copied_path is None:
                 operation_id = journal_operation.operation_id if journal_operation else None
                 if journal_operation is not None:
-                    journal.update(operation_id, copied_destinations)
+                    journal.update(operation_id, copied_destinations, move_result.destination)
                 return OrganizationResult(
                     move_result.destination,
                     tuple(copied_destinations),
@@ -267,7 +269,7 @@ class FileOrganizer:
         ))
         operation_id = journal_operation.operation_id if journal_operation else None
         if journal_operation is not None:
-            journal.update(operation_id, copied_destinations)
+            journal.update(operation_id, copied_destinations, move_result.destination)
         return OrganizationResult(
             move_result.destination,
             tuple(copied_destinations),

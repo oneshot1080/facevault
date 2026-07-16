@@ -58,10 +58,12 @@ class FilesystemOperationJournal:
         """Durably record intended destinations before touching the filesystem."""
         return self.record(source, primary_destination, copied_destinations)
 
-    def update(self, operation_id: str, copied_destinations=()) -> None:
+    def update(self, operation_id: str, copied_destinations=(), primary_destination: Path | None = None) -> None:
         for operation in self.operations:
             if operation.operation_id == operation_id:
                 operation.copied_destinations = [Path(path) for path in copied_destinations]
+                if primary_destination is not None:
+                    operation.primary_destination = Path(primary_destination)
                 self._persist()
                 return
 
@@ -76,14 +78,17 @@ class FilesystemOperationJournal:
     def rollback(self) -> None:
         unresolved = []
         for operation in reversed(self.operations):
+            failed_copy = False
             for copied in reversed(operation.copied_destinations):
                 try:
                     if copied.is_file():
                         copied.unlink()
                 except OSError:
-                    pass
+                    failed_copy = True
             source = operation.source
             destination = operation.primary_destination
+            if failed_copy:
+                unresolved.append(operation)
             if source is None or destination is None or source.exists() or not destination.exists():
                 continue
             try:
