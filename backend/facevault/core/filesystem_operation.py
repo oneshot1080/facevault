@@ -54,6 +54,17 @@ class FilesystemOperationJournal:
         self._persist()
         return operation
 
+    def prepare(self, source: Path, primary_destination: Path, copied_destinations=()) -> FilesystemOperation:
+        """Durably record intended destinations before touching the filesystem."""
+        return self.record(source, primary_destination, copied_destinations)
+
+    def update(self, operation_id: str, copied_destinations=()) -> None:
+        for operation in self.operations:
+            if operation.operation_id == operation_id:
+                operation.copied_destinations = [Path(path) for path in copied_destinations]
+                self._persist()
+                return
+
     def mark_complete(self, operation_ids=None) -> None:
         wanted = set(operation_ids or (operation.operation_id for operation in self.operations))
         for operation in self.operations:
@@ -63,6 +74,7 @@ class FilesystemOperationJournal:
         self._persist()
 
     def rollback(self) -> None:
+        unresolved = []
         for operation in reversed(self.operations):
             for copied in reversed(operation.copied_destinations):
                 try:
@@ -79,8 +91,8 @@ class FilesystemOperationJournal:
                 shutil.move(str(destination), str(source))
             except OSError:
                 # Leave the journal operation unresolved for a later repair.
-                continue
-        self.operations.clear()
+                unresolved.append(operation)
+        self.operations = list(reversed(unresolved))
         self._persist()
 
     @classmethod

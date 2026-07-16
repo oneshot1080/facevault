@@ -35,6 +35,7 @@ class OrganizationResult:
     unknown: bool
     staged_faces: int
     error: Optional[str] = None
+    operation_id: Optional[str] = None
 
 
 class FileOrganizer:
@@ -136,6 +137,7 @@ class FileOrganizer:
         photo: Photo,
         batch_id: str | None = None,
         additional_person_ids: tuple[int, ...] = (),
+        journal=None,
     ) -> OrganizationResult:
         """Move one scanned file to its canonical identity folder and copy it
         for any additional confirmed identities.
@@ -189,6 +191,11 @@ class FileOrganizer:
             else [self.output_dir / "Unknown"]
         )
         source = Path(photo.file_path)
+        journal_operation = None
+        if journal is not None:
+            # Persist intent before the first move; a crash during the move is
+            # therefore recoverable on the next startup.
+            journal_operation = journal.prepare(source, destinations[0] / source.name)
         try:
             managed_primary = source.is_file() and bool(recognized_people) and any(
                 source.parent.resolve() == destination.resolve() for destination in destinations
@@ -201,7 +208,8 @@ class FileOrganizer:
             else self.move_ingested_photo(session, photo, destinations[0], batch_id=batch_id)
         )
         if not move_result.moved or move_result.destination is None:
-            return OrganizationResult(None, (), not recognized_people, staged_faces, move_result.error)
+            return OrganizationResult(None, (), not recognized_people, staged_faces, move_result.error,
+                                      journal_operation.operation_id if journal_operation else None)
 
         copied_destinations: list[Path] = []
         copy_targets = zip(recognized_people, destinations)
@@ -212,12 +220,16 @@ class FileOrganizer:
                 continue
             copied_path = self._copy_file(move_result.destination, destination_dir)
             if copied_path is None:
+                operation_id = journal_operation.operation_id if journal_operation else None
+                if journal_operation is not None:
+                    journal.update(operation_id, copied_destinations)
                 return OrganizationResult(
                     move_result.destination,
                     tuple(copied_destinations),
                     False,
                     staged_faces,
                     self._last_move_error,
+                    operation_id,
                 )
             copied_destinations.append(copied_path)
             session.add(EventLog(
@@ -251,11 +263,16 @@ class FileOrganizer:
             trigger_reason=json.dumps({"reason": "scan_organization"}),
             batch_id=batch_id,
         ))
+        operation_id = journal_operation.operation_id if journal_operation else None
+        if journal_operation is not None:
+            journal.update(operation_id, copied_destinations)
         return OrganizationResult(
             move_result.destination,
             tuple(copied_destinations),
             not recognized_people,
             staged_faces,
+            None,
+            operation_id,
         )
 
     def _copy_file(self, source: Path, destination_dir: Path) -> Optional[Path]:

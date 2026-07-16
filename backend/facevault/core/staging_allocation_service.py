@@ -51,11 +51,11 @@ class StagingAllocationService:
             self.session,
             photo,
             additional_person_ids=self._allocation_person_ids(photo_id, additional_person_ids),
+            journal=self.journal,
         )
         allocation = self._result(photo_id, result, source_path)
-        if result.primary_destination is not None or result.copied_destinations:
-            operation = self.journal.record(source_path, result.primary_destination, result.copied_destinations)
-            allocation = AllocationResult(**{**allocation.__dict__, "operation_id": operation.operation_id})
+        if result.operation_id:
+            allocation = AllocationResult(**{**allocation.__dict__, "operation_id": result.operation_id})
         return allocation
 
     def rollback_allocations(self, results) -> None:
