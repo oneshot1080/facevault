@@ -75,6 +75,31 @@ public sealed class ScanSessionCoordinator : IScanSessionCoordinator
         return completion.Task;
     }
 
+    public async Task RefreshProgressAsync()
+    {
+        ScanProgressResponse progress;
+        try { progress = await _grpc.GetScanProgressAsync().ConfigureAwait(false); }
+        catch { return; }
+        lock (_gate)
+        {
+            // A completed stream is authoritative; polling must never replace it
+            // with the backend's initial/zero snapshot.
+            if (!Current.IsRunning) return;
+            var latest = Current.LatestProgress;
+            if (latest is not null && progress.Processed < latest.Processed && progress.Total <= latest.Total)
+                return;
+        }
+        var update = new ProgressUpdate {
+            Total = progress.Total,
+            Processed = progress.Processed,
+            Moved = progress.Moved,
+            CurrentFile = progress.CurrentFile,
+            Finished = false,
+            StatusMessage = "Scanning..."
+        };
+        UpdateCurrent(Current with { LatestProgress = update }, terminal: false);
+    }
+
     private async Task StopScanAndCompleteAsync(TaskCompletionSource completion)
     {
         await StopScanAndHandleAsync();
@@ -133,9 +158,12 @@ public sealed class ScanSessionCoordinator : IScanSessionCoordinator
             if (IsCurrentRunning())
                 UpdateCurrent(Current with { IsRunning = false, IsCancelling = false, Status = "Completed" }, terminal: true);
         }
-        catch
+        catch (Exception exception)
         {
-            UpdateCurrent(Current with { IsRunning = false, IsCancelling = false, Path = path, Status = "Error" }, terminal: true);
+            var failure = new ProgressUpdate { Finished = true, Errors = 1,
+                StatusMessage = $"Scan failed: {exception.Message}" };
+            UpdateCurrent(Current with { IsRunning = false, IsCancelling = false,
+                Path = path, Status = "Error", LatestProgress = failure }, terminal: true);
         }
         finally
         {

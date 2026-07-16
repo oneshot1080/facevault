@@ -6,4 +6,5 @@ public interface IScanSessionCoordinator
     event EventHandler<ScanSessionSnapshot>? StateChanged;
     Task StartAsync(string path);
     Task CancelAsync();
+    Task RefreshProgressAsync();
 }
