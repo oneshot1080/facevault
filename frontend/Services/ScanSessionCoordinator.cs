@@ -80,15 +80,6 @@ public sealed class ScanSessionCoordinator : IScanSessionCoordinator
         ScanProgressResponse progress;
         try { progress = await _grpc.GetScanProgressAsync().ConfigureAwait(false); }
         catch { return; }
-        lock (_gate)
-        {
-            // A completed stream is authoritative; polling must never replace it
-            // with the backend's initial/zero snapshot.
-            if (!Current.IsRunning) return;
-            var latest = Current.LatestProgress;
-            if (latest is not null && progress.Processed < latest.Processed && progress.Total <= latest.Total)
-                return;
-        }
         var update = new ProgressUpdate {
             Total = progress.Total,
             Processed = progress.Processed,
@@ -97,7 +88,22 @@ public sealed class ScanSessionCoordinator : IScanSessionCoordinator
             Finished = false,
             StatusMessage = "Scanning..."
         };
-        UpdateCurrent(Current with { LatestProgress = update }, terminal: false);
+        NotificationPlan plan;
+        ScanSessionSnapshot snapshot;
+        lock (_gate)
+        {
+            // Re-check and apply under the same lock: a stream terminal update
+            // may arrive while the RPC was in flight.
+            if (!Current.IsRunning) return;
+            var latest = Current.LatestProgress;
+            if (latest is not null &&
+                (progress.Processed < latest.Processed || progress.Total < latest.Total))
+                return;
+            snapshot = Current with { LatestProgress = update };
+            Current = snapshot;
+            plan = CreateNotificationPlanLocked(snapshot, terminal: false);
+        }
+        ExecuteNotificationPlan(plan, snapshot, terminal: false);
     }
 
     private async Task StopScanAndCompleteAsync(TaskCompletionSource completion)

@@ -202,6 +202,22 @@ public class ScanSessionCoordinatorTests
         c.Current.Status.Should().Be("Completed");
         c.Current.LatestProgress!.Processed.Should().Be(4);
     }
+
+    [Fact]
+    public async Task RefreshProgress_DoesNotRegressActiveStreamSnapshot()
+    {
+        var (grpc, updates) = CreateControlledGrpc();
+        grpc.GetScanProgressAsync().Returns(new ScanProgressResponse { Total = 2, Processed = 1 });
+        var c = new ScanSessionCoordinator(grpc, () => { });
+        var run = c.StartAsync("x");
+        await updates.Writer.WriteAsync(new ProgressUpdate { Total = 5, Processed = 3, StatusMessage = "Ingesting" });
+        await WaitUntilAsync(() => c.Current.LatestProgress?.Processed == 3);
+        await c.RefreshProgressAsync();
+        c.Current.LatestProgress!.Processed.Should().Be(3);
+        c.Current.LatestProgress.Total.Should().Be(5);
+        updates.Writer.TryComplete();
+        await run;
+    }
     [Fact]
     public async Task CancelAsync_WhenStopRpcFails_KeepsStreamRunningAndSurfacesFailure()
     {
