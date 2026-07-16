@@ -140,7 +140,7 @@ class Config:
             return DEFAULTS.get(key, default)
         return row.value
 
-    def set(self, key: str, value: Any) -> None:
+    def set(self, key: str, value: Any, *, commit: bool = True) -> None:
         from facevault.db.models import AppConfig
         row = self._session.get(AppConfig, key)
         if row is None:
@@ -148,7 +148,8 @@ class Config:
             self._session.add(row)
         else:
             row.value = str(value)
-        self._session.commit()
+        if commit:
+            self._session.commit()
 
     # ------------------------------------------------------------------
     # Typed helpers

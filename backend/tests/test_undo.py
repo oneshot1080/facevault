@@ -6,7 +6,7 @@ from sqlalchemy.orm import sessionmaker
 
 from facevault.core.event_log_repo import EventLogRepository
 from facevault.core.undo_service import UndoService
-from facevault.db.models import AppConfig, Base, EventLog, Person, Subcluster
+from facevault.db.models import AppConfig, Base, EventLog, Person, Photo, Subcluster
 
 
 @pytest.fixture
@@ -102,3 +102,28 @@ def test_undo_restores_subcluster_person_assignment(session):
     UndoService(session, EventLogRepository(session)).undo_event(event.event_id)
     session.commit()
     assert session.get(Subcluster, subcluster.subcluster_id).person_id == person_a.person_id
+
+
+def test_undo_photo_detects_external_change(session, tmp_path):
+    current = tmp_path / "organized.jpg"; original = tmp_path / "source.jpg"
+    current.write_bytes(b"managed")
+    photo = Photo(file_path=str(current), file_hash="h", status="active")
+    session.add(photo); session.flush()
+    event = EventLog(event_type="photo_moved", actor="system", target_type="photo", target_id=photo.photo_id,
+                     before_state=json.dumps({"file_path": str(original)}),
+                     after_state=json.dumps({"file_path": str(current)}), trigger_reason=json.dumps({"action":"move"}))
+    session.add(event); session.commit()
+    current.rename(tmp_path / "external.jpg")
+    result = UndoService(session, EventLogRepository(session)).undo_event(event.event_id)
+    assert result.status == "filesystem_conflict"
+
+
+def test_undo_statuses_not_found_and_already_reverted(session):
+    service = UndoService(session, EventLogRepository(session))
+    assert service.undo_event(999).status == "not_found"
+    person = Person(display_name="N", status="deleted"); session.add(person); session.flush()
+    event = EventLog(event_type="face_deleted", actor="user", target_type="person", target_id=person.person_id,
+                     before_state=json.dumps({"status":"active"}), trigger_reason=json.dumps({"action":"delete"}))
+    session.add(event); session.commit()
+    assert service.undo_event(event.event_id).status == "success"
+    assert service.undo_event(event.event_id).status == "already_reverted"

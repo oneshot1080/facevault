@@ -373,7 +373,7 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
             validate_folder_sets(watched, excluded, output)
             before = {key: cfg.get(key) for key in validated}
             for key, val in validated.items():
-                cfg.set(key, val)
+                cfg.set(key, val, commit=False)
             after = {key: cfg.get(key) or "" for key in validated}
             from facevault.core.event_log_repo import EventLogRepository
             EventLogRepository(session).add_log(
@@ -1068,63 +1068,21 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
                 return photomgmt_pb2.ActionResponse(success=False, message=str(e))
 
     def Undo(self, request, context):
-        from facevault.core.uow import UnitOfWork
-        from facevault.db.models import EventLog, Subcluster
-        session_factory = lambda: get_session()
-        uow = UnitOfWork(session_factory)
-        
-        with uow:
-            try:
-                log_entry = uow.session.get(EventLog, request.event_id)
-                if not log_entry:
-                    return photomgmt_pb2.ActionResponse(success=False, message="Event log entry not found")
-                
-                if not log_entry.before_state:
-                    return photomgmt_pb2.ActionResponse(success=False, message="No before_state available for rollback")
-                
-                before = json.loads(log_entry.before_state)
-                
-                # Perform exact rollback based on target_type and event_type
-                if log_entry.target_type == "person":
-                    person = uow.session.get(Person, log_entry.target_id)
-                    if person:
-                        if "status" in before:
-                            person.status = before["status"]
-                        if "display_name" in before:
-                            person.display_name = before["display_name"]
-                        if "primary_subcluster_id" in before:
-                            person.primary_subcluster_id = before["primary_subcluster_id"]
-                        
-                        # Relink subclusters if we unlinked them during DeletePerson
-                        if "unlinked_subclusters" in before:
-                            for sub_id in before["unlinked_subclusters"]:
-                                sub = uow.session.get(Subcluster, sub_id)
-                                if sub:
-                                    sub.person_id = person.person_id
-                                    
-                        # Rollback subcluster changes if we updated exemplars/member count
-                        if log_entry.event_type == "exemplar_replaced":
-                            sub = uow.session.get(Subcluster, before["subcluster_id"])
-                            if sub:
-                                sub.exemplar_face_ids = before["exemplar_face_ids"]
-                                sub.member_count = before["member_count"]
-                                sub.intra_mean = before["intra_mean"]
-                                sub.intra_std = before["intra_std"]
-                
-                uow.event_log.add_log(
-                    event_type="person_merge_reverted",
-                    actor="user",
-                    target_type="event_log",
-                    target_id=log_entry.event_id,
-                    before_state={"event_id": log_entry.event_id},
-                    after_state={"status": "rolled_back"},
-                    trigger_reason={"action": "undo", "event_id": request.event_id}
-                )
-                uow.commit()
-                return photomgmt_pb2.ActionResponse(success=True, message="Undo executed successfully")
-            except Exception as e:
-                uow.rollback()
-                return photomgmt_pb2.ActionResponse(success=False, message=str(e))
+        session = get_session()
+        try:
+            from facevault.core.event_log_repo import EventLogRepository
+            from facevault.core.undo_service import UndoService
+            result = UndoService(session, EventLogRepository(session)).undo_event(request.event_id)
+            session.commit()
+            return photomgmt_pb2.ActionResponse(
+                success=result.restored,
+                message=json.dumps({"event_id": result.event_id, "status": result.status, "message": result.message}, sort_keys=True),
+            )
+        except Exception as exc:
+            session.rollback()
+            return photomgmt_pb2.ActionResponse(success=False, message=json.dumps({"event_id": request.event_id, "status": "error", "message": str(exc)}))
+        finally:
+            session.close()
 
     def ResetDatabase(self, request, context):
         from facevault.db.database import Base, engine

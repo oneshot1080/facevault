@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+import shutil
+from pathlib import Path
 from dataclasses import dataclass
 
 from sqlalchemy.orm import Session
 
-from facevault.db.models import AppConfig, EventLog, Person, Subcluster
+from facevault.db.models import AppConfig, EventLog, Person, Photo, Subcluster
 
 
 @dataclass(frozen=True)
@@ -85,6 +87,21 @@ class UndoService:
                 subcluster.person_id = before["person_id"]
         elif event.target_type == "event_log":
             return
+        elif event.target_type == "photo":
+            photo = self.session.get(Photo, event.target_id)
+            if photo is None:
+                raise FileNotFoundError(f"Photo not found: {event.target_id}")
+            after = json.loads(event.after_state or "{}")
+            current = Path(photo.file_path)
+            expected = Path(after.get("file_path", ""))
+            original = Path(before.get("file_path", ""))
+            if not expected or not original or current != expected or not expected.is_file():
+                raise FileNotFoundError(f"Filesystem changed for photo {event.target_id}; expected {expected}")
+            if original.exists():
+                raise FileNotFoundError(f"Undo destination already exists: {original}")
+            original.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(expected), str(original))
+            photo.file_path = str(original)
         elif event.target_type == "config":
             for key, value in before.items():
                 setting = self.session.get(AppConfig, key)
