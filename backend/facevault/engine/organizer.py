@@ -135,6 +135,7 @@ class FileOrganizer:
         session: Session,
         photo: Photo,
         batch_id: str | None = None,
+        additional_person_ids: tuple[int, ...] = (),
     ) -> OrganizationResult:
         """Move one scanned file to its canonical identity folder and copy it
         for any additional confirmed identities.
@@ -169,6 +170,18 @@ class FileOrganizer:
                 .distinct()
                 .count()
             )
+
+        # Review-only evidence (for example body-hint assignments) may add a
+        # copy destination.  It never changes face recognition memberships.
+        recognized_ids = {person.person_id for person in recognized_people}
+        additional_people = (
+            session.query(Person)
+            .filter(Person.person_id.in_(additional_person_ids), Person.status == "active")
+            .order_by(Person.person_id)
+            .all()
+            if additional_person_ids else []
+        )
+        recognized_people.extend(person for person in additional_people if person.person_id not in recognized_ids)
 
         destinations = (
             [self._person_directory(person) for person in recognized_people]

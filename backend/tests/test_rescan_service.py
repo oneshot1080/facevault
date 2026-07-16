@@ -48,7 +48,9 @@ def test_remove_existing_photo_deletes_only_target_graph():
     assert session.query(Face).filter_by(face_id=old_face_id).count() == 0
     assert session.query(Face).filter_by(face_id=keep_face_id).count() == 1
     assert session.query(Person).filter_by(person_id=person.person_id).count() == 1
-    assert session.query(StagingItem).count() == 0
+    preserved = session.query(StagingItem).one()
+    assert "scan_result_changed" in json.loads(preserved.tags_json)
+    assert preserved.representative_face_id is None
     session.close()
     engine.dispose()
 

@@ -6,7 +6,7 @@ import numpy as np
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
-from facevault.db.models import Base, Photo, Face, Body, Embedding, StagingItem, ModelVersion, EventLog
+from facevault.db.models import AppConfig, Base, Photo, Face, Body, Embedding, StagingItem, ModelVersion, EventLog
 from facevault.core.uow import UnitOfWork
 from facevault.core.ingestion_service import IngestionService, IngestDisposition, IngestResult
 from facevault.engine.face_engine import FaceResult
@@ -458,4 +458,36 @@ def test_ingest_triggers_online_assignment(session_factory, tmp_path):
     members = session.query(SubclusterMember).all()
     assert len(members) == 1
     session.close()
+
+
+def test_ingest_allocates_confirmed_photo_immediately(session_factory, tmp_path):
+    source = tmp_path / "confirmed.jpg"
+    cv2.imwrite(str(source), np.zeros((200, 200, 3), dtype=np.uint8))
+    embedding = np.zeros(512, dtype=np.float32)
+    embedding[0] = 1.0
+    session = session_factory()
+    session.add(AppConfig(key="output_dir", value=str(tmp_path / "organized")))
+    person = Person(display_name="Nhung", status="active")
+    known_photo = Photo(file_path="known.jpg", file_hash="known-hash", status="active")
+    session.add_all([person, known_photo])
+    session.flush()
+    known_embedding = Embedding(vector=embedding.tobytes(), dim=len(embedding))
+    session.add(known_embedding)
+    session.flush()
+    known_face = Face(photo_id=known_photo.photo_id, embedding_id=known_embedding.embedding_id)
+    session.add(known_face)
+    session.flush()
+    group = Subcluster(
+        person_id=person.person_id, exemplar_face_ids=json.dumps([known_face.face_id]),
+        centroid_vector=embedding.tobytes(), member_count=1, intra_mean=0.0, intra_std=0.0, status="active",
+    )
+    session.add(group)
+    session.commit()
+    session.close()
+
+    detected = MockFace((50, 50, 150, 150), 0.99, (0.0, 0.0, 0.0), embedding)
+    result = IngestionService(UnitOfWork(session_factory), face_engine=MockFaceEngine([detected])).ingest_file(str(source))
+
+    assert result.disposition is IngestDisposition.INGESTED
+    assert (tmp_path / "organized" / "Nhung" / "confirmed.jpg").is_file()
 

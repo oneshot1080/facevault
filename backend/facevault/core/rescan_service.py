@@ -61,7 +61,17 @@ def remove_existing_photo(session: Session, file_path: str, file_hash: str) -> R
 
     for item in session.query(StagingItem).filter(StagingItem.resolved_at.is_(None)).all():
         if _payload_references(item.payload_json, face_ids, subcluster_ids):
-            session.delete(item)
+            # A force rescan must not erase a pending user decision.  The
+            # replacement scan may later remap it; until then keep the case
+            # open and make the changed evidence explicit.
+            try:
+                tags = json.loads(item.tags_json or "[]")
+                tags = tags if isinstance(tags, list) else []
+            except (TypeError, ValueError, json.JSONDecodeError):
+                tags = []
+            item.tags_json = json.dumps(sorted(set([*tags, "scan_result_changed"])))
+            item.representative_face_id = None
+            item.subcluster_id = None
     if subcluster_ids:
         session.query(SubclusterMember).filter(SubclusterMember.face_id.in_(face_ids)).delete(synchronize_session=False)
     session.query(Body).filter(Body.photo_id == photo_id).delete(synchronize_session=False)

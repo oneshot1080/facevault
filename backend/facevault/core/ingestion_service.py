@@ -17,6 +17,7 @@ from facevault.core.linker import link_faces_to_bodies, suppress_overlapping_fac
 from facevault.core.loader import load_active_subclusters_with_exemplars
 from facevault.core.assignment import assign_face_to_subclusters
 from facevault.core.rescan_service import remove_existing_photo, rebuild_subclusters
+from facevault.core.staging_allocation_service import StagingAllocationService
 from facevault.config import VIDEO_EXTENSIONS
 
 
@@ -154,6 +155,7 @@ class IngestionService:
                 embedding=vector,
                 subclusters_with_exemplars=load_active_subclusters_with_exemplars(self.uow.session),
             )
+            StagingAllocationService(self.uow.session).allocate_photo(photo.photo_id)
             rebuilt_ids |= rebuild_subclusters(self.uow.session, removal.affected_subcluster_ids) if removal else set()
             self.uow.event_log.add_log(
                 event_type="photo_force_rescanned" if force_reprocess else "video_ingested",
@@ -393,6 +395,8 @@ class IngestionService:
                         embedding=f.embedding.astype(np.float32),
                         subclusters_with_exemplars=active_subs
                     )
+
+            StagingAllocationService(self.uow.session).allocate_photo(photo.photo_id)
 
             rebuilt_ids |= rebuild_subclusters(self.uow.session, removal.affected_subcluster_ids) if removal else set()
             # Log events into event_log
