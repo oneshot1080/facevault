@@ -68,9 +68,9 @@ def init_db(db_path: Path | None = None) -> None:
         import json
         from facevault.db.models import EventLog
         committed_operation_ids = set()
-        for event in normalization_session.query(EventLog).filter(EventLog.event_type.in_(["photo_organized", "photo_moved"])):
+        for log_event in normalization_session.query(EventLog).filter(EventLog.event_type.in_(["photo_organized", "photo_moved"])):
             try:
-                state = json.loads(event.after_state or "{}")
+                state = json.loads(log_event.after_state or "{}")
                 if state.get("operation_id"):
                     committed_operation_ids.add(state["operation_id"])
             except (TypeError, ValueError):

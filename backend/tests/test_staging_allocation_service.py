@@ -240,3 +240,36 @@ def test_journal_updates_collision_destination_and_retains_failed_copy_cleanup(t
     journal.rollback()
     assert journal_path.is_file()
     monkeypatch.setattr(type(actual), "unlink", original_unlink)
+
+
+def test_batch_item_two_failure_rolls_back_item_one(tmp_path):
+    from facevault.core.staging_allocation_service import StagingAllocationService
+    factory, engine = _session_factory(); session = factory()
+    source = tmp_path / "one.jpg"; source.write_bytes(b"one")
+    person = Person(display_name="Nhung", status="active")
+    first = Photo(file_path=str(source), file_hash="batch-1", status="active")
+    second = Photo(file_path=str(tmp_path / "missing.jpg"), file_hash="batch-2", status="active")
+    session.add_all([person, first, second]); session.flush(); _confirmed_face(session, first, person); session.commit()
+    planner = StagingAllocationService(session, tmp_path / "organized")
+    results = [planner.allocate_photo(first.photo_id), planner.allocate_photo(second.photo_id)]
+    assert results[1].error == "source_missing"
+    planner.rollback_allocations(results)
+    assert source.is_file()
+    assert not (tmp_path / "organized" / "Nhung" / "one.jpg").exists()
+    session.close(); engine.dispose()
+
+
+def test_copy_failure_rolls_back_canonical_and_keeps_operation_journal(tmp_path, monkeypatch):
+    from facevault.core.staging_allocation_service import StagingAllocationService
+    factory, engine = _session_factory(); session = factory()
+    source = tmp_path / "copy-fail.jpg"; source.write_bytes(b"image")
+    nhung, ha = Person(display_name="Nhung", status="active"), Person(display_name="Ha", status="active")
+    photo = Photo(file_path=str(source), file_hash="copy-failure", status="active")
+    session.add_all([nhung, ha, photo]); session.flush(); _confirmed_face(session, photo, nhung); _confirmed_face(session, photo, ha); session.commit()
+    planner = StagingAllocationService(session, tmp_path / "organized")
+    monkeypatch.setattr(planner.organizer, "_copy_file", lambda *_args: None)
+    result = planner.allocate_photo(photo.photo_id, (ha.person_id,))
+    assert result.operation_id is not None
+    planner.rollback_allocations([result])
+    assert source.is_file()
+    session.close(); engine.dispose()
