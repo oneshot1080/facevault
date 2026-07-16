@@ -31,6 +31,38 @@ def test_grpc_dashboard_and_staging(grpc_server):
     assert isinstance(items, list)
 
 
+def test_resolve_rpc_commit_failure_keeps_staging_and_restores_file(tmp_path, monkeypatch):
+    """The RPC transaction boundary must undo filesystem work on commit failure."""
+    from facevault.service import grpc_server as grpc_module
+    source = tmp_path / "rpc-source.jpg"; source.write_bytes(b"image")
+    init_db(tmp_path / "commit-failure.db")
+    session = get_session()
+    person = Person(display_name="RPC Person", status="active")
+    photo = Photo(file_path=str(source), file_hash="rpc-commit-failure", status="active")
+    session.add_all([person, photo]); session.flush()
+    face = Face(photo_id=photo.photo_id, quality_score=0.1)
+    session.add(face); session.flush()
+    item = StagingItem(item_type="uncertain_face", photo_id=photo.photo_id,
+                       representative_face_id=face.face_id,
+                       payload_json=json.dumps({"photo_id": photo.photo_id, "face_id": face.face_id}))
+    session.add(item); session.commit()
+    item_id = item.staging_id
+    real_session = session
+    original_commit = real_session.commit
+    def fail_commit():
+        raise RuntimeError("simulated commit failure")
+    monkeypatch.setattr(real_session, "commit", fail_commit)
+    monkeypatch.setattr(grpc_module, "get_session", lambda: real_session)
+    response = grpc_module.PhotoManagementServicer().ResolveStagingItems(
+        photomgmt_pb2.ResolveRequest(staging_ids=[item.staging_id], resolution=f"assign:{person.person_id}"), None)
+    assert not response.success
+    assert source.is_file()
+    check = get_session().get(StagingItem, item_id)
+    assert check.resolved_at is None
+    monkeypatch.setattr(real_session, "commit", original_commit)
+    real_session.close()
+
+
 def test_uncertain_face_assignment_copies_photo_without_joining_cluster(grpc_server, tmp_path):
     source = tmp_path / "source.jpg"
     source.write_bytes(b"image-data")
