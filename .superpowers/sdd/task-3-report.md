@@ -30,3 +30,9 @@ The rescan foundation retains an unresolved item with `scan_result_changed` when
 - RED: reverse-ID canonical allocation and typed-link-only rescan regressions both failed: the photo path was moved from Nhung to Ha, and the typed-only unresolved case received no preservation tag.
 - GREEN: `backend/tests/test_staging_allocation_service.py` plus `backend/tests/test_rescan_service.py` passed with `8 passed in 0.54s` under `gpu_env`.
 - The planner now preserves an existing managed `Photo.file_path` as canonical and creates copies only for other identities. Rescan preservation now recognizes payload and typed references, then clears all dangling typed links.
+
+## Final review follow-up
+
+- RED: unresolved-only ingest remained canonical in `Unknown` after Ha was confirmed.
+- GREEN: `backend/tests/test_staging_allocation_service.py` passed with `4 passed in 0.25s` under `gpu_env`.
+- A managed path is now preserved only when its parent is one of the currently confirmed person directories. `Unknown` is therefore promoted to the first confirmed identity while a confirmed canonical such as Nhung remains stable.

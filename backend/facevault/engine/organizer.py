@@ -190,7 +190,9 @@ class FileOrganizer:
         )
         source = Path(photo.file_path)
         try:
-            managed_primary = source.is_file() and source.resolve().is_relative_to(self.output_dir.resolve())
+            managed_primary = source.is_file() and bool(recognized_people) and any(
+                source.parent.resolve() == destination.resolve() for destination in destinations
+            )
         except OSError:
             managed_primary = False
         move_result = (
