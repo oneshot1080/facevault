@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-import hashlib
 import json
 from pathlib import Path
 
 from sqlalchemy.orm import Session
 
 from facevault.db.models import Body, Face, Person, Photo, PhotoIdentityAssignment, StagingItem
+from facevault.core.staging_media_service import find_managed_hash
 
 
 @dataclass(frozen=True)
@@ -44,7 +44,7 @@ def normalize_unresolved_staging_cases(session: Session, output_dir: Path, previ
         item.review_state, item.tags_json = "open", json.dumps(_system_tags(item.item_type))
         relinked = photo is not None and _relink_by_hash(photo, output_dir, preview_root)
         if relinked:
-            photo.file_path, item.preview_path, item.source_state = str(relinked), str(relinked), "relinked"
+            photo.file_path, item.source_state = str(relinked), "relinked"
             counts["relinked"] += 1
         else:
             item.source_state = "unresolved"
@@ -113,31 +113,7 @@ def _preview_path(payload: dict, preview_root: Path) -> str | None:
 
 
 def _relink_by_hash(photo: Photo, output_dir: Path, preview_root: Path) -> Path | None:
-    try:
-        current = Path(photo.file_path).resolve()
-        if current.is_file() and current.is_relative_to(output_dir) and _sha256(current) == photo.file_hash:
-            return current
-    except OSError:
-        pass
-    if not output_dir.is_dir():
-        return None
-    for candidate in sorted(path for path in output_dir.rglob("*") if path.is_file()):
-        try:
-            if candidate.resolve().is_relative_to(preview_root):
-                continue
-            if _sha256(candidate) == photo.file_hash:
-                return candidate.resolve()
-        except OSError:
-            continue
-    return None
-
-
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as source:
-        for chunk in iter(lambda: source.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
+    return find_managed_hash(output_dir, preview_root, photo.file_hash)
 
 
 def _system_tags(item_type: str | None) -> list[str]:
