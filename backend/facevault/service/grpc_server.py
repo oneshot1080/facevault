@@ -439,6 +439,7 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
 
     def ResolveStagingItems(self, request, context):
         session = get_session()
+        allocation_results = []
         try:
             from facevault.core.staging_allocation_service import StagingAllocationService
             from facevault.db.models import StagingItem, Person, Subcluster, SubclusterMember, Face, PhotoIdentityAssignment
@@ -458,7 +459,8 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
                             for face_id in face_ids:
                                 face = session.get(Face, face_id)
                                 if face is not None:
-                                    planner.allocate_photo(face.photo_id)
+                                    result = planner.allocate_photo(face.photo_id)
+                                    allocation_results.append(result)
                     elif item.item_type == "unidentified_group" and person is not None:
                         subcluster = session.get(Subcluster, item.subcluster_id or payload.get("subcluster_id"))
                         if subcluster is None or subcluster.status != "unidentified":
@@ -466,7 +468,11 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
                         subcluster.person_id, subcluster.status = person.person_id, "active"
                         if person.primary_subcluster_id is None:
                             person.primary_subcluster_id = subcluster.subcluster_id
-                        planner.allocate_group(subcluster.subcluster_id, person.person_id)
+                        results = planner.allocate_group(subcluster.subcluster_id, person.person_id)
+                        allocation_results.extend(results)
+                        errors = [result.error for result in results if result.error]
+                        if errors:
+                            raise ValueError(errors[0])
                     elif person is not None and item.item_type in {"body_hint", "uncertain_face"}:
                         photo_id = item.photo_id or payload.get("photo_id")
                         face_id = item.representative_face_id or payload.get("face_id")
@@ -477,17 +483,27 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
                             raise ValueError("Staging photo is unavailable")
                         if session.query(PhotoIdentityAssignment).filter_by(photo_id=photo_id, person_id=person.person_id, evidence_type="body_hint", face_id=face_id).first() is None:
                             session.add(PhotoIdentityAssignment(photo_id=photo_id, person_id=person.person_id, evidence_type="body_hint", face_id=face_id, assignment_method="staging_resolution"))
-                        planner.allocate_photo(photo_id)
+                        result = planner.allocate_photo(photo_id)
+                        allocation_results.append(result)
+                        if result.error:
+                            raise ValueError(result.error)
                     elif person is not None and item.item_type == "bulk_import_onboarding":
                         subcluster = session.get(Subcluster, item.subcluster_id or payload.get("subcluster_id"))
                         if subcluster is None:
                             raise ValueError("Bulk-import subcluster is unavailable")
                         subcluster.person_id, subcluster.status = person.person_id, "active"
-                        planner.allocate_group(subcluster.subcluster_id, person.person_id)
+                        results = planner.allocate_group(subcluster.subcluster_id, person.person_id)
+                        allocation_results.extend(results)
+                        errors = [result.error for result in results if result.error]
+                        if errors:
+                            raise ValueError(errors[0])
                 item.resolution, item.resolved_at = request.resolution, datetime.utcnow()
             session.commit()
             return photomgmt_pb2.ActionResponse(success=True, message="Resolved staging items successfully.")
         except Exception as e:
+            planner = locals().get("planner")
+            if planner is not None:
+                planner.rollback_allocations(allocation_results)
             session.rollback()
             return photomgmt_pb2.ActionResponse(success=False, message=str(e))
         finally:

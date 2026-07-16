@@ -185,3 +185,28 @@ def test_allocate_group_promotes_unknown_canonical_to_confirmed_person(tmp_path)
     assert session.get(Photo, photo.photo_id).file_path == str(canonical)
     session.close()
     engine.dispose()
+
+
+def test_rollback_allocations_restores_move_and_removes_copies(tmp_path):
+    from facevault.core.staging_allocation_service import StagingAllocationService
+
+    factory, engine = _session_factory()
+    session = factory()
+    source = tmp_path / "incoming.jpg"
+    source.write_bytes(b"image")
+    nhung = Person(display_name="Nhung", status="active")
+    ha = Person(display_name="Ha", status="active")
+    photo = Photo(file_path=str(source), file_hash="hash-rollback", status="active")
+    session.add_all([nhung, ha, photo]); session.flush()
+    _confirmed_face(session, photo, nhung)
+    session.commit()
+    planner = StagingAllocationService(session, tmp_path / "organized")
+    result = planner.allocate_photo(photo.photo_id, (ha.person_id,))
+    assert result.primary_destination is not None
+    assert result.copied_destinations
+    planner.rollback_allocations([result])
+    assert source.is_file()
+    assert not result.primary_destination.exists()
+    assert all(not path.exists() for path in result.copied_destinations)
+    session.close(); engine.dispose()
+

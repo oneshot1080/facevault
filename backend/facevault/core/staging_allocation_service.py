@@ -10,6 +10,7 @@ from facevault.config import Config
 from facevault.core.staging_media_service import StagingMediaService
 from facevault.db.models import Face, Person, Photo, PhotoIdentityAssignment, Subcluster, SubclusterMember
 from facevault.engine.organizer import FileOrganizer, OrganizationResult
+from facevault.core.filesystem_operation import FilesystemOperationJournal
 
 
 @dataclass(frozen=True)
@@ -19,6 +20,8 @@ class AllocationResult:
     copied_destinations: tuple[Path, ...]
     unknown: bool
     error: str | None = None
+    source_path: Path | None = None
+    operation_id: str | None = None
 
 
 class StagingAllocationService:
@@ -42,12 +45,23 @@ class StagingAllocationService:
             # The resolver is the sole source of truth for the path used by
             # organization; no shadow media/source path is retained.
             photo.file_path = str(source.path)
+        source_path = Path(photo.file_path)
         result = self.organizer.organize_scanned_photo(
             self.session,
             photo,
             additional_person_ids=self._allocation_person_ids(photo_id, additional_person_ids),
         )
-        return self._result(photo_id, result)
+        allocation = self._result(photo_id, result, source_path)
+        return allocation
+
+    @staticmethod
+    def rollback_allocations(results) -> None:
+        """Undo filesystem effects for allocations whose DB transaction failed."""
+        journal = FilesystemOperationJournal()
+        for result in results:
+            if result.primary_destination is not None or result.copied_destinations:
+                journal.record(result.source_path, result.primary_destination, result.copied_destinations)
+        journal.rollback()
 
     def allocate_group(self, subcluster_id: int, person_id: int) -> list[AllocationResult]:
         photo_ids = [
@@ -81,11 +95,12 @@ class StagingAllocationService:
         ).order_by(StagingItem.staging_id).first()
 
     @staticmethod
-    def _result(photo_id: int, result: OrganizationResult) -> AllocationResult:
+    def _result(photo_id: int, result: OrganizationResult, source_path: Path | None = None) -> AllocationResult:
         return AllocationResult(
             photo_id=photo_id,
             primary_destination=result.primary_destination,
             copied_destinations=result.copied_destinations,
             unknown=result.unknown,
             error=result.error,
+            source_path=source_path,
         )
