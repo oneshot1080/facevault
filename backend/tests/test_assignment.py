@@ -3,7 +3,7 @@ import json
 import numpy as np
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
-from facevault.db.models import Base, Subcluster, Person, StagingItem, EventLog, SubclusterMember
+from facevault.db.models import Base, Photo, Face, Subcluster, Person, StagingItem, EventLog, SubclusterMember
 from facevault.core.uow import UnitOfWork
 from facevault.core.assignment import assign_face_to_subclusters
 
@@ -72,6 +72,14 @@ def test_assign_to_staging_uncertain_face(session_factory):
         person = Person(display_name="Test Person", status="active")
         uow.session.add(person)
         uow.session.flush()
+
+        # Uncertain assignments now create typed staging records linked to the
+        # source photo; provide the minimal relational fixture required by that
+        # contract instead of relying on a dangling face id.
+        photo = Photo(file_path="uncertain.jpg", file_hash="uncertain-hash", status="active")
+        uow.session.add(photo)
+        uow.session.flush()
+        uow.session.add(Face(face_id=3, photo_id=photo.photo_id))
         
         vec = np.zeros(512, dtype=np.float32)
         vec[0] = 1.0
