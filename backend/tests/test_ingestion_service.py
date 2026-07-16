@@ -491,3 +491,47 @@ def test_ingest_allocates_confirmed_photo_immediately(session_factory, tmp_path)
     assert result.disposition is IngestDisposition.INGESTED
     assert (tmp_path / "organized" / "Nhung" / "confirmed.jpg").is_file()
 
+
+def test_ingest_allocates_confirmed_face_and_stages_unresolved_face(session_factory, tmp_path):
+    source = tmp_path / "mixed.jpg"
+    cv2.imwrite(str(source), np.zeros((240, 240, 3), dtype=np.uint8))
+    known = np.zeros(512, dtype=np.float32); known[0] = 1.0
+    unknown = np.zeros(512, dtype=np.float32); unknown[1] = 1.0
+    session = session_factory()
+    session.add(AppConfig(key="output_dir", value=str(tmp_path / "organized")))
+    person = Person(display_name="Nhung", status="active")
+    known_photo = Photo(file_path="known.jpg", file_hash="known-mixed", status="active")
+    session.add_all([person, known_photo]); session.flush()
+    emb = Embedding(vector=known.tobytes(), dim=512); session.add(emb); session.flush()
+    face = Face(photo_id=known_photo.photo_id, embedding_id=emb.embedding_id); session.add(face); session.flush()
+    session.add(Subcluster(person_id=person.person_id, exemplar_face_ids=json.dumps([face.face_id]),
+                           centroid_vector=known.tobytes(), member_count=1, intra_mean=0.0, intra_std=0.0, status="active"))
+    session.commit(); session.close()
+    detected = [MockFace((20, 20, 100, 100), .99, (0, 0, 0), known),
+                MockFace((120, 20, 200, 100), .99, (0, 0, 0), unknown)]
+    result = IngestionService(UnitOfWork(session_factory), face_engine=MockFaceEngine(detected)).ingest_file(str(source))
+    assert result.disposition is IngestDisposition.INGESTED
+    assert (tmp_path / "organized" / "Nhung" / "mixed.jpg").is_file()
+    session = session_factory()
+    assert session.query(StagingItem).filter_by(item_type="unidentified_group", resolved_at=None).count() == 1
+    session.close()
+
+
+def test_force_rescan_keeps_unresolved_case_with_changed_tag(session_factory, tmp_path):
+    path = tmp_path / "pending.jpg"; cv2.imwrite(str(path), np.zeros((200, 200, 3), dtype=np.uint8))
+    service = IngestionService(UnitOfWork(session_factory), face_engine=MockFaceEngine([
+        MockFace((50, 50, 150, 150), .99, (0, 0, 0), np.ones(512, dtype=np.float32))]))
+    first = service.ingest_file(str(path))
+    session = session_factory(); stored_photo = session.get(Photo, first.photo.photo_id)
+    rescan_path = stored_photo.file_path
+    item = session.query(StagingItem).filter_by(photo_id=first.photo.photo_id).first()
+    if item is None:
+        item = StagingItem(item_type="unidentified_group", photo_id=first.photo.photo_id, payload_json=json.dumps({"photo_id": first.photo.photo_id}))
+        session.add(item); session.commit()
+    item_id = item.staging_id; session.close()
+    service.ingest_file(str(rescan_path), force_reprocess=True)
+    session = session_factory(); stored = session.get(StagingItem, item_id)
+    assert stored.resolved_at is None
+    assert "scan_result_changed" in json.loads(stored.tags_json)
+    session.close()
+
