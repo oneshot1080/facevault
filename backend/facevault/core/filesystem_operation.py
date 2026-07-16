@@ -96,7 +96,7 @@ class FilesystemOperationJournal:
         self._persist()
 
     @classmethod
-    def reconcile_file(cls, journal_path: Path) -> None:
+    def reconcile_file(cls, journal_path: Path, committed_ids=()) -> None:
         """Undo operations left by a crashed process, then remove the journal."""
         if not journal_path.is_file():
             return
@@ -104,7 +104,7 @@ class FilesystemOperationJournal:
         try:
             entries = json.loads(journal_path.read_text(encoding="utf-8"))
             for entry in entries if isinstance(entries, list) else []:
-                if entry.get("completed"):
+                if entry.get("completed") or entry.get("operation_id") in set(committed_ids):
                     continue
                 journal.operations.append(FilesystemOperation(
                     operation_id=str(entry.get("operation_id") or uuid.uuid4().hex),

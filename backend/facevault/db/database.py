@@ -65,8 +65,19 @@ def init_db(db_path: Path | None = None) -> None:
     try:
         config = Config(normalization_session)
         from facevault.core.filesystem_operation import FilesystemOperationJournal
+        import json
+        from facevault.db.models import EventLog
+        committed_operation_ids = set()
+        for event in normalization_session.query(EventLog).filter(EventLog.event_type.in_(["photo_organized", "photo_moved"])):
+            try:
+                state = json.loads(event.after_state or "{}")
+                if state.get("operation_id"):
+                    committed_operation_ids.add(state["operation_id"])
+            except (TypeError, ValueError):
+                continue
         FilesystemOperationJournal.reconcile_file(
-            config.output_dir / ".facevault-allocation-journal.json"
+            config.output_dir / ".facevault-allocation-journal.json",
+            committed_operation_ids,
         )
         normalize_unresolved_staging_cases(
             normalization_session,
