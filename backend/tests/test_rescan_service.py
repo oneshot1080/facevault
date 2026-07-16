@@ -1,0 +1,88 @@
+import json
+
+import numpy as np
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
+from facevault.core.rescan_service import rebuild_subclusters, remove_existing_photo
+from facevault.db.models import Base, Embedding, Face, Person, Photo, StagingItem, Subcluster, SubclusterMember
+
+
+def session_factory():
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    return engine, sessionmaker(bind=engine)
+
+
+def test_remove_existing_photo_deletes_only_target_graph():
+    engine, factory = session_factory()
+    session = factory()
+    person = Person(display_name="Keep", status="active")
+    session.add(person)
+    session.flush()
+    sub = Subcluster(person_id=person.person_id, status="active", exemplar_face_ids="[]")
+    session.add(sub)
+    session.flush()
+    old = Photo(file_path="old.jpg", file_hash="old")
+    keep = Photo(file_path="keep.jpg", file_hash="keep")
+    e1 = Embedding(vector=np.array([1, 0], dtype=np.float32).tobytes(), dim=2)
+    e2 = Embedding(vector=np.array([0, 1], dtype=np.float32).tobytes(), dim=2)
+    session.add_all([old, keep, e1, e2])
+    session.flush()
+    f1, f2 = Face(photo_id=old.photo_id, embedding_id=e1.embedding_id), Face(photo_id=keep.photo_id, embedding_id=e2.embedding_id)
+    session.add_all([f1, f2])
+    session.flush()
+    old_face_id, keep_face_id = f1.face_id, f2.face_id
+    session.add_all([
+        SubclusterMember(subcluster_id=sub.subcluster_id, face_id=f1.face_id),
+        SubclusterMember(subcluster_id=sub.subcluster_id, face_id=f2.face_id),
+        StagingItem(item_type="uncertain_face", payload_json=json.dumps({"face_id": f1.face_id})),
+    ])
+    session.commit()
+
+    result = remove_existing_photo(session, "old.jpg", "old")
+    session.commit()
+    assert result.photo_id == old.photo_id
+    assert session.query(Photo).filter_by(file_path="old.jpg").count() == 0
+    assert session.query(Photo).filter_by(file_path="keep.jpg").count() == 1
+    assert session.query(Face).filter_by(face_id=old_face_id).count() == 0
+    assert session.query(Face).filter_by(face_id=keep_face_id).count() == 1
+    assert session.query(Person).filter_by(person_id=person.person_id).count() == 1
+    assert session.query(StagingItem).count() == 0
+    session.close()
+    engine.dispose()
+
+
+def test_rebuild_subcluster_caps_exemplars_and_marks_empty_inactive():
+    engine, factory = session_factory()
+    session = factory()
+    sub = Subcluster(status="active", exemplar_face_ids="[]")
+    session.add(sub)
+    session.flush()
+    for index in range(10):
+        vector = np.array([1.0, float(index)], dtype=np.float32)
+        embedding = Embedding(vector=vector.tobytes(), dim=2)
+        session.add(embedding)
+        session.flush()
+        face = Face(embedding_id=embedding.embedding_id)
+        session.add(face)
+        session.flush()
+        session.add(SubclusterMember(subcluster_id=sub.subcluster_id, face_id=face.face_id))
+    session.commit()
+
+    assert rebuild_subclusters(session, {sub.subcluster_id}) == {sub.subcluster_id}
+    session.commit()
+    refreshed = session.get(Subcluster, sub.subcluster_id)
+    assert refreshed.member_count == 10
+    assert len(json.loads(refreshed.exemplar_face_ids)) == 8
+    assert refreshed.status == "active"
+    assert refreshed.intra_mean >= 0
+
+    session.query(SubclusterMember).delete()
+    rebuild_subclusters(session, {sub.subcluster_id})
+    session.commit()
+    assert refreshed.status == "inactive"
+    assert refreshed.member_count == 0
+    assert json.loads(refreshed.exemplar_face_ids) == []
+    session.close()
+    engine.dispose()
