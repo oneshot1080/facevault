@@ -24,10 +24,15 @@ New-Item -ItemType Directory -Force -Path $runTemp | Out-Null
 
 $env:PYTHONPATH = $backendRoot
 Push-Location $backendRoot
+$exitCode = 1
 try {
     & $python -m pytest tests --basetemp $runTemp @PytestArgs
-    exit $LASTEXITCODE
+    $exitCode = $LASTEXITCODE
 }
 finally {
+    if (Test-Path -LiteralPath $runTemp) {
+        Remove-Item -LiteralPath $runTemp -Recurse -Force -ErrorAction SilentlyContinue
+    }
     Pop-Location
 }
+exit $exitCode
