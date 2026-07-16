@@ -6,7 +6,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from facevault.db.database import get_session, init_db
-from facevault.db.models import AppConfig, Base, Face, Photo, StagingItem, Subcluster
+from facevault.db.models import AppConfig, Base, Face, Photo, PhotoIdentityAssignment, StagingItem, Subcluster
 from facevault.core.staging_case_migration import normalize_unresolved_staging_cases
 
 
@@ -106,5 +106,42 @@ def test_startup_normalizes_unresolved_legacy_staging_items(tmp_path):
         assert item.photo_id == photo_id
         assert item.source_state == "relinked"
         assert "ambiguous_match" in json.loads(item.tags_json)
+    finally:
+        session.close()
+
+
+def test_startup_keeps_stale_body_hint_open_without_rolling_back_other_cases(tmp_path):
+    db_path = tmp_path / "facevault.sqlite"
+    output_dir = tmp_path / "managed-output"
+    engine = create_engine(f"sqlite:///{db_path}")
+    Base.metadata.create_all(engine)
+    setup = sessionmaker(bind=engine)()
+    photo = make_missing_photo_with_hash(setup, output_dir / "Unknown" / "body-hint.jpg")
+    setup.add_all([
+        AppConfig(key="output_dir", value=str(output_dir)),
+        StagingItem(item_type="uncertain_face", payload_json=json.dumps({"photo_id": photo.photo_id})),
+        StagingItem(item_type="body_hint", payload_json=json.dumps({
+            "photo_id": photo.photo_id,
+            "person_id": 999,
+            "body_id": 998,
+            "face_id": 997,
+        })),
+    ])
+    setup.commit()
+    photo_id = photo.photo_id
+    setup.close()
+    engine.dispose()
+
+    init_db(db_path)
+
+    session = get_session()
+    try:
+        valid, stale_hint = session.query(StagingItem).order_by(StagingItem.staging_id).all()
+        assert valid.source_state == "relinked"
+        assert stale_hint.resolution is None
+        assert stale_hint.photo_id == photo_id
+        assert stale_hint.source_state == "data_error"
+        assert json.loads(stale_hint.tags_json) == ["data_error"]
+        assert session.query(PhotoIdentityAssignment).count() == 0
     finally:
         session.close()

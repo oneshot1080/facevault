@@ -9,7 +9,7 @@ from pathlib import Path
 
 from sqlalchemy.orm import Session
 
-from facevault.db.models import Body, Face, Photo, PhotoIdentityAssignment, StagingItem
+from facevault.db.models import Body, Face, Person, Photo, PhotoIdentityAssignment, StagingItem
 
 
 @dataclass(frozen=True)
@@ -50,7 +50,9 @@ def normalize_unresolved_staging_cases(session: Session, output_dir: Path, previ
             item.source_state = "unresolved"
             counts["unresolved"] += 1
         if item.item_type == "body_hint":
-            _record_body_hint_assignment(session, payload, photo, face, body)
+            if not _record_body_hint_assignment(session, payload, photo, face, body):
+                item.source_state = "data_error"
+                item.tags_json = json.dumps(["data_error"])
         counts["normalized"] += 1
     session.flush()
     return MigrationSummary(**counts)
@@ -145,17 +147,23 @@ def _system_tags(item_type: str | None) -> list[str]:
     return tags
 
 
-def _record_body_hint_assignment(session: Session, payload: dict, photo: Photo | None, face: Face | None, body: Body | None) -> None:
+def _record_body_hint_assignment(session: Session, payload: dict, photo: Photo | None, face: Face | None, body: Body | None) -> bool:
     person_id = _identifier(payload, "person_id", "candidate_person_id", "suggested_person_id")
     if person_id is None or photo is None:
-        return
-    body_id = body.body_id if body is not None else _identifier(payload, "body_id")
-    face_id = face.face_id if face is not None else _identifier(payload, "face_id")
+        return False
+    person = session.get(Person, person_id)
+    body_id = _identifier(payload, "body_id")
+    face_id = _identifier(payload, "face_id")
+    if person is None or (body_id is not None and body is None) or (face_id is not None and face is None):
+        return False
+    if (body is not None and body.photo_id != photo.photo_id) or (face is not None and face.photo_id != photo.photo_id):
+        return False
     exists = session.query(PhotoIdentityAssignment).filter_by(
-        photo_id=photo.photo_id, person_id=person_id, evidence_type="body_hint", body_id=body_id, face_id=face_id,
+        photo_id=photo.photo_id, person_id=person.person_id, evidence_type="body_hint", body_id=body_id, face_id=face_id,
     ).first()
     if exists is None:
         session.add(PhotoIdentityAssignment(
-            photo_id=photo.photo_id, person_id=person_id, evidence_type="body_hint", body_id=body_id,
+            photo_id=photo.photo_id, person_id=person.person_id, evidence_type="body_hint", body_id=body_id,
             face_id=face_id, assignment_method="staging_migration",
         ))
+    return True
