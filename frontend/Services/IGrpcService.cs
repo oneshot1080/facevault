@@ -25,7 +25,7 @@ namespace FaceVault.Services
         Task<ActionResponse> UndoAsync(int eventId);
         Task<ActionResponse> UndoBatchAsync(string batchId);
         Task<ActionResponse> ResetDatabaseAsync();
-        IAsyncEnumerable<ProgressUpdate> IngestPhotosAsync(List<string> paths);
+        IAsyncEnumerable<ProgressUpdate> IngestPhotosAsync(List<string> paths, bool forceReprocess = false);
         IAsyncEnumerable<ProgressUpdate> TriggerRefinementAsync(int maxCandidates = 5000, string requestId = "");
         Task<ActionResponse> AssignFacesAsync(IEnumerable<int> faceIds, int personId = 0, int subclusterId = 0, string requestId = "");
         IAsyncEnumerable<ProgressUpdate> GetOperationProgressAsync(string jobId);

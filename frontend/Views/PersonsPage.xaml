@@ -29,6 +29,7 @@
                 <Button x:Name="DeletePersonButton" Content="🗑 Delete" Click="DeletePersonButton_Click" IsEnabled="False" Background="#ef4444" Foreground="White" BorderBrush="Transparent"/>
                 <Button x:Name="AddSampleButton" Content="+ Add Sample" Click="AddSampleButton_Click" IsEnabled="False" Background="{ThemeResource NavActiveBrush}" Foreground="{ThemeResource AccentLightPurpleBrush}" BorderBrush="{ThemeResource BorderBrush}"/>
                 <Button x:Name="SyncFoldersButton" Content="🔄 Scan &amp; Retrain" Click="SyncFoldersButton_Click" Background="{ThemeResource NavActiveBrush}" Foreground="{ThemeResource AccentLightPurpleBrush}" BorderBrush="{ThemeResource BorderBrush}"/>
+                <Button x:Name="ForceRescanButton" Content="Force Rescan (replace recognition)" Click="ForceRescanButton_Click" Background="#7f1d1d" Foreground="White" BorderBrush="#ef4444"/>
             </StackPanel>
         </StackPanel>
 

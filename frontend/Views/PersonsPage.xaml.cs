@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
+using System.IO;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
@@ -431,6 +432,66 @@ namespace FaceVault.Views
                 person.IsSelected = checkBox.IsChecked == true;
 
             UpdateMergeButtonState();
+        }
+
+        private async void ForceRescanButton_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                var picker = new Windows.Storage.Pickers.FolderPicker();
+                var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(App.MainWindow);
+                WinRT.Interop.InitializeWithWindow.Initialize(picker, hwnd);
+                picker.SuggestedStartLocation = Windows.Storage.Pickers.PickerLocationId.Downloads;
+                picker.FileTypeFilter.Add("*");
+                var folder = await picker.PickSingleFolderAsync();
+                if (folder == null) return;
+
+                var config = await _grpcService.GetConfigAsync();
+                var outputDir = config.Settings.TryGetValue("output_dir", out var configuredOutput)
+                    ? configuredOutput : string.Empty;
+                if (!string.IsNullOrWhiteSpace(outputDir) && PathsOverlap(folder.Path, outputDir))
+                {
+                    LogToConsole("Force rescan cancelled: the selected folder is the configured output directory.");
+                    return;
+                }
+
+                var dialog = new ContentDialog
+                {
+                    Title = "Force Rescan (replace recognition)",
+                    Content = "Old recognition results for files in this folder will be deleted and rebuilt. This cannot be undone. Continue?",
+                    PrimaryButtonText = "Delete and rescan",
+                    CloseButtonText = "Cancel",
+                    DefaultButton = ContentDialogButton.Close,
+                    XamlRoot = this.XamlRoot
+                };
+                if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+
+                LogToConsole($"Starting force rescan for folder: {folder.Path}...");
+                await foreach (var progress in _grpcService.IngestPhotosAsync(new List<string> { folder.Path }, forceReprocess: true))
+                {
+                    LogToConsole($"Force rescan progress: {progress.Processed}/{progress.Total} processed. Current file: {progress.CurrentFile}. {progress.StatusMessage}");
+                }
+                LogToConsole("Force rescan completed successfully!");
+                await LoadPersonsAsync();
+                await LoadScanActivityAsync();
+            }
+            catch (Exception ex)
+            {
+                LogToConsole($"Force rescan error: {ex.Message}");
+            }
+        }
+
+        private static bool PathsOverlap(string left, string right)
+        {
+            try
+            {
+                var a = Path.GetFullPath(left).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                var b = Path.GetFullPath(right).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                return string.Equals(a, b, StringComparison.OrdinalIgnoreCase)
+                    || a.StartsWith(b + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
+                    || b.StartsWith(a + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+            }
+            catch { return false; }
         }
 
         private void UpdateMergeButtonState()

@@ -177,9 +177,9 @@ namespace FaceVault.Services
             return await _client.ResetDatabaseAsync(new Empty());
         }
 
-        public async IAsyncEnumerable<ProgressUpdate> IngestPhotosAsync(List<string> paths)
+        public async IAsyncEnumerable<ProgressUpdate> IngestPhotosAsync(List<string> paths, bool forceReprocess = false)
         {
-            var request = new IngestRequest();
+            var request = new IngestRequest { ForceReprocess = forceReprocess };
             foreach (var path in paths)
             {
                 request.Paths.Add(path);
