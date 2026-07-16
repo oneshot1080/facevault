@@ -1,4 +1,3 @@
-import hashlib
 import json
 from datetime import datetime
 from dataclasses import dataclass
@@ -19,6 +18,7 @@ from facevault.core.assignment import assign_face_to_subclusters
 from facevault.core.rescan_service import remove_existing_photo, rebuild_subclusters, remap_staging_references
 from facevault.core.staging_allocation_service import StagingAllocationService
 from facevault.config import VIDEO_EXTENSIONS
+from facevault.core.file_hash import sha256_file
 
 
 class IngestDisposition(str, Enum):
@@ -53,11 +53,7 @@ class IngestionService:
             self.yolo_engine.initialize()
 
     def _hash_file(self, file_path: str) -> str:
-        h = hashlib.sha256()
-        with open(file_path, 'rb') as f:
-            while chunk := f.read(8192):
-                h.update(chunk)
-        return h.hexdigest()
+        return sha256_file(file_path)
 
     def _ingest_video(self, file_path: str, batch_id: str = None, force_reprocess: bool = False) -> IngestResult:
         if not force_reprocess:

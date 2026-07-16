@@ -20,6 +20,7 @@ from facevault.db.database import get_session
 from facevault.db.models import Person, Photo
 from facevault.config import Config, IMAGE_EXTENSIONS, VIDEO_EXTENSIONS
 from facevault.service.inference_engine_cache import InferenceEngineCache
+from facevault.core.file_hash import sha256_file
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +53,25 @@ def _parse_scan_depth(value: str | None) -> int | None:
         return max(0, int(value))
     except (TypeError, ValueError):
         return 0
+
+
+def _validate_person_name(name: str, session, exclude_id: int | None = None) -> str | None:
+    value = (name or "").strip()
+    if not value:
+        return "Person name cannot be empty"
+    if len(value) > 200:
+        return "Person name is too long"
+    sanitized = re.sub(r'[<>:"/\\|?*]', "_", value).strip(" .")
+    if not sanitized:
+        return "Person name must contain a valid character"
+    query = session.query(Person).filter(Person.status != "merged")
+    if exclude_id is not None:
+        query = query.filter(Person.person_id != exclude_id)
+    for existing in query.all():
+        existing_sanitized = re.sub(r'[<>:"/\\|?*]', "_", (existing.display_name or "")).strip(" .")
+        if existing_sanitized.casefold() == sanitized.casefold():
+            return "Person name conflicts with an existing person"
+    return None
 
 
 def _iter_scan_files(
@@ -654,6 +674,9 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
             p = session.get(Person, request.person_id)
             if not p:
                 return photomgmt_pb2.ActionResponse(success=False, message="Person not found")
+            validation_error = _validate_person_name(request.new_name, session, p.person_id)
+            if validation_error:
+                return photomgmt_pb2.ActionResponse(success=False, message=validation_error)
             
             before = {"display_name": p.display_name}
             p.display_name = request.new_name
@@ -735,8 +758,12 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
         import shutil
         session_factory = lambda: get_session()
         uow = UnitOfWork(session_factory)
+        copied_sample = None
         with uow:
             try:
+                validation_error = _validate_person_name(request.name, uow.session)
+                if validation_error:
+                    return photomgmt_pb2.ActionResponse(success=False, message=validation_error)
                 person = Person(display_name=request.name, status="active")
                 uow.session.add(person)
                 uow.session.flush() # get person_id
@@ -752,6 +779,7 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
                     dest_dir.mkdir(parents=True, exist_ok=True)
                     dest_file = dest_dir / sample_path.name
                     shutil.copy2(request.sample_path, dest_file)
+                    copied_sample = dest_file
                     after_state["sample_copied"] = str(dest_file)
                     
                     # Analyze and assign
@@ -769,7 +797,7 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
                         
                         # Add mock photo record for sample
                         from facevault.db.models import Photo
-                        file_hash = hashlib.sha256(str(dest_file).encode('utf-8')).hexdigest()
+                        file_hash = sha256_file(dest_file)
                         photo = Photo(file_path=str(dest_file), file_hash=file_hash, status="active")
                         uow.session.add(photo)
                         uow.session.flush()
@@ -819,18 +847,23 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
                 return photomgmt_pb2.ActionResponse(success=True, message=f"Created person {person.person_id}")
             except Exception as e:
                 uow.rollback()
+                if copied_sample is not None:
+                    try:
+                        copied_sample.unlink(missing_ok=True)
+                    except OSError:
+                        logger.warning("Unable to clean failed person sample %s", copied_sample)
                 return photomgmt_pb2.ActionResponse(success=False, message=str(e))
 
     def AddSample(self, request, context):
         from facevault.core.uow import UnitOfWork
         import shutil
-        import hashlib
         from facevault.engine.face_engine import FaceEngine
         from facevault.db.models import Face, Embedding, Subcluster, SubclusterMember, ModelVersion, Photo
         from facevault.core.exemplars import update_exemplars, cosine_distance
         
         session_factory = lambda: get_session()
         uow = UnitOfWork(session_factory)
+        copied_sample = None
         
         with uow:
             try:
@@ -845,14 +878,17 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
                 dest_dir.mkdir(parents=True, exist_ok=True)
                 dest_file = dest_dir / Path(request.sample_path).name
                 shutil.copy2(request.sample_path, dest_file)
+                copied_sample = dest_file
                 
                 cfg = Config(uow.session)
                 face_engine, _ = self._get_engines(cfg.gpu_backend, cfg.gpu_device_id)
                 res = face_engine.analyze_image(str(dest_file))
                 if not res.has_face or res.embedding is None:
+                    copied_sample.unlink(missing_ok=True)
+                    copied_sample = None
                     return photomgmt_pb2.ActionResponse(success=False, message="No face detected in sample image")
                 
-                file_hash = hashlib.sha256(str(dest_file).encode('utf-8')).hexdigest()
+                file_hash = sha256_file(dest_file)
                 photo = Photo(file_path=str(dest_file), file_hash=file_hash, status="active")
                 uow.session.add(photo)
                 uow.session.flush()
@@ -960,6 +996,11 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
                 return photomgmt_pb2.ActionResponse(success=True, message=f"Added sample to person {person.person_id}")
             except Exception as e:
                 uow.rollback()
+                if copied_sample is not None:
+                    try:
+                        copied_sample.unlink(missing_ok=True)
+                    except OSError:
+                        logger.warning("Unable to clean failed person sample %s", copied_sample)
                 return photomgmt_pb2.ActionResponse(success=False, message=str(e))
 
     def DeletePerson(self, request, context):

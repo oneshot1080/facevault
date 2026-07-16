@@ -53,6 +53,19 @@ namespace FaceVault.Views
 
     public partial class PersonsPage : Page
     {
+        public static bool TryCreateLocalMediaUri(string path, out Uri? uri)
+        {
+            uri = null;
+            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return false;
+            try
+            {
+                var fullPath = Path.GetFullPath(path);
+                uri = new UriBuilder("file", "", -1, fullPath).Uri;
+                return true;
+            }
+            catch (Exception) { return false; }
+        }
+
         private readonly IGrpcService _grpcService;
         private readonly UserActionCommandBus _commandBus;
         private List<PersonViewModel> _allPersons = new List<PersonViewModel>();
@@ -150,8 +163,10 @@ namespace FaceVault.Views
                 {
                     try
                     {
-                        var uri = new Uri(selected.Item.PhotoPaths[0]);
-                        PersonAvatarImage.Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(uri);
+                        if (TryCreateLocalMediaUri(selected.Item.PhotoPaths[0], out var uri))
+                            PersonAvatarImage.Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(uri);
+                        else
+                            StatusText.Text = "Preview unavailable: source is missing.";
                     }
                     catch
                     {
@@ -635,7 +650,13 @@ namespace FaceVault.Views
                     LargePreviewVideo.Visibility = Visibility.Visible;
                     try
                     {
-                        LargePreviewVideo.Source = Windows.Media.Core.MediaSource.CreateFromUri(new Uri(photo.FilePath));
+                        if (!TryCreateLocalMediaUri(photo.FilePath, out var uri))
+                        {
+                            StatusText.Text = "Preview unavailable: source is missing.";
+                            PreviewOverlay.Visibility = Visibility.Collapsed;
+                            return;
+                        }
+                        LargePreviewVideo.Source = Windows.Media.Core.MediaSource.CreateFromUri(uri);
                         LargePreviewVideo.MediaPlayer.Play();
                     }
                     catch (Exception ex)
@@ -649,7 +670,13 @@ namespace FaceVault.Views
                     LargePreviewImage.Visibility = Visibility.Visible;
                     try
                     {
-                        LargePreviewImage.Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(photo.FilePath));
+                        if (!TryCreateLocalMediaUri(photo.FilePath, out var uri))
+                        {
+                            StatusText.Text = "Preview unavailable: source is missing.";
+                            PreviewOverlay.Visibility = Visibility.Collapsed;
+                            return;
+                        }
+                        LargePreviewImage.Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(uri);
                     }
                     catch (Exception ex)
                     {

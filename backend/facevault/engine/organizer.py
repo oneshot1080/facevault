@@ -297,8 +297,16 @@ class FileOrganizer:
             return None
 
     def _person_directory(self, person: Person) -> Path:
-        name = re.sub(r'[<>:"/\\|?*]', "_", person.display_name or "Unnamed").strip(" .")
-        return self.output_dir / (name or f"Person_{person.person_id}")
+        stable = self.output_dir / f"Person_{person.person_id}"
+        # Existing installations may already have display-name folders. Reuse
+        # one only when the stable directory has not been created yet; never
+        # move existing files as a side effect of a rename.
+        if not stable.exists():
+            name = re.sub(r'[<>:"/\\|?*]', "_", person.display_name or "").strip(" .")
+            legacy = self.output_dir / name if name else None
+            if legacy is not None and legacy.exists() and legacy.is_dir():
+                return legacy
+        return stable
 
     def restore_organization(self, source: Path, result: OrganizationResult) -> None:
         """Best-effort filesystem rollback when the caller cannot commit."""
