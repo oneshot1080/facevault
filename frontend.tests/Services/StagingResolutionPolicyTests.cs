@@ -44,4 +44,22 @@ public sealed class StagingResolutionPolicyTests
         Assert.True(StagingResolutionPolicy.ShouldRemoveCard(new ActionResponse { Success = true }));
         Assert.False(StagingResolutionPolicy.ShouldRemoveCard(new ActionResponse { Success = false }));
     }
+
+    [Fact]
+    public void ReplacementFailureMessage_for_pending_source_requests_recheck()
+    {
+        var message = StagingResolutionPolicy.ReplacementFailureMessage("replacement_pending");
+
+        Assert.Contains("Choose the source file again", message);
+        Assert.Contains("check replacement", message);
+    }
+
+    [Fact]
+    public void ReplacementFailureMessage_for_missing_source_requests_retry()
+    {
+        var message = StagingResolutionPolicy.ReplacementFailureMessage("missing");
+
+        Assert.Contains("Choose the source file", message);
+        Assert.Contains("try again", message);
+    }
 }
