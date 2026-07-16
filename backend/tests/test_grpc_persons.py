@@ -2,9 +2,11 @@
 import pytest
 import grpc
 import json
+from pathlib import Path
 from concurrent import futures
 from facevault.service import photomgmt_pb2, photomgmt_pb2_grpc
 from facevault.service.grpc_server import PhotoManagementServicer, _cleanup_copied_sample
+from facevault.engine.face_engine import FaceResult
 from facevault.db.database import init_db
 from facevault.db.models import Base, Person, Subcluster, EventLog
 
@@ -105,8 +107,7 @@ def test_create_person_rejects_missing_sample_path(grpc_client):
     assert "does not exist" in response.message
 
 
-@pytest.mark.parametrize("failure", ["inference", "transaction"])
-def test_failed_sample_cleanup_removes_copy_and_empty_directory(tmp_path, failure):
+def test_failed_sample_cleanup_removes_copy_and_empty_directory(tmp_path):
     copied = tmp_path / "samples" / "9" / "sample.jpg"
     copied.parent.mkdir(parents=True)
     copied.write_bytes(b"sample")
@@ -114,3 +115,27 @@ def test_failed_sample_cleanup_removes_copy_and_empty_directory(tmp_path, failur
     _cleanup_copied_sample(copied)
     assert not copied.exists()
     assert not copied.parent.exists()
+
+
+def test_add_sample_inference_failure_cleans_copied_file(grpc_client, tmp_path, monkeypatch):
+    from facevault.db.database import get_session
+    session = get_session(); session.add(Person(person_id=77, display_name="Inference", status="active")); session.commit(); session.close()
+    source = tmp_path / "source.jpg"; source.write_bytes(b"image")
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path / "home"))
+    class Engine:
+        def analyze_image(self, path): return FaceResult(has_face=False, error="forced failure")
+    monkeypatch.setattr(PhotoManagementServicer, "_get_engines", lambda self, *args: (Engine(), None))
+    response = grpc_client.AddSample(photomgmt_pb2.AddSampleRequest(person_id=77, sample_path=str(source)))
+    assert not response.success
+    assert not (tmp_path / "home" / ".facevault" / "samples" / "77").exists()
+
+
+def test_create_person_inference_exception_cleans_copied_file(grpc_client, tmp_path, monkeypatch):
+    source = tmp_path / "source.jpg"; source.write_bytes(b"image")
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path / "home"))
+    class Engine:
+        def analyze_image(self, path): raise RuntimeError("forced inference failure")
+    monkeypatch.setattr(PhotoManagementServicer, "_get_engines", lambda self, *args: (Engine(), None))
+    response = grpc_client.CreatePerson(photomgmt_pb2.CreatePersonRequest(name="Cleanup", sample_path=str(source)))
+    assert not response.success
+    assert not (tmp_path / "home" / ".facevault" / "samples").exists()

@@ -338,6 +338,7 @@ class FileOrganizer:
             raise
         except OSError:
             logger.exception("Unable to establish ownership marker for %s", directory)
+            raise RuntimeError(f"Unable to establish ownership marker for {directory}")
 
     def restore_organization(self, source: Path, result: OrganizationResult) -> None:
         """Best-effort filesystem rollback when the caller cannot commit."""

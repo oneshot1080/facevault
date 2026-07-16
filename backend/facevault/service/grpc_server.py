@@ -79,8 +79,12 @@ def _cleanup_copied_sample(path: Path | None) -> None:
         return
     try:
         path.unlink(missing_ok=True)
-        if path.parent.exists() and not any(path.parent.iterdir()):
-            path.parent.rmdir()
+        parent = path.parent
+        for _ in range(3):
+            if not parent.exists() or any(parent.iterdir()):
+                break
+            parent.rmdir()
+            parent = parent.parent
     except OSError:
         logger.warning("Unable to clean failed person sample %s", path)
 
