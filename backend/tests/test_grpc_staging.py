@@ -67,6 +67,50 @@ def test_uncertain_face_assignment_copies_photo_without_joining_cluster(grpc_ser
     session.close()
 
 
+def test_staging_preview_uses_current_photo_path_and_reports_availability(grpc_server, tmp_path):
+    moved = tmp_path / "organized" / "moved.jpg"
+    moved.parent.mkdir()
+    moved.write_bytes(b"image-data")
+    session = get_session()
+    available_photo = Photo(file_path=str(moved), file_hash="moved-preview", status="active")
+    missing_photo = Photo(file_path=str(tmp_path / "missing.jpg"), file_hash="missing-preview", status="active")
+    session.add_all([available_photo, missing_photo])
+    session.flush()
+    session.add_all([
+        StagingItem(item_type="uncertain_face", payload_json=json.dumps({
+            "photo_id": available_photo.photo_id,
+            "preview_path": "obsolete/path.jpg",
+        })),
+        StagingItem(item_type="uncertain_face", payload_json=json.dumps({
+            "photo_id": missing_photo.photo_id,
+            "preview_path": "also/obsolete.jpg",
+        })),
+    ])
+    session.commit()
+
+    items = list(grpc_server.GetStagingItems(photomgmt_pb2.GetStagingRequest(filter_type="uncertain_face")))
+    payloads = [json.loads(item.payload_json) for item in items]
+    available_payload = next(payload for payload in payloads if payload["photo_id"] == available_photo.photo_id)
+    missing_payload = next(payload for payload in payloads if payload["photo_id"] == missing_photo.photo_id)
+    assert available_payload["preview_path"] == str(moved)
+    assert available_payload["preview_unavailable"] is False
+    assert missing_payload["preview_unavailable"] is True
+    session.close()
+
+
+def test_staging_invalid_payload_has_no_preview(grpc_server):
+    session = get_session()
+    session.add(StagingItem(item_type="uncertain_face", payload_json="{invalid json"))
+    session.commit()
+
+    item = next(grpc_server.GetStagingItems(photomgmt_pb2.GetStagingRequest(filter_type="uncertain_face")))
+    payload = json.loads(item.payload_json)
+    assert payload["review_reason"] == "invalid_payload"
+    assert payload["preview_path"] == ""
+    assert payload["preview_unavailable"] is True
+    session.close()
+
+
 def test_split_can_target_an_existing_person_and_a_new_person(grpc_server):
     session = get_session()
     source_person = Person(display_name="Legacy", status="active")

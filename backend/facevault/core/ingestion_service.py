@@ -4,7 +4,7 @@ from datetime import datetime
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 import cv2
 import numpy as np
 
@@ -239,6 +239,7 @@ class IngestionService:
 
             # Save faces and embeddings
             face_records = []
+            accepted_faces: list[tuple[Face, Any]] = []
             for f in detected_faces:
                 if float(f.det_score) < self.DETECT_CONF_MIN:
                     self.uow.event_log.add_log(
@@ -293,6 +294,7 @@ class IngestionService:
                 self.uow.session.add(face_record)
                 self.uow.session.flush()
                 face_records.append(face_record)
+                accepted_faces.append((face_record, f))
 
                 if quality_score < self.QUALITY_MIN:
                     staging_item = StagingItem(
@@ -343,7 +345,7 @@ class IngestionService:
             # Link bodies to faces based on IoU
             if face_records and bodies_for_linker:
                 faces_for_linker = []
-                for face_record, f in zip(face_records, detected_faces):
+                for face_record, f in accepted_faces:
                     faces_for_linker.append({
                         "id": face_record.face_id,
                         "bbox": tuple(f.bbox)
@@ -359,7 +361,7 @@ class IngestionService:
             active_subs = load_active_subclusters_with_exemplars(self.uow.session)
 
             # Loop through face records to assign high-quality faces
-            for face_record, f in zip(face_records, detected_faces):
+            for face_record, f in accepted_faces:
                 if face_record.embedding_id is not None:
                     assign_face_to_subclusters(
                         self.uow,

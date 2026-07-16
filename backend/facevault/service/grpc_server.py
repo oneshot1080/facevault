@@ -111,7 +111,11 @@ def _staging_payload_for_display(session, item) -> dict:
     try:
         payload = json.loads(item.payload_json)
     except json.JSONDecodeError:
-        return {"review_reason": "invalid_payload"}
+        return {
+            "review_reason": "invalid_payload",
+            "preview_path": "",
+            "preview_unavailable": True,
+        }
     face_id = payload.get("face_id")
     if face_id is None and item.item_type == "suggested_split":
         groups = payload.get("proposed_clusters") or []
@@ -134,7 +138,11 @@ def _staging_payload_for_display(session, item) -> dict:
             if photo is not None:
                 break
     if photo is not None:
-        payload.setdefault("preview_path", photo.file_path)
+        payload["preview_path"] = photo.file_path
+        payload["preview_unavailable"] = not Path(photo.file_path).is_file()
+    else:
+        payload["preview_path"] = ""
+        payload["preview_unavailable"] = True
     if item.item_type == "uncertain_face":
         payload.setdefault(
             "review_reason",

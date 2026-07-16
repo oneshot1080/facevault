@@ -251,6 +251,67 @@ def test_ingest_image_extracts_faces_and_bodies(session_factory, tmp_path):
     session.close()
 
 
+def test_ingest_pairs_accepted_face_with_its_detector_after_low_confidence_rejection(session_factory, tmp_path):
+    test_file = tmp_path / "filtered-first.jpg"
+    cv2.imwrite(str(test_file), np.zeros((200, 200, 3), dtype=np.uint8))
+    rejected = MockFace(
+        bbox=(5, 5, 25, 25), det_score=0.1, pose=(0.0, 0.0, 0.0),
+        embedding=np.zeros((512,), dtype=np.float32),
+    )
+    accepted_embedding = np.zeros((512,), dtype=np.float32)
+    accepted_embedding[7] = 1.0
+    accepted = MockFace(
+        bbox=(80, 80, 150, 150), det_score=0.95, pose=(0.0, 0.0, 0.0),
+        embedding=accepted_embedding,
+    )
+    session = session_factory()
+    known_person = Person(display_name="Known", status="active")
+    exemplar_photo = Photo(file_path="known.jpg", file_hash="known-hash", status="active")
+    session.add_all([known_person, exemplar_photo])
+    session.flush()
+    exemplar_embedding = Embedding(vector=accepted_embedding.tobytes(), dim=len(accepted_embedding))
+    session.add(exemplar_embedding)
+    session.flush()
+    exemplar_face = Face(photo_id=exemplar_photo.photo_id, embedding_id=exemplar_embedding.embedding_id)
+    session.add(exemplar_face)
+    session.flush()
+    known_subcluster = Subcluster(
+        person_id=known_person.person_id,
+        exemplar_face_ids=json.dumps([exemplar_face.face_id]),
+        centroid_vector=accepted_embedding.tobytes(),
+        member_count=1,
+        intra_mean=0.0,
+        intra_std=0.0,
+        status="active",
+    )
+    session.add(known_subcluster)
+    session.commit()
+    known_subcluster_id = known_subcluster.subcluster_id
+    session.close()
+    service = IngestionService(
+        UnitOfWork(session_factory),
+        face_engine=MockFaceEngine([rejected, accepted]),
+        yolo_engine=MockYoloEngine([(80, 80, 150, 150, 0.9)]),
+    )
+
+    service.ingest_file(str(test_file))
+
+    session = session_factory()
+    ingested_photo = session.query(Photo).filter_by(file_path=str(test_file)).one()
+    face = session.query(Face).filter_by(photo_id=ingested_photo.photo_id).one()
+    body = session.query(Body).one()
+    stored_embedding = session.get(Embedding, face.embedding_id)
+    assert (face.bbox_x, face.bbox_y, face.bbox_w, face.bbox_h) == (80.0, 80.0, 70.0, 70.0)
+    assert body.linked_face_id == face.face_id
+    assert np.allclose(np.frombuffer(stored_embedding.vector, dtype=np.float32), accepted_embedding)
+    assignment = session.query(SubclusterMember).filter_by(face_id=face.face_id).one()
+    assert assignment.subcluster_id == known_subcluster_id
+    assert session.query(Subcluster).count() == 1
+    assert session.get(Subcluster, known_subcluster_id).member_count == 2
+    assert session.query(Person).count() == 1
+    session.close()
+
+
 def test_ingest_video_persists_one_representative_face(session_factory, tmp_path):
     video = tmp_path / "clip.mp4"
     video.write_bytes(b"video-content")
