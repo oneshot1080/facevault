@@ -89,21 +89,20 @@ def _safe_folder_name(name: str) -> str:
     return re.sub(r'[<>:"/\\|?*]+', "_", name).strip(". ") or "Unnamed"
 
 
-def _copy_to_person_folder(session, face_id: int, person: Person) -> str:
+def _move_to_person_folder(session, face_id: int, person: Person) -> str:
     from facevault.db.models import Face
+    from facevault.engine.organizer import FileOrganizer
+
     face = session.get(Face, face_id)
     photo = session.get(Photo, face.photo_id) if face else None
     if photo is None or not Path(photo.file_path).is_file():
         raise ValueError("Source photo is unavailable")
+
     destination_dir = Config(session).output_dir / _safe_folder_name(person.display_name)
-    destination_dir.mkdir(parents=True, exist_ok=True)
-    destination = destination_dir / Path(photo.file_path).name
-    suffix = 1
-    while destination.exists():
-        destination = destination_dir / f"{Path(photo.file_path).stem}_{suffix}{Path(photo.file_path).suffix}"
-        suffix += 1
-    shutil.copy2(photo.file_path, destination)
-    return str(destination)
+    result = FileOrganizer(destination_dir).move_ingested_photo(session, photo, destination_dir)
+    if not result.moved or result.destination is None:
+        raise ValueError(result.error or "Unable to move source photo")
+    return str(result.destination)
 
 
 def _staging_payload_for_display(session, item) -> dict:
@@ -386,7 +385,7 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
 
                             if is_low_quality:
                                 payload["assigned_person_id"] = person.person_id
-                                payload["copied_path"] = _copy_to_person_folder(session, face_id, person)
+                                payload["moved_path"] = _move_to_person_folder(session, face_id, person)
                                 item.payload_json = json.dumps(payload)
                                 continue
                             
@@ -424,7 +423,7 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
                                 raise ValueError("Target person not found")
                             if is_low_quality:
                                 payload["assigned_person_id"] = person.person_id
-                                payload["copied_path"] = _copy_to_person_folder(session, face_id, person)
+                                payload["moved_path"] = _move_to_person_folder(session, face_id, person)
                                 item.payload_json = json.dumps(payload)
                                 continue
                             sub = session.query(Subcluster).filter_by(person_id=person_id).first()
