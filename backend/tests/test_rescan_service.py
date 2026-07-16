@@ -4,7 +4,7 @@ import numpy as np
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
-from facevault.core.rescan_service import rebuild_subclusters, remove_existing_photo
+from facevault.core.rescan_service import rebuild_subclusters, remove_existing_photo, remap_staging_references
 from facevault.db.models import Base, Embedding, Face, Person, Photo, StagingItem, Subcluster, SubclusterMember
 
 
@@ -85,6 +85,43 @@ def test_remove_existing_photo_preserves_typed_unresolved_link_without_payload_i
     assert preserved.subcluster_id is None
     session.close()
     engine.dispose()
+
+
+def test_remap_staging_references_reconnects_replacement_and_preserves_body_hint():
+    engine, factory = session_factory()
+    session = factory()
+    old_photo = Photo(file_path="old.jpg", file_hash="old")
+    session.add(old_photo)
+    session.flush()
+    old_face = Face(photo_id=old_photo.photo_id)
+    old_sub = Subcluster(status="unidentified", exemplar_face_ids="[]")
+    session.add_all([old_face, old_sub])
+    session.flush()
+    item = StagingItem(
+        item_type="body_hint", photo_id=old_photo.photo_id,
+        representative_face_id=old_face.face_id, subcluster_id=old_sub.subcluster_id,
+        payload_json=json.dumps({"body_hint": "known"}), tags_json=json.dumps(["body_hint"]),
+    )
+    session.add(item)
+    session.commit()
+    removal = remove_existing_photo(session, "old.jpg", "old")
+    new_photo = Photo(file_path="new.jpg", file_hash="new")
+    new_face = Face(photo_id=None)
+    new_sub = Subcluster(status="unidentified", exemplar_face_ids="[]")
+    session.add_all([new_photo, new_sub])
+    session.flush()
+    new_face.photo_id = new_photo.photo_id
+    session.add(new_face)
+    session.flush()
+    assert remap_staging_references(session, removal, new_photo.photo_id, new_face.face_id, new_sub.subcluster_id) == 1
+    session.commit()
+    stored = session.get(StagingItem, item.staging_id)
+    assert stored.photo_id == new_photo.photo_id
+    assert stored.representative_face_id == new_face.face_id
+    assert stored.subcluster_id == new_sub.subcluster_id
+    assert "body_hint" in json.loads(stored.tags_json)
+    assert "replacement_pending" not in json.loads(stored.tags_json)
+    session.close(); engine.dispose()
 
 
 def test_remove_existing_photo_prefers_path_over_hash_fallback():
