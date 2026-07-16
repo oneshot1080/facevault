@@ -1,6 +1,7 @@
 import pytest
 import grpc
 import json
+from datetime import datetime
 from concurrent import futures
 from facevault.service import photomgmt_pb2, photomgmt_pb2_grpc
 from facevault.service.grpc_server import PhotoManagementServicer
@@ -141,10 +142,47 @@ def test_get_staging_items_exposes_typed_fields_filters_tags_and_pages_determini
     assert [item.id for item in first_page] == [first.staging_id]
     item = first_page[0]
     assert item.photo_id == photo.photo_id
-    assert item.preview_path == "C:/cache/first.jpg"
+    assert item.preview_path == json.loads(item.payload_json)["preview_path"]
     assert item.source_state == "available"
     assert list(item.tags) == ["needs-review", "family"]
     assert item.review_state == "open"
+    session.close()
+
+
+def test_staging_typed_display_fields_match_the_display_payload(grpc_server):
+    session = get_session()
+    photo = Photo(file_path="C:/tmp/effective-preview.jpg", file_hash="effective-preview", status="active")
+    session.add(photo)
+    session.flush()
+    session.add(StagingItem(
+        item_type="uncertain_face", payload_json="{}", photo_id=photo.photo_id,
+        preview_path="C:/stale-cache.jpg", source_state="available",
+        tags_json=json.dumps(["needs-review"]), review_state="open",
+    ))
+    session.commit()
+
+    item = next(grpc_server.GetStagingItems(photomgmt_pb2.GetStagingRequest(filter_type="uncertain_face")))
+    display = json.loads(item.payload_json)
+
+    assert item.preview_path == display["preview_path"]
+    assert item.source_state == display["source_state"]
+    assert list(item.tags) == display["tags"]
+    session.close()
+
+
+def test_attach_replacement_rejects_a_resolved_staging_case(grpc_server, tmp_path):
+    replacement = tmp_path / "replacement.jpg"
+    replacement.write_bytes(b"replacement")
+    session = get_session()
+    item = StagingItem(item_type="uncertain_face", payload_json="{}", resolution="dismiss", resolved_at=datetime.utcnow())
+    session.add(item)
+    session.commit()
+
+    response = grpc_server.AttachStagingReplacement(photomgmt_pb2.AttachStagingReplacementRequest(
+        staging_id=item.staging_id, replacement_path=str(replacement), confirmed=True))
+
+    assert not response.success
+    assert "resolved" in response.message.lower()
     session.close()
 
 

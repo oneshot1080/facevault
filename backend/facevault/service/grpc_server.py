@@ -404,16 +404,19 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
             else:
                 items = query.order_by(StagingItem.created_at, StagingItem.staging_id).limit(request.limit or 50).offset(request.offset or 0).all()
             for item in items:
+                display_payload = _staging_payload_for_display(session, item)
+                display_payload["source_state"] = item.source_state or display_payload.get("source_state", "")
+                display_payload["tags"] = _staging_tags(item.tags_json)
                 yield photomgmt_pb2.StagingItem(
                     id=item.staging_id,
                     item_type=item.item_type,
-                    payload_json=json.dumps(_staging_payload_for_display(session, item)),
+                    payload_json=json.dumps(display_payload),
                     created_at=item.created_at.isoformat() if item.created_at else "",
                     photo_id=item.photo_id or 0,
                     representative_face_id=item.representative_face_id or 0,
-                    preview_path=item.preview_path or "",
-                    source_state=item.source_state or "",
-                    tags=_staging_tags(item.tags_json),
+                    preview_path=display_payload.get("preview_path", ""),
+                    source_state=display_payload["source_state"],
+                    tags=display_payload["tags"],
                     review_state=item.review_state or "",
                 )
         finally:
@@ -498,6 +501,8 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
             item = session.get(StagingItem, request.staging_id)
             if item is None:
                 raise ValueError("Staging item not found")
+            if item.resolved_at is not None or item.resolution:
+                raise ValueError("Resolved staging items cannot accept replacements")
             result = StagingMediaService(session, Config(session)).attach_replacement(item, Path(request.replacement_path), request.confirmed)
             if result.state == "replacement_rejected":
                 raise ValueError("Replacement was rejected")
