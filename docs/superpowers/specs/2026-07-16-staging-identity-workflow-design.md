@@ -11,6 +11,7 @@ This design replaces the current dependency on a single mutable `Photo.file_path
 ## Core model
 
 - A `Photo` has one canonical on-disk location and may have copies in identity folders.
+- `PhotoIdentityAssignment` records an identity confirmed for a photo when its evidence is not an active face-subcluster membership.
 - At ingest time, the file is moved immediately to the first confirmed person's folder, or to `output_dir/Unknown` when no identity is confirmed. Additional confirmed people receive copies.
 - A Staging case represents an unresolved **identity decision**, not custody of a file. More than one case can refer to the same photo.
 - An unresolved case never blocks allocation for people already confirmed in that photo.
@@ -40,6 +41,8 @@ The user may select a replacement file with a different hash. Its face embedding
 
 All allocation uses one planner. It derives the complete set of confirmed identities in the photo, preserves one canonical managed copy, and creates copies for every other confirmed identity. It never moves a canonical file out of another confirmed person's folder merely because a new staging decision is resolved.
 
+`PhotoIdentityAssignment` provides the second source of confirmed identities: `photo_id`, `person_id`, `evidence_type` (`face`, `body_hint`, or `body_manual`), optional `body_id`/`face_id`, `assignment_method`, and timestamp. A body-hint confirmation creates a `body_hint` assignment and participates in file allocation, but it never creates a face embedding, subcluster membership, exemplar, or recognition-threshold update.
+
 - No confirmed identity: canonical file is in `output_dir/Unknown`.
 - One or more confirmed identities: canonical file is in one confirmed person's folder and copies exist for the rest.
 - Resolve to an existing/new person: add that person to the allocation set and copy from the available canonical source if they do not already have a managed copy.
@@ -49,7 +52,7 @@ All allocation uses one planner. It derives the complete set of confirmed identi
 
 ## Staging taxonomy and tags
 
-Existing case types remain (`uncertain_face`, `unidentified_group`, `suggested_person_merge`, `suggested_split`, `body_hint`, `bulk_import_onboarding`) but share the typed media and resolution infrastructure. `body_hint` must either apply a concrete identity action or be shown as informational; it must not silently resolve without effect. Bulk-import creation must attach the created person to its subcluster.
+Existing case types remain (`uncertain_face`, `unidentified_group`, `suggested_person_merge`, `suggested_split`, `body_hint`, `bulk_import_onboarding`) but share the typed media and resolution infrastructure. Resolving a `body_hint` by assign/create creates a user-confirmed `PhotoIdentityAssignment` and then allocates its photo; it must not silently resolve without effect. Bulk-import creation must attach the created person to its subcluster.
 
 Tags are system-derived only. Initial tags include case type, `unidentified`, `low_quality`, `ambiguous_match`, `missing_source`, `replacement_pending`, `preview_unavailable`, `video`, `data_error`, and `scan_result_changed`. There are no user-authored profile tags in Staging.
 
