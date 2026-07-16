@@ -153,6 +153,58 @@ def _staging_payload_for_display(session, item) -> dict:
     return payload
 
 
+def _staging_payload(item) -> dict:
+    try:
+        value = json.loads(item.payload_json)
+        return value if isinstance(value, dict) else {}
+    except (TypeError, ValueError, json.JSONDecodeError):
+        return {}
+
+
+def _staging_tags(tags_json: str | None) -> list[str]:
+    try:
+        value = json.loads(tags_json or "[]")
+        return [str(tag) for tag in value] if isinstance(value, list) else []
+    except (TypeError, ValueError, json.JSONDecodeError):
+        return []
+
+
+def _matches_staging_tags(tags_json: str | None, requested: set[str], mode: str) -> bool:
+    tags = set(_staging_tags(tags_json))
+    return requested.issubset(tags) if mode != "any" else bool(tags & requested)
+
+
+def _resolution_person(session, resolution: str):
+    from facevault.db.models import Person
+    if resolution.startswith("create:"):
+        name = resolution[7:].strip()
+        if not name:
+            raise ValueError("A person name is required")
+        person = session.query(Person).filter_by(display_name=name, status="active").first()
+        if person is None:
+            person = Person(display_name=name, status="active")
+            session.add(person)
+            session.flush()
+        return person
+    if resolution.startswith("assign:"):
+        person = session.get(Person, int(resolution[7:]))
+        if person is None or person.status != "active":
+            raise ValueError("Target person not found")
+        return person
+    return None
+
+
+def _delete_staging_preview(session, item) -> None:
+    preview = Path(item.preview_path) if item.preview_path else None
+    if preview is not None:
+        try:
+            if preview.resolve().is_relative_to(Config(session).staging_preview_dir.resolve()):
+                preview.unlink(missing_ok=True)
+        except OSError:
+            pass
+    item.preview_path = None
+
+
 def _resolve_split(session, item, resolution: str) -> None:
     """Apply a two-way suggested split with existing and/or new people."""
     from facevault.db.models import Embedding, Face, Subcluster, SubclusterMember
@@ -341,14 +393,28 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
             query = session.query(StagingItem).filter(StagingItem.resolution == None)
             if request.filter_type != "all" and request.filter_type != "":
                 query = query.filter_by(item_type=request.filter_type)
-            
-            items = query.limit(request.limit or 50).offset(request.offset or 0).all()
+            if request.source_state:
+                query = query.filter(StagingItem.source_state == request.source_state)
+            requested_tags = set(request.tags)
+            if requested_tags:
+                candidates = query.order_by(StagingItem.created_at, StagingItem.staging_id).all()
+                mode = request.tag_mode.lower() if request.tag_mode else "all"
+                items = [item for item in candidates if _matches_staging_tags(item.tags_json, requested_tags, mode)]
+                items = items[request.offset or 0:(request.offset or 0) + (request.limit or 50)]
+            else:
+                items = query.order_by(StagingItem.created_at, StagingItem.staging_id).limit(request.limit or 50).offset(request.offset or 0).all()
             for item in items:
                 yield photomgmt_pb2.StagingItem(
                     id=item.staging_id,
                     item_type=item.item_type,
                     payload_json=json.dumps(_staging_payload_for_display(session, item)),
-                    created_at=item.created_at.isoformat() if item.created_at else ""
+                    created_at=item.created_at.isoformat() if item.created_at else "",
+                    photo_id=item.photo_id or 0,
+                    representative_face_id=item.representative_face_id or 0,
+                    preview_path=item.preview_path or "",
+                    source_state=item.source_state or "",
+                    tags=_staging_tags(item.tags_json),
+                    review_state=item.review_state or "",
                 )
         finally:
             session.close()
@@ -356,130 +422,91 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
     def ResolveStagingItems(self, request, context):
         session = get_session()
         try:
-            from facevault.db.models import StagingItem, Person, Subcluster, SubclusterMember, Face, Embedding, EventLog
+            from facevault.core.staging_allocation_service import StagingAllocationService
+            from facevault.db.models import StagingItem, Person, Subcluster, SubclusterMember, Face, PhotoIdentityAssignment
+            planner = StagingAllocationService(session)
             for sid in request.staging_ids:
                 item = session.get(StagingItem, sid)
-                if item:
-                    item.resolution = request.resolution
-                    item.resolved_at = datetime.utcnow()
-                    
-                    # Execute database changes for manual resolution
-                    try:
-                        payload = json.loads(item.payload_json)
-                        if item.item_type == "suggested_split" and request.resolution.startswith("split:"):
-                            _resolve_split(session, item, request.resolution)
-                            continue
-                        if item.item_type == "unidentified_group" and request.resolution.startswith(("create:", "assign:")):
-                            subcluster = session.get(Subcluster, payload.get("subcluster_id"))
-                            if subcluster is None or subcluster.status != "unidentified":
-                                raise ValueError("Unidentified group is unavailable")
-                            if request.resolution.startswith("create:"):
-                                display_name = request.resolution[7:].strip()
-                                if not display_name:
-                                    raise ValueError("A person name is required")
-                                person = session.query(Person).filter_by(display_name=display_name, status="active").first()
-                                if person is None:
-                                    person = Person(display_name=display_name, status="active")
-                                    session.add(person)
-                                    session.flush()
-                            else:
-                                person = session.get(Person, int(request.resolution[7:]))
-                                if person is None or person.status != "active":
-                                    raise ValueError("Target person not found")
-                            subcluster.person_id = person.person_id
-                            subcluster.status = "active"
-                            if person.primary_subcluster_id is None:
-                                person.primary_subcluster_id = subcluster.subcluster_id
-                            session.add(EventLog(
-                                event_type="unidentified_group_resolved",
-                                actor="user",
-                                target_type="subcluster",
-                                target_id=subcluster.subcluster_id,
-                                trigger_reason=json.dumps({"resolution": request.resolution}),
-                                after_state=json.dumps({
-                                    "person_id": person.person_id,
-                                    "member_count": subcluster.member_count,
-                                }),
-                            ))
-                            continue
-                        face_id = payload.get("face_id")
-                        face = session.get(Face, face_id) if face_id else None
-                        is_low_quality = (
-                            item.item_type == "uncertain_face"
-                            and (payload.get("quality_score") is not None or face is None or face.embedding_id is None)
-                        )
-                        
-                        if request.resolution.startswith("create:") and face_id:
-                            display_name = request.resolution[7:].strip()
-                            if not display_name:
-                                raise ValueError("A person name is required")
-                            person = session.query(Person).filter_by(display_name=display_name, status="active").first()
-                            if not person:
-                                person = Person(display_name=display_name, status="active")
-                                session.add(person)
-                                session.flush()
-
-                            if is_low_quality:
-                                payload["assigned_person_id"] = person.person_id
-                                payload["moved_path"] = _move_to_person_folder(session, face_id, person)
-                                item.payload_json = json.dumps(payload)
-                                continue
-                            
+                if item is None:
+                    continue
+                if request.resolution in {"dismiss", "ignored", "rejected"}:
+                    _delete_staging_preview(session, item)
+                else:
+                    payload = _staging_payload(item)
+                    person = _resolution_person(session, request.resolution)
+                    if item.item_type == "suggested_split" and request.resolution.startswith("split:"):
+                        _resolve_split(session, item, request.resolution)
+                        for face_ids in payload.get("proposed_clusters", []):
+                            for face_id in face_ids:
+                                face = session.get(Face, face_id)
+                                if face is not None:
+                                    planner.allocate_photo(face.photo_id)
+                    elif item.item_type == "unidentified_group" and person is not None:
+                        subcluster = session.get(Subcluster, item.subcluster_id or payload.get("subcluster_id"))
+                        if subcluster is None or subcluster.status != "unidentified":
+                            raise ValueError("Unidentified group is unavailable")
+                        subcluster.person_id, subcluster.status = person.person_id, "active"
+                        if person.primary_subcluster_id is None:
+                            person.primary_subcluster_id = subcluster.subcluster_id
+                        planner.allocate_group(subcluster.subcluster_id, person.person_id)
+                    elif person is not None and item.item_type in {"body_hint", "uncertain_face"}:
+                        photo_id = item.photo_id or payload.get("photo_id")
+                        face_id = item.representative_face_id or payload.get("face_id")
+                        if photo_id is None and face_id:
                             face = session.get(Face, face_id)
-                            if face:
-                                emb = session.get(Embedding, face.embedding_id)
-                                vector_data = emb.vector if emb else b""
-                                
-                                sub = Subcluster(
-                                    person_id=person.person_id,
-                                    exemplar_face_ids=json.dumps([face_id]),
-                                    centroid_vector=vector_data,
-                                    member_count=1,
-                                    intra_mean=0.0,
-                                    intra_std=0.0,
-                                    status="active"
-                                )
-                                session.add(sub)
-                                session.flush()
-                                
-                                person.primary_subcluster_id = sub.subcluster_id
-                                
-                                member = SubclusterMember(
-                                    subcluster_id=sub.subcluster_id,
-                                    face_id=face_id,
-                                    distance_to_nearest_exemplar=0.0,
-                                    assignment_method="manual"
-                                )
-                                session.add(member)
-                        
-                        elif request.resolution.startswith("assign:") and face_id:
-                            person_id = int(request.resolution[7:])
-                            person = session.get(Person, person_id)
-                            if person is None or person.status != "active":
-                                raise ValueError("Target person not found")
-                            if is_low_quality:
-                                payload["assigned_person_id"] = person.person_id
-                                payload["moved_path"] = _move_to_person_folder(session, face_id, person)
-                                item.payload_json = json.dumps(payload)
-                                continue
-                            sub = session.query(Subcluster).filter_by(person_id=person_id).first()
-                            if sub:
-                                member = SubclusterMember(
-                                    subcluster_id=sub.subcluster_id,
-                                    face_id=face_id,
-                                    distance_to_nearest_exemplar=0.0,
-                                    assignment_method="manual"
-                                )
-                                session.add(member)
-                                sub.member_count += 1
-                    except Exception as parse_err:
-                        raise ValueError(f"Error resolving staging item {sid}: {parse_err}") from parse_err
-                        
+                            photo_id = face.photo_id if face else None
+                        if photo_id is None:
+                            raise ValueError("Staging photo is unavailable")
+                        if session.query(PhotoIdentityAssignment).filter_by(photo_id=photo_id, person_id=person.person_id, evidence_type="body_hint", face_id=face_id).first() is None:
+                            session.add(PhotoIdentityAssignment(photo_id=photo_id, person_id=person.person_id, evidence_type="body_hint", face_id=face_id, assignment_method="staging_resolution"))
+                        planner.allocate_photo(photo_id)
+                    elif person is not None and item.item_type == "bulk_import_onboarding":
+                        subcluster = session.get(Subcluster, item.subcluster_id or payload.get("subcluster_id"))
+                        if subcluster is None:
+                            raise ValueError("Bulk-import subcluster is unavailable")
+                        subcluster.person_id, subcluster.status = person.person_id, "active"
+                        planner.allocate_group(subcluster.subcluster_id, person.person_id)
+                item.resolution, item.resolved_at = request.resolution, datetime.utcnow()
             session.commit()
             return photomgmt_pb2.ActionResponse(success=True, message="Resolved staging items successfully.")
         except Exception as e:
             session.rollback()
             return photomgmt_pb2.ActionResponse(success=False, message=str(e))
+        finally:
+            session.close()
+
+    def CheckStagingReplacement(self, request, context):
+        session = get_session()
+        try:
+            from facevault.config import Config
+            from facevault.core.staging_media_service import StagingMediaService
+            from facevault.db.models import StagingItem
+            item = session.get(StagingItem, request.staging_id)
+            if item is None:
+                return photomgmt_pb2.StagingReplacementCheck(message="Staging item not found")
+            check = StagingMediaService(session, Config(session)).check_replacement(item, Path(request.replacement_path))
+            return photomgmt_pb2.StagingReplacementCheck(accepted=check.accepted, confirmation_required=check.confirmation_required, distance=check.distance or 0.0)
+        finally:
+            session.close()
+
+    def AttachStagingReplacement(self, request, context):
+        session = get_session()
+        try:
+            from facevault.config import Config
+            from facevault.core.staging_media_service import StagingMediaService
+            from facevault.db.models import StagingItem
+            item = session.get(StagingItem, request.staging_id)
+            if item is None:
+                raise ValueError("Staging item not found")
+            result = StagingMediaService(session, Config(session)).attach_replacement(item, Path(request.replacement_path), request.confirmed)
+            if result.state == "replacement_rejected":
+                raise ValueError("Replacement was rejected")
+            item.review_state = "replacement_pending"
+            session.commit()
+            return photomgmt_pb2.ActionResponse(success=True, message="Replacement attached; review remains pending.")
+        except Exception as exc:
+            session.rollback()
+            return photomgmt_pb2.ActionResponse(success=False, message=str(exc))
         finally:
             session.close()
 

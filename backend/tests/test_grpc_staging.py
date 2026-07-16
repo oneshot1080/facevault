@@ -111,6 +111,43 @@ def test_staging_invalid_payload_has_no_preview(grpc_server):
     session.close()
 
 
+def test_get_staging_items_exposes_typed_fields_filters_tags_and_pages_deterministically(grpc_server):
+    session = get_session()
+    photo = Photo(file_path="C:/tmp/staging.jpg", file_hash="staging-hash", status="active")
+    session.add(photo)
+    session.flush()
+    first = StagingItem(
+        item_type="uncertain_face", payload_json="{}", photo_id=photo.photo_id,
+        preview_path="C:/cache/first.jpg", source_state="available",
+        tags_json=json.dumps(["needs-review", "family"]), review_state="open",
+    )
+    second = StagingItem(
+        item_type="uncertain_face", payload_json="{}", photo_id=photo.photo_id,
+        preview_path="C:/cache/second.jpg", source_state="missing",
+        tags_json=json.dumps(["family"]), review_state="open",
+    )
+    session.add_all([first, second])
+    session.commit()
+
+    request = photomgmt_pb2.GetStagingRequest(
+        limit=1, offset=1, filter_type="uncertain_face", tags=["family"],
+        tag_mode="all", source_state="available",
+    )
+    items = list(grpc_server.GetStagingItems(request))
+
+    assert [item.id for item in items] == []
+    first_page = list(grpc_server.GetStagingItems(photomgmt_pb2.GetStagingRequest(
+        limit=1, offset=0, filter_type="uncertain_face", tags=["family"], tag_mode="all")))
+    assert [item.id for item in first_page] == [first.staging_id]
+    item = first_page[0]
+    assert item.photo_id == photo.photo_id
+    assert item.preview_path == "C:/cache/first.jpg"
+    assert item.source_state == "available"
+    assert list(item.tags) == ["needs-review", "family"]
+    assert item.review_state == "open"
+    session.close()
+
+
 def test_split_can_target_an_existing_person_and_a_new_person(grpc_server):
     session = get_session()
     source_person = Person(display_name="Legacy", status="active")

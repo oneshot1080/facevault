@@ -87,9 +87,10 @@ namespace FaceVault.Services
             return await _client.GetDashboardAsync(new Empty());
         }
 
-        public async IAsyncEnumerable<StagingItem> GetStagingItemsAsync(string filterType)
+        public async IAsyncEnumerable<StagingItem> GetStagingItemsAsync(string filterType, IEnumerable<string>? tags = null, string tagMode = "all", string sourceState = "")
         {
-            var request = new GetStagingRequest { Limit = 50, Offset = 0, FilterType = filterType };
+            var request = new GetStagingRequest { Limit = 50, Offset = 0, FilterType = filterType ?? "", TagMode = tagMode ?? "all", SourceState = sourceState ?? "" };
+            request.Tags.AddRange(tags ?? Enumerable.Empty<string>());
             using var call = _client.GetStagingItems(request);
             while (await call.ResponseStream.MoveNext(default))
             {
@@ -101,6 +102,22 @@ namespace FaceVault.Services
         {
             var request = new ResolveRequest { StagingIds = { stagingId }, Resolution = resolution };
             return await _client.ResolveStagingItemsAsync(request);
+        }
+
+        public async Task<StagingReplacementCheck> CheckStagingReplacementAsync(int stagingId, string replacementPath)
+        {
+            return await _client.CheckStagingReplacementAsync(new StagingReplacementRequest
+            {
+                StagingId = stagingId, ReplacementPath = replacementPath ?? ""
+            });
+        }
+
+        public async Task<ActionResponse> AttachStagingReplacementAsync(int stagingId, string replacementPath, bool confirmed)
+        {
+            return await _client.AttachStagingReplacementAsync(new AttachStagingReplacementRequest
+            {
+                StagingId = stagingId, ReplacementPath = replacementPath ?? "", Confirmed = confirmed
+            });
         }
 
         public async Task<PersonsList> GetPersonsAsync()
