@@ -87,9 +87,9 @@ namespace FaceVault.Services
             return await _client.GetDashboardAsync(new Empty());
         }
 
-        public async IAsyncEnumerable<StagingItem> GetStagingItemsAsync(string filterType, IEnumerable<string>? tags = null, string tagMode = "all", string sourceState = "")
+        public async IAsyncEnumerable<StagingItem> GetStagingItemsAsync(string filterType, IEnumerable<string>? tags = null, string tagMode = "all", string sourceState = "", int offset = 0)
         {
-            var request = new GetStagingRequest { Limit = 50, Offset = 0, FilterType = filterType ?? "", TagMode = tagMode ?? "all", SourceState = sourceState ?? "" };
+            var request = new GetStagingRequest { Limit = 50, Offset = offset, FilterType = filterType ?? "", TagMode = tagMode ?? "all", SourceState = sourceState ?? "" };
             request.Tags.AddRange(tags ?? Enumerable.Empty<string>());
             using var call = _client.GetStagingItems(request);
             while (await call.ResponseStream.MoveNext(default))

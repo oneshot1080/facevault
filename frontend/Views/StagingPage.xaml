@@ -17,6 +17,12 @@
         <StackPanel Grid.Row="1" Spacing="4">
             <TextBlock Text="Review each suggestion with its image, reason, and safe next action." Foreground="{ThemeResource TextSecondaryBrush}" />
             <TextBlock Text="System tags and source state" Foreground="{ThemeResource TextSecondaryBrush}" />
+            <StackPanel Orientation="Horizontal" Spacing="8">
+                <ComboBox x:Name="SourceStateFilter" PlaceholderText="Source state" Width="180" />
+                <ComboBox x:Name="SystemTagFilter" PlaceholderText="System tag" Width="180" />
+                <ToggleSwitch x:Name="TagModeToggle" Header="Match any tag" OffContent="AND" OnContent="OR" />
+                <Button Content="Load more" Click="LoadMoreButton_Click" />
+            </StackPanel>
         </StackPanel>
         <ListView x:Name="StagingListView" Grid.Row="2" Margin="0,8,0,0" SelectionMode="None" Background="Transparent">
             <ListView.ItemContainerStyle>

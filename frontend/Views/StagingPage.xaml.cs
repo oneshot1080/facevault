@@ -35,6 +35,11 @@ namespace FaceVault.Views
                 "unidentified_group" => ("Unidentified face group", $"{GetInt("member_count")} photos appear to be the same new person. Assign them together or create one person.", "Assign person", "Create person"),
                 _ => ("Review item", "This item requires a manual decision.", "Accept", ""),
             };
+            if (item.SourceState is "missing" or "replacement_pending")
+            {
+                PrimaryAction = "Provide source";
+                Description = "The original file is unavailable. Choose a replacement image to continue this identity decision.";
+            }
             var metrics = new List<string>();
             foreach (var key in new[] { "member_count", "quality_score", "detection_confidence", "distance", "confidence", "signal", "occurrence_count" })
                 if (Payload.TryGetProperty(key, out var value)) metrics.Add($"{key.Replace('_', ' ')}: {value}");
@@ -53,7 +58,9 @@ namespace FaceVault.Views
         public bool HasPreview => Preview is not null;
         public string PreviewHint => HasPreview ? "Double-click to view the full image" : "Original image is unavailable";
         public string SourceState => Item.SourceState;
-        public string SystemTags => string.Join(", ", Item.Tags.OrderBy(t => t, StringComparer.OrdinalIgnoreCase));
+        private static readonly HashSet<string> KnownSystemTags = new(StringComparer.OrdinalIgnoreCase)
+        { "unidentified", "low_quality", "ambiguous_match", "missing_source", "replacement_pending", "preview_unavailable", "video", "data_error", "scan_result_changed" };
+        public string SystemTags => string.Join(", ", Item.Tags.Where(t => KnownSystemTags.Contains(t)).OrderBy(t => t, StringComparer.OrdinalIgnoreCase));
         public bool IsSourceUnavailable => Item.SourceState is "missing" or "replacement_pending";
         public Visibility PreviewVisibility => HasPreview ? Visibility.Visible : Visibility.Collapsed;
         public Visibility MissingPreviewVisibility => HasPreview ? Visibility.Collapsed : Visibility.Visible;
@@ -69,10 +76,13 @@ namespace FaceVault.Views
         private readonly UserActionCommandBus _commandBus;
         private readonly ObservableCollection<StagingCard> _items = new();
         private List<PersonItem> _persons = new();
+        private int _page;
 
         public StagingPage()
         {
             InitializeComponent();
+            SourceStateFilter.ItemsSource = new[] { "", "missing", "replacement_pending", "data_error", "scan_result_changed" };
+            SystemTagFilter.ItemsSource = new[] { "unidentified", "low_quality", "ambiguous_match", "missing_source", "replacement_pending", "preview_unavailable", "video", "data_error", "scan_result_changed" };
             _grpcService = new GrpcService();
             _commandBus = new UserActionCommandBus(_grpcService);
             StagingListView.ItemsSource = _items;
@@ -167,20 +177,56 @@ namespace FaceVault.Views
         private async Task LoadItemsAsync()
         {
             _items.Clear();
+            _page = 0;
             _persons = (await _grpcService.GetPersonsAsync()).Items.ToList();
-            await foreach (var item in _grpcService.GetStagingItemsAsync("all")) _items.Add(new StagingCard(item));
+            var tag = SystemTagFilter.SelectedItem?.ToString();
+            var tags = string.IsNullOrWhiteSpace(tag) ? Array.Empty<string>() : new[] { tag };
+            await foreach (var item in _grpcService.GetStagingItemsAsync("all", tags, TagModeToggle.IsOn ? "any" : "all", SourceStateFilter.SelectedItem?.ToString() ?? "", _page * 50)) _items.Add(new StagingCard(item));
+        }
+        private async void LoadMoreButton_Click(object sender, RoutedEventArgs e)
+        {
+            _page++;
+            var tag = SystemTagFilter.SelectedItem?.ToString();
+            var tags = string.IsNullOrWhiteSpace(tag) ? Array.Empty<string>() : new[] { tag };
+            await foreach (var item in _grpcService.GetStagingItemsAsync("all", tags, TagModeToggle.IsOn ? "any" : "all", SourceStateFilter.SelectedItem?.ToString() ?? "", _page * 50)) _items.Add(new StagingCard(item));
         }
         private async void ActionButton_Click(object sender, RoutedEventArgs e)
         {
             if (sender is not Button button || button.DataContext is not StagingCard card) return;
             var action = button.Tag?.ToString();
             if (action == "dismiss") await ResolveAsync(card, "ignored");
+            else if (action == "primary" && card.PrimaryAction == "Provide source") await ProvideSourceAsync(card);
             else if (action == "primary" && card.Item.ItemType == "suggested_split") await ShowSplitDialogAsync(card);
             else if (action == "primary" && card.Item.ItemType == "suggested_person_merge") await ApplyMergeAsync(card);
             else if ((action == "primary" || action == "secondary") && (card.PrimaryAction == "Assign person" || card.SecondaryAction == "Create person"))
                 await ShowPersonDialogAsync(card, action == "secondary");
             else await ResolveAsync(card, "accepted");
         }
+        private async Task ProvideSourceAsync(StagingCard card)
+        {
+            var picker = new Windows.Storage.Pickers.FileOpenPicker();
+            var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(App.MainWindow);
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, hwnd);
+            picker.ViewMode = Windows.Storage.Pickers.PickerViewMode.Thumbnail;
+            picker.FileTypeFilter.Add(".jpg"); picker.FileTypeFilter.Add(".jpeg"); picker.FileTypeFilter.Add(".png");
+            var file = await picker.PickSingleFileAsync();
+            if (file is null) return;
+            var check = await _grpcService.CheckStagingReplacementAsync(card.Item.Id, file.Path);
+            if (!check.Accepted && !check.ConfirmationRequired)
+            {
+                await ShowMessageAsync("Replacement rejected", check.Message);
+                return;
+            }
+            if (check.ConfirmationRequired)
+            {
+                var confirmation = new ContentDialog { Title = "Confirm replacement", Content = $"Similarity distance: {check.Distance:0.000}. Attach this source?", PrimaryButtonText = "Attach", CloseButtonText = "Cancel", XamlRoot = XamlRoot };
+                if (await confirmation.ShowAsync() != ContentDialogResult.Primary) return;
+            }
+            var response = await _grpcService.AttachStagingReplacementAsync(card.Item.Id, file.Path, check.ConfirmationRequired);
+            if (!response.Success) await ShowMessageAsync("Source not attached", StagingResolutionPolicy.FailureMessage(response));
+            else await LoadItemsAsync();
+        }
+        private Task ShowMessageAsync(string title, string message) => new ContentDialog { Title = title, Content = message, CloseButtonText = "Close", XamlRoot = XamlRoot }.ShowAsync().AsTask();
         private async Task ShowPersonDialogAsync(StagingCard card, bool create)
         {
             var input = new TextBox { PlaceholderText = "Person name" };
