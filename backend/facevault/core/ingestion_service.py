@@ -66,7 +66,10 @@ class IngestionService:
                 if existing:
                     return IngestResult(None, IngestDisposition.SKIPPED, "existing_path")
 
-        file_hash = self._hash_file(file_path)
+        try:
+            file_hash = self._hash_file(file_path)
+        except (OSError, IOError) as exc:
+            return IngestResult(None, IngestDisposition.CORRUPT, f"source_unavailable: {exc}")
         with self.uow:
             removal = remove_existing_photo(self.uow.session, file_path, file_hash) if force_reprocess else None
             rebuilt_ids = rebuild_subclusters(self.uow.session, removal.affected_subcluster_ids) if removal else set()
@@ -78,7 +81,6 @@ class IngestionService:
                 self.uow.session.refresh(existing)
                 self.uow.session.expunge(existing)
                 return IngestResult(existing, IngestDisposition.INGESTED, "rebound_missing_path")
-                return IngestResult(None, IngestDisposition.SKIPPED, "existing_hash")
 
             result = self.face_engine.analyze_video(Path(file_path)) if self.face_engine else None
             if force_reprocess and (result is None or result.error):
@@ -181,7 +183,10 @@ class IngestionService:
                 if existing:
                     return IngestResult(None, IngestDisposition.SKIPPED, "existing_path")
 
-        file_hash = self._hash_file(file_path)
+        try:
+            file_hash = self._hash_file(file_path)
+        except (OSError, IOError) as exc:
+            return IngestResult(None, IngestDisposition.CORRUPT, f"source_unavailable: {exc}")
         
         with self.uow:
             removal = remove_existing_photo(self.uow.session, file_path, file_hash) if force_reprocess else None

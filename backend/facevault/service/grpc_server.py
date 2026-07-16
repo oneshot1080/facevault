@@ -23,6 +23,12 @@ from facevault.service.inference_engine_cache import InferenceEngineCache
 
 logger = logging.getLogger(__name__)
 
+_EMPTY_SCAN_STATE = {
+    "running": False, "total": 0, "processed": 0, "ingested": 0,
+    "skipped": 0, "moved": 0, "errors": 0, "current_file": "",
+    "status": "Idle",
+}
+
 # gRPC server named pipe or TCP address
 # Production uses a Windows Named Pipe; PORT remains the injectable TCP test adapter.
 PIPE_PATH = r"\\.\pipe\FaceVault"
@@ -285,6 +291,15 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
         self._engine_cache = InferenceEngineCache()
         self._scan_lock = threading.Lock()
         self._scan_cancel_event: threading.Event | None = None
+        self._scan_state = dict(_EMPTY_SCAN_STATE)
+
+    def _update_scan_state(self, **updates):
+        with self._scan_lock:
+            self._scan_state.update(updates)
+
+    def _scan_progress(self):
+        with self._scan_lock:
+            return dict(self._scan_state)
 
     def _get_engines(self, backend, device_id):
         return self._engine_cache.get(backend, device_id)
@@ -1092,6 +1107,7 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
                 return
             cancel_event = threading.Event()
             self._scan_cancel_event = cancel_event
+            self._scan_state = dict(_EMPTY_SCAN_STATE, running=True, status="Discovering files...")
         try:
             files_to_ingest = []
             yield photomgmt_pb2.ProgressUpdate(
@@ -1106,6 +1122,8 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
                 cancel_event,
             ):
                 files_to_ingest.append(file_path)
+                self._update_scan_state(total=len(files_to_ingest), current_file=file_path.name,
+                                        status=f"Discovering files: {len(files_to_ingest)} found")
                 if len(files_to_ingest) % 50 == 0:
                     yield photomgmt_pb2.ProgressUpdate(
                         total=0,
@@ -1114,13 +1132,16 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
                         status_message=f"Discovering files: {len(files_to_ingest)} found",
                     )
             if cancel_event.is_set():
+                self._update_scan_state(running=False, status="Scan cancelled during discovery.")
                 yield photomgmt_pb2.ProgressUpdate(finished=True, status_message="Scan cancelled during discovery.")
                 return
             total = len(files_to_ingest)
             if total == 0:
+                self._update_scan_state(running=False, total=0, status="No images found.")
                 yield photomgmt_pb2.ProgressUpdate(total=0, processed=0, finished=True, status_message="No images found.")
                 return
             yield photomgmt_pb2.ProgressUpdate(total=total, processed=0, status_message=f"Discovered {total} images.")
+            self._update_scan_state(total=total, status=f"Discovered {total} images.")
 
             session_factory = lambda: get_session()
             uow = UnitOfWork(session_factory)
@@ -1131,6 +1152,7 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
             processed = ingested = skipped = moved = errors = 0
             for file_path in files_to_ingest:
                 if cancel_event.is_set():
+                    self._update_scan_state(running=False, status="Scan cancelled.")
                     yield photomgmt_pb2.ProgressUpdate(
                         total=total, processed=processed, ingested=ingested,
                         skipped=skipped, moved=moved, errors=errors,
@@ -1192,6 +1214,10 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
                     logger.error("Error ingesting %s: %s", file_path, e)
                 finally:
                     processed += 1
+                    self._update_scan_state(total=total, processed=processed, ingested=ingested,
+                                            skipped=skipped, moved=moved, errors=errors,
+                                            current_file=file_path.name,
+                                            status=f"Ingesting file {processed}/{total}")
                 yield photomgmt_pb2.ProgressUpdate(
                     total=total, processed=processed, ingested=ingested,
                     skipped=skipped, moved=moved, errors=errors,
@@ -1206,18 +1232,20 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
                     f"{skipped} skipped, {errors} errors."
                 ),
             )
+            self._update_scan_state(running=False, total=total, processed=processed,
+                                    ingested=ingested, skipped=skipped, moved=moved,
+                                    errors=errors, status=f"Scan completed: {ingested} ingested, {moved} moved, {skipped} skipped, {errors} errors.")
         finally:
             with self._scan_lock:
                 self._scan_cancel_event = None
+                self._scan_state["running"] = False
 
     def GetScanProgress(self, request, context):
+        state = self._scan_progress()
         return photomgmt_pb2.ScanProgressResponse(
-            running=False,
-            total=0,
-            processed=0,
-            moved=0,
-            current_file=""
-        )
+            running=state["running"], total=state["total"],
+            processed=state["processed"], moved=state["moved"],
+            current_file=state["current_file"])
 
     def StopScan(self, request, context):
         with self._scan_lock:

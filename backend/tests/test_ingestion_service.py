@@ -54,6 +54,13 @@ def test_ingest_new_image_returns_ingested_result(session_factory, tmp_path):
     assert result.reason == "new_file"
 
 
+def test_ingest_missing_source_returns_structured_corrupt_result(session_factory, tmp_path):
+    result = IngestionService(UnitOfWork(session_factory)).ingest_file(str(tmp_path / "missing.jpg"))
+    assert result.photo is None
+    assert result.disposition is IngestDisposition.CORRUPT
+    assert result.reason.startswith("source_unavailable")
+
+
 def test_ingest_existing_hash_returns_skipped_result(session_factory, tmp_path):
     source = tmp_path / "source.jpg"
     duplicate = tmp_path / "duplicate.jpg"

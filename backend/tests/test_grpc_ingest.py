@@ -110,3 +110,14 @@ def test_progress_update_exposes_ingested_and_skipped():
     update = photomgmt_pb2.ProgressUpdate(ingested=2, skipped=3)
     assert update.ingested == 2
     assert update.skipped == 3
+
+
+def test_scan_progress_returns_last_scan_snapshot():
+    servicer = PhotoManagementServicer()
+    servicer._update_scan_state(running=False, total=3, processed=3, moved=2, current_file="last.jpg")
+    progress = servicer.GetScanProgress(photomgmt_pb2.Empty(), None)
+    assert progress.running is False
+    assert progress.total == 3
+    assert progress.processed == 3
+    assert progress.moved == 2
+    assert progress.current_file == "last.jpg"
