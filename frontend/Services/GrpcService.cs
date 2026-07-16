@@ -48,7 +48,7 @@ namespace FaceVault.Services
                 if (DateTime.UtcNow < _circuitOpenUntilUtc)
                     throw new RpcException(new Status(StatusCode.Unavailable, "Backend circuit breaker is open"));
             }
-            RpcException last = null;
+            RpcException? last = null;
             for (var attempt = 0; attempt < 3; attempt++)
             {
                 try
