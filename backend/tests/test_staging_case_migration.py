@@ -5,7 +5,8 @@ import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
-from facevault.db.models import Base, Face, Photo, StagingItem
+from facevault.db.database import get_session, init_db
+from facevault.db.models import AppConfig, Base, Face, Photo, StagingItem, Subcluster
 from facevault.core.staging_case_migration import normalize_unresolved_staging_cases
 
 
@@ -58,3 +59,52 @@ def test_normalize_keeps_invalid_payload_open_as_data_error(session, tmp_path):
 
     assert item.resolution is None
     assert item.source_state == "data_error"
+
+
+def test_normalize_maps_candidate_subcluster_id_for_uncertain_face(session, tmp_path):
+    photo = make_missing_photo_with_hash(session, tmp_path / "Unknown" / "candidate.jpg")
+    face = Face(photo_id=photo.photo_id)
+    subcluster = Subcluster(status="unidentified")
+    session.add_all([face, subcluster])
+    session.flush()
+    item = StagingItem(item_type="uncertain_face", payload_json=json.dumps({
+        "face_id": face.face_id,
+        "candidate_subcluster_id": subcluster.subcluster_id,
+    }))
+    session.add(item)
+    session.commit()
+
+    normalize_unresolved_staging_cases(session, tmp_path, tmp_path / "previews")
+
+    assert item.subcluster_id == subcluster.subcluster_id
+
+
+def test_startup_normalizes_unresolved_legacy_staging_items(tmp_path):
+    db_path = tmp_path / "facevault.sqlite"
+    output_dir = tmp_path / "managed-output"
+    photo_path = output_dir / "Unknown" / "startup.jpg"
+    engine = create_engine(f"sqlite:///{db_path}")
+    Base.metadata.create_all(engine)
+    setup = sessionmaker(bind=engine)()
+    photo = make_missing_photo_with_hash(setup, photo_path)
+    face = Face(photo_id=photo.photo_id)
+    setup.add_all([
+        face,
+        AppConfig(key="output_dir", value=str(output_dir)),
+        StagingItem(item_type="uncertain_face", payload_json=json.dumps({"face_id": 1})),
+    ])
+    setup.commit()
+    photo_id = photo.photo_id
+    setup.close()
+    engine.dispose()
+
+    init_db(db_path)
+
+    session = get_session()
+    try:
+        item = session.query(StagingItem).one()
+        assert item.photo_id == photo_id
+        assert item.source_state == "relinked"
+        assert "ambiguous_match" in json.loads(item.tags_json)
+    finally:
+        session.close()

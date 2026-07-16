@@ -58,6 +58,24 @@ def init_db(db_path: Path | None = None) -> None:
     from facevault.db.migrations import apply_migrations
     apply_migrations(_engine)
 
+    # Normalize legacy staging rows only after the v2 schema is available.
+    from facevault.config import Config
+    from facevault.core.staging_case_migration import normalize_unresolved_staging_cases
+    normalization_session = sessionmaker(bind=_engine, expire_on_commit=False)()
+    try:
+        config = Config(normalization_session)
+        normalize_unresolved_staging_cases(
+            normalization_session,
+            config.output_dir,
+            config.staging_preview_dir,
+        )
+        normalization_session.commit()
+    except Exception:
+        normalization_session.rollback()
+        logger.exception("Legacy staging normalization failed during database startup")
+    finally:
+        normalization_session.close()
+
     # Run automatic schema migration if persons table exists
     from sqlalchemy import inspect, text
     inspector = inspect(_engine)

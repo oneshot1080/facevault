@@ -39,7 +39,7 @@ def normalize_unresolved_staging_cases(session: Session, output_dir: Path, previ
         photo, face, body = _referenced_media(session, payload)
         item.photo_id = photo.photo_id if photo else _identifier(payload, "photo_id")
         item.representative_face_id = _representative_face_id(session, payload, face)
-        item.subcluster_id = _identifier(payload, "subcluster_id", "source_subcluster_id")
+        item.subcluster_id = _identifier(payload, "subcluster_id", "source_subcluster_id", "candidate_subcluster_id")
         item.preview_path = _preview_path(payload, preview_root)
         item.review_state, item.tags_json = "open", json.dumps(_system_tags(item.item_type))
         relinked = photo is not None and _relink_by_hash(photo, output_dir, preview_root)
@@ -112,8 +112,9 @@ def _preview_path(payload: dict, preview_root: Path) -> str | None:
 
 def _relink_by_hash(photo: Photo, output_dir: Path, preview_root: Path) -> Path | None:
     try:
-        if Path(photo.file_path).is_file() and Path(photo.file_path).resolve().is_relative_to(output_dir):
-            return None
+        current = Path(photo.file_path).resolve()
+        if current.is_file() and current.is_relative_to(output_dir) and _sha256(current) == photo.file_hash:
+            return current
     except OSError:
         pass
     if not output_dir.is_dir():
