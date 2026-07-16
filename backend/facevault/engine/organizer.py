@@ -5,6 +5,7 @@ import json
 import logging
 import re
 import shutil
+import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
@@ -35,6 +36,7 @@ class OrganizationResult:
     unknown: bool
     staged_faces: int
     error: Optional[str] = None
+    operation_id: Optional[str] = None
 
 
 class FileOrganizer:
@@ -135,6 +137,8 @@ class FileOrganizer:
         session: Session,
         photo: Photo,
         batch_id: str | None = None,
+        additional_person_ids: tuple[int, ...] = (),
+        journal=None,
     ) -> OrganizationResult:
         """Move one scanned file to its canonical identity folder and copy it
         for any additional confirmed identities.
@@ -170,25 +174,65 @@ class FileOrganizer:
                 .count()
             )
 
+        # Review-only evidence (for example body-hint assignments) may add a
+        # copy destination.  It never changes face recognition memberships.
+        recognized_ids = {person.person_id for person in recognized_people}
+        additional_people = (
+            session.query(Person)
+            .filter(Person.person_id.in_(additional_person_ids), Person.status == "active")
+            .order_by(Person.person_id)
+            .all()
+            if additional_person_ids else []
+        )
+        recognized_people.extend(person for person in additional_people if person.person_id not in recognized_ids)
+
         destinations = (
             [self._person_directory(person) for person in recognized_people]
             if recognized_people
             else [self.output_dir / "Unknown"]
         )
-        move_result = self.move_ingested_photo(session, photo, destinations[0], batch_id=batch_id)
+        source = Path(photo.file_path)
+        journal_operation = None
+        if journal is not None:
+            # Persist intent before the first move; a crash during the move is
+            # therefore recoverable on the next startup.
+            journal_operation = journal.prepare(source, destinations[0] / source.name)
+        try:
+            managed_primary = source.is_file() and bool(recognized_people) and any(
+                source.parent.resolve() == destination.resolve() for destination in destinations
+            )
+        except OSError:
+            managed_primary = False
+        move_result = (
+            MoveResult(True, source, source)
+            if managed_primary
+            else self.move_ingested_photo(session, photo, destinations[0], batch_id=batch_id)
+        )
         if not move_result.moved or move_result.destination is None:
-            return OrganizationResult(None, (), not recognized_people, staged_faces, move_result.error)
+            return OrganizationResult(None, (), not recognized_people, staged_faces, move_result.error,
+                                      journal_operation.operation_id if journal_operation else None)
+        if journal_operation is not None:
+            journal.update(journal_operation.operation_id, (), move_result.destination)
 
         copied_destinations: list[Path] = []
-        for person, destination_dir in zip(recognized_people[1:], destinations[1:]):
+        copy_targets = zip(recognized_people, destinations)
+        if not managed_primary:
+            copy_targets = zip(recognized_people[1:], destinations[1:])
+        for person, destination_dir in copy_targets:
+            if destination_dir.resolve() == move_result.destination.parent.resolve():
+                continue
             copied_path = self._copy_file(move_result.destination, destination_dir)
             if copied_path is None:
+                operation_id = journal_operation.operation_id if journal_operation else None
+                if journal_operation is not None:
+                    journal.update(operation_id, copied_destinations, move_result.destination)
                 return OrganizationResult(
                     move_result.destination,
                     tuple(copied_destinations),
                     False,
                     staged_faces,
                     self._last_move_error,
+                    operation_id,
                 )
             copied_destinations.append(copied_path)
             session.add(EventLog(
@@ -201,6 +245,7 @@ class FileOrganizer:
                     "person_id": person.person_id,
                     "person_name": person.display_name,
                     "action": "copied",
+                    "operation_id": journal_operation.operation_id if journal_operation else None,
                 }),
                 trigger_reason=json.dumps({"reason": "scan_organization"}),
                 batch_id=batch_id,
@@ -216,17 +261,23 @@ class FileOrganizer:
                 "file_path": str(move_result.destination),
                 "person_id": primary_person.person_id if primary_person else None,
                 "person_name": primary_person.display_name if primary_person else "Unknown",
-                "action": "moved",
+                "action": "preserved" if managed_primary else "moved",
                 "staged_faces": staged_faces,
+                "operation_id": journal_operation.operation_id if journal_operation else None,
             }),
             trigger_reason=json.dumps({"reason": "scan_organization"}),
             batch_id=batch_id,
         ))
+        operation_id = journal_operation.operation_id if journal_operation else None
+        if journal_operation is not None:
+            journal.update(operation_id, copied_destinations, move_result.destination)
         return OrganizationResult(
             move_result.destination,
             tuple(copied_destinations),
             not recognized_people,
             staged_faces,
+            None,
+            operation_id,
         )
 
     def _copy_file(self, source: Path, destination_dir: Path) -> Optional[Path]:
@@ -247,8 +298,47 @@ class FileOrganizer:
             return None
 
     def _person_directory(self, person: Person) -> Path:
-        name = re.sub(r'[<>:"/\\|?*]', "_", person.display_name or "Unnamed").strip(" .")
-        return self.output_dir / (name or f"Person_{person.person_id}")
+        stable = self.output_dir / f"Person_{person.person_id}"
+        # Existing installations may already have display-name folders. Reuse
+        # one only when the stable directory has not been created yet; never
+        # move existing files as a side effect of a rename.
+        if not stable.exists():
+            name = re.sub(r'[<>:"/\\|?*]', "_", person.display_name or "").strip(" .")
+            legacy = self.output_dir / name if name else None
+            marker = legacy / ".facevault-person-id" if legacy is not None else None
+            if (
+                legacy is not None
+                and legacy.exists()
+                and legacy.is_dir()
+                and marker is not None
+                and marker.is_file()
+            ):
+                try:
+                    if marker.read_text(encoding="utf-8").strip() == str(person.person_id):
+                        return legacy
+                except OSError:
+                    pass
+        self._ensure_person_marker(stable, person.person_id)
+        return stable
+
+    @staticmethod
+    def _ensure_person_marker(directory: Path, person_id: int) -> None:
+        """Create an ownership marker atomically for a stable allocation dir."""
+        try:
+            directory.mkdir(parents=True, exist_ok=True)
+            marker = directory / ".facevault-person-id"
+            if marker.exists():
+                if marker.read_text(encoding="utf-8").strip() != str(person_id):
+                    raise ValueError("person directory ownership marker mismatch")
+                return
+            temporary = directory / f".facevault-person-id.{os.getpid()}.tmp"
+            temporary.write_text(str(person_id), encoding="utf-8")
+            os.replace(temporary, marker)
+        except ValueError:
+            raise
+        except OSError:
+            logger.exception("Unable to establish ownership marker for %s", directory)
+            raise RuntimeError(f"Unable to establish ownership marker for {directory}")
 
     def restore_organization(self, source: Path, result: OrganizationResult) -> None:
         """Best-effort filesystem rollback when the caller cannot commit."""

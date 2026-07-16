@@ -29,6 +29,7 @@
     <Compile Include="..\frontend\Services\BackendStartupCoordinator.cs" Link="Services\BackendStartupCoordinator.cs" />
     <Compile Include="..\frontend\Services\BackendLifecyclePolicy.cs" Link="Services\BackendLifecyclePolicy.cs" />
     <Compile Include="..\frontend\Services\StagingPreview.cs" Link="Services\StagingPreview.cs" />
+    <Compile Include="..\frontend\Services\LocalMediaUriPolicy.cs" Link="Services\LocalMediaUriPolicy.cs" />
     <Compile Include="..\frontend\Services\StagingResolutionPolicy.cs" Link="Services\StagingResolutionPolicy.cs" />
     <Compile Include="..\frontend\Services\ScanDepthPolicy.cs" Link="Services\ScanDepthPolicy.cs" />
     <Compile Include="..\frontend\Services\ScanProgressPresenter.cs" Link="Services\ScanProgressPresenter.cs" />

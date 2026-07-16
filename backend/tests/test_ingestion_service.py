@@ -1,12 +1,13 @@
 import pytest
 import os
 import json
+from pathlib import Path
 import cv2
 import numpy as np
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
-from facevault.db.models import Base, Photo, Face, Body, Embedding, StagingItem, ModelVersion, EventLog
+from facevault.db.models import AppConfig, Base, Photo, Face, Body, Embedding, StagingItem, ModelVersion, EventLog
 from facevault.core.uow import UnitOfWork
 from facevault.core.ingestion_service import IngestionService, IngestDisposition, IngestResult
 from facevault.engine.face_engine import FaceResult
@@ -32,8 +33,12 @@ def test_ingest_duplicate_file_is_skipped(session_factory, tmp_path):
     assert first.disposition is IngestDisposition.INGESTED
     assert first.photo is not None
     
-    # Ingest second time (same file content)
-    second = svc.ingest_file(str(test_file))
+    # Allocation moves the source into managed output; re-ingest that managed path.
+    managed_path = first.photo.file_path
+    assert managed_path != str(test_file)
+    assert Path(managed_path).is_file()
+    assert not test_file.exists()
+    second = svc.ingest_file(managed_path)
     assert second.disposition is IngestDisposition.SKIPPED
     assert second.reason == "existing_path"
     assert second.photo is None
@@ -47,6 +52,13 @@ def test_ingest_new_image_returns_ingested_result(session_factory, tmp_path):
     assert result.disposition is IngestDisposition.INGESTED
     assert result.photo is not None
     assert result.reason == "new_file"
+
+
+def test_ingest_missing_source_returns_structured_corrupt_result(session_factory, tmp_path):
+    result = IngestionService(UnitOfWork(session_factory)).ingest_file(str(tmp_path / "missing.jpg"))
+    assert result.photo is None
+    assert result.disposition is IngestDisposition.CORRUPT
+    assert result.reason.startswith("source_unavailable")
 
 
 def test_ingest_existing_hash_returns_skipped_result(session_factory, tmp_path):
@@ -68,7 +80,7 @@ def test_force_reprocess_replaces_photo_and_logs_event(session_factory, tmp_path
     cv2.imwrite(str(path), np.zeros((20, 20, 3), dtype=np.uint8))
     service = IngestionService(UnitOfWork(session_factory))
     first = service.ingest_file(str(path), batch_id="first")
-    forced = service.ingest_file(str(path), batch_id="rescan", force_reprocess=True)
+    forced = service.ingest_file(first.photo.file_path, batch_id="rescan", force_reprocess=True)
 
     assert forced.disposition is IngestDisposition.INGESTED
     assert forced.photo is not None
@@ -88,9 +100,9 @@ def test_force_reprocess_decode_failure_preserves_existing_photo(session_factory
     cv2.imwrite(str(path), np.zeros((20, 20, 3), dtype=np.uint8))
     service = IngestionService(UnitOfWork(session_factory))
     first = service.ingest_file(str(path))
-    path.write_bytes(b"not-an-image")
+    Path(first.photo.file_path).write_bytes(b"not-an-image")
 
-    result = service.ingest_file(str(path), force_reprocess=True)
+    result = service.ingest_file(first.photo.file_path, force_reprocess=True)
 
     assert result.disposition is IngestDisposition.CORRUPT
     assert result.reason == "decoder_failed_preserved_existing"
@@ -181,7 +193,7 @@ def test_force_reprocess_rebuilds_face_embedding_graph(session_factory, tmp_path
     face = MockFace((50, 50, 100, 100), 0.99, (0.0, 0.0, 0.0), np.ones(512, dtype=np.float32))
     service = IngestionService(UnitOfWork(session_factory), face_engine=MockFaceEngine([face]))
     first = service.ingest_file(str(path))
-    forced = service.ingest_file(str(path), batch_id="force-face", force_reprocess=True)
+    forced = service.ingest_file(first.photo.file_path, batch_id="force-face", force_reprocess=True)
     session = session_factory()
     assert session.query(Photo).count() == 1
     assert session.query(Face).filter_by(photo_id=forced.photo.photo_id).count() == 1
@@ -195,8 +207,11 @@ def test_force_reprocess_video_replaces_and_logs(session_factory, tmp_path):
     path.write_bytes(b"video-content")
     result = FaceResult(has_face=True, embedding=np.ones(512, dtype=np.float32), bbox=(1, 2, 10, 20), det_score=0.9, face_count=1)
     service = IngestionService(UnitOfWork(session_factory), face_engine=MockFaceEngine([], video_result=result))
-    service.ingest_file(str(path))
-    forced = service.ingest_file(str(path), batch_id="force-video", force_reprocess=True)
+    first = service.ingest_file(str(path))
+    session = session_factory()
+    managed_path = session.query(Photo).one().file_path
+    session.close()
+    forced = service.ingest_file(managed_path, batch_id="force-video", force_reprocess=True)
     session = session_factory()
     assert forced.disposition is IngestDisposition.INGESTED
     assert session.query(Photo).count() == 1
@@ -363,10 +378,12 @@ def test_ingest_pairs_accepted_face_with_its_detector_after_low_confidence_rejec
         yolo_engine=MockYoloEngine([(80, 80, 150, 150, 0.9)]),
     )
 
-    service.ingest_file(str(test_file))
+    ingested = service.ingest_file(str(test_file))
+    assert ingested.photo is not None
+    assert not test_file.exists()
 
     session = session_factory()
-    ingested_photo = session.query(Photo).filter_by(file_path=str(test_file)).one()
+    ingested_photo = session.get(Photo, ingested.photo.photo_id)
     face = session.query(Face).filter_by(photo_id=ingested_photo.photo_id).one()
     body = session.query(Body).one()
     stored_embedding = session.get(Embedding, face.embedding_id)
@@ -457,5 +474,81 @@ def test_ingest_triggers_online_assignment(session_factory, tmp_path):
     # Check member linkage
     members = session.query(SubclusterMember).all()
     assert len(members) == 1
+    session.close()
+
+
+def test_ingest_allocates_confirmed_photo_immediately(session_factory, tmp_path):
+    source = tmp_path / "confirmed.jpg"
+    cv2.imwrite(str(source), np.zeros((200, 200, 3), dtype=np.uint8))
+    embedding = np.zeros(512, dtype=np.float32)
+    embedding[0] = 1.0
+    session = session_factory()
+    session.add(AppConfig(key="output_dir", value=str(tmp_path / "organized")))
+    person = Person(display_name="Nhung", status="active")
+    known_photo = Photo(file_path="known.jpg", file_hash="known-hash", status="active")
+    session.add_all([person, known_photo])
+    session.flush()
+    known_embedding = Embedding(vector=embedding.tobytes(), dim=len(embedding))
+    session.add(known_embedding)
+    session.flush()
+    known_face = Face(photo_id=known_photo.photo_id, embedding_id=known_embedding.embedding_id)
+    session.add(known_face)
+    session.flush()
+    group = Subcluster(
+        person_id=person.person_id, exemplar_face_ids=json.dumps([known_face.face_id]),
+        centroid_vector=embedding.tobytes(), member_count=1, intra_mean=0.0, intra_std=0.0, status="active",
+    )
+    session.add(group)
+    session.commit()
+    session.close()
+
+    detected = MockFace((50, 50, 150, 150), 0.99, (0.0, 0.0, 0.0), embedding)
+    result = IngestionService(UnitOfWork(session_factory), face_engine=MockFaceEngine([detected])).ingest_file(str(source))
+
+    assert result.disposition is IngestDisposition.INGESTED
+    assert (tmp_path / "organized" / "Nhung" / "confirmed.jpg").is_file()
+
+
+def test_ingest_allocates_confirmed_face_and_stages_unresolved_face(session_factory, tmp_path):
+    source = tmp_path / "mixed.jpg"
+    cv2.imwrite(str(source), np.zeros((240, 240, 3), dtype=np.uint8))
+    known = np.zeros(512, dtype=np.float32); known[0] = 1.0
+    unknown = np.zeros(512, dtype=np.float32); unknown[1] = 1.0
+    session = session_factory()
+    session.add(AppConfig(key="output_dir", value=str(tmp_path / "organized")))
+    person = Person(display_name="Nhung", status="active")
+    known_photo = Photo(file_path="known.jpg", file_hash="known-mixed", status="active")
+    session.add_all([person, known_photo]); session.flush()
+    emb = Embedding(vector=known.tobytes(), dim=512); session.add(emb); session.flush()
+    face = Face(photo_id=known_photo.photo_id, embedding_id=emb.embedding_id); session.add(face); session.flush()
+    session.add(Subcluster(person_id=person.person_id, exemplar_face_ids=json.dumps([face.face_id]),
+                           centroid_vector=known.tobytes(), member_count=1, intra_mean=0.0, intra_std=0.0, status="active"))
+    session.commit(); session.close()
+    detected = [MockFace((20, 20, 100, 100), .99, (0, 0, 0), known),
+                MockFace((120, 20, 200, 100), .99, (0, 0, 0), unknown)]
+    result = IngestionService(UnitOfWork(session_factory), face_engine=MockFaceEngine(detected)).ingest_file(str(source))
+    assert result.disposition is IngestDisposition.INGESTED
+    assert (tmp_path / "organized" / "Nhung" / "mixed.jpg").is_file()
+    session = session_factory()
+    assert session.query(StagingItem).filter_by(item_type="unidentified_group", resolved_at=None).count() == 1
+    session.close()
+
+
+def test_force_rescan_keeps_unresolved_case_with_changed_tag(session_factory, tmp_path):
+    path = tmp_path / "pending.jpg"; cv2.imwrite(str(path), np.zeros((200, 200, 3), dtype=np.uint8))
+    service = IngestionService(UnitOfWork(session_factory), face_engine=MockFaceEngine([
+        MockFace((50, 50, 150, 150), .99, (0, 0, 0), np.ones(512, dtype=np.float32))]))
+    first = service.ingest_file(str(path))
+    session = session_factory(); stored_photo = session.get(Photo, first.photo.photo_id)
+    rescan_path = stored_photo.file_path
+    item = session.query(StagingItem).filter_by(photo_id=first.photo.photo_id).first()
+    if item is None:
+        item = StagingItem(item_type="unidentified_group", photo_id=first.photo.photo_id, payload_json=json.dumps({"photo_id": first.photo.photo_id}))
+        session.add(item); session.commit()
+    item_id = item.staging_id; session.close()
+    service.ingest_file(str(rescan_path), force_reprocess=True)
+    session = session_factory(); stored = session.get(StagingItem, item_id)
+    assert stored.resolved_at is None
+    assert "scan_result_changed" in json.loads(stored.tags_json)
     session.close()
 

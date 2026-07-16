@@ -2,9 +2,11 @@
 import pytest
 import grpc
 import json
+from pathlib import Path
 from concurrent import futures
 from facevault.service import photomgmt_pb2, photomgmt_pb2_grpc
-from facevault.service.grpc_server import PhotoManagementServicer
+from facevault.service.grpc_server import PhotoManagementServicer, _cleanup_copied_sample
+from facevault.engine.face_engine import FaceResult
 from facevault.db.database import init_db
 from facevault.db.models import Base, Person, Subcluster, EventLog
 
@@ -82,3 +84,58 @@ def test_refinement_rpc_streams_completion_when_empty(grpc_client):
     updates = list(grpc_client.TriggerRefinement(photomgmt_pb2.RefineRequest(max_candidates=10)))
     assert updates
     assert updates[-1].finished is True
+
+
+def test_person_name_validation_rejects_empty_and_sanitized_collision(grpc_client):
+    from facevault.db.database import get_session
+    session = get_session()
+    session.add(Person(person_id=11, display_name="A/B", status="active"))
+    session.commit()
+    session.close()
+
+    empty = grpc_client.CreatePerson(photomgmt_pb2.CreatePersonRequest(name="   "))
+    assert not empty.success
+    collision = grpc_client.CreatePerson(photomgmt_pb2.CreatePersonRequest(name="A\\B"))
+    assert not collision.success
+
+
+def test_create_person_rejects_missing_sample_path(grpc_client):
+    response = grpc_client.CreatePerson(photomgmt_pb2.CreatePersonRequest(
+        name="Missing Sample", sample_path="C:\\does-not-exist\\photo.jpg"
+    ))
+    assert not response.success
+    assert "does not exist" in response.message
+
+
+def test_failed_sample_cleanup_removes_copy_and_empty_directory(tmp_path):
+    copied = tmp_path / "samples" / "9" / "sample.jpg"
+    copied.parent.mkdir(parents=True)
+    copied.write_bytes(b"sample")
+    # Both inference and transaction failure paths use the same cleanup hook.
+    _cleanup_copied_sample(copied)
+    assert not copied.exists()
+    assert not copied.parent.exists()
+
+
+def test_add_sample_inference_failure_cleans_copied_file(grpc_client, tmp_path, monkeypatch):
+    from facevault.db.database import get_session
+    session = get_session(); session.add(Person(person_id=77, display_name="Inference", status="active")); session.commit(); session.close()
+    source = tmp_path / "source.jpg"; source.write_bytes(b"image")
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path / "home"))
+    class Engine:
+        def analyze_image(self, path): return FaceResult(has_face=False, error="forced failure")
+    monkeypatch.setattr(PhotoManagementServicer, "_get_engines", lambda self, *args: (Engine(), None))
+    response = grpc_client.AddSample(photomgmt_pb2.AddSampleRequest(person_id=77, sample_path=str(source)))
+    assert not response.success
+    assert not (tmp_path / "home" / ".facevault" / "samples" / "77").exists()
+
+
+def test_create_person_inference_exception_cleans_copied_file(grpc_client, tmp_path, monkeypatch):
+    source = tmp_path / "source.jpg"; source.write_bytes(b"image")
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path / "home"))
+    class Engine:
+        def analyze_image(self, path): raise RuntimeError("forced inference failure")
+    monkeypatch.setattr(PhotoManagementServicer, "_get_engines", lambda self, *args: (Engine(), None))
+    response = grpc_client.CreatePerson(photomgmt_pb2.CreatePersonRequest(name="Cleanup", sample_path=str(source)))
+    assert not response.success
+    assert not (tmp_path / "home" / ".facevault" / "samples").exists()

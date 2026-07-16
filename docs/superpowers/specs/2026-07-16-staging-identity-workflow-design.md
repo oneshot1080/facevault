@@ -68,6 +68,14 @@ Migration processes current unresolved items as follows: parse and normalize val
 
 Every relink, replacement decision, allocation move/copy, dismissal, rescan remap, and unresolved failure writes an Identity Manager log entry with photo IDs, case IDs, old/new paths, identity IDs, and reason. Filesystem operations are preflighted and logged as a single allocation result; database resolution is not marked successful when the required file allocation fails.
 
+## Final hardening invariants
+
+- Scan progress is a single locked snapshot shared by ingestion and polling; terminal state is retained until the next scan, and unavailable inputs receive deterministic dispositions.
+- Force-rescan keeps unresolved staging references and marks them for review when no safe replacement can be proven. Typed references are remapped only after validation.
+- Allocation is journaled and idempotent: canonical moves and identity copies are prepared before database commit, with incomplete operations reconciled on startup.
+- Sample hashes are SHA-256 of file bytes. Stable `Person_<id>` directories are ownership-marked; failed operations remove only files created by that operation.
+- Settings reject invalid or overlapping paths atomically. Undo checks managed-file existence and content hash, returning explicit conflicts instead of overwriting external changes. Malformed audit payloads remain visible as `data_error` rows.
+
 ## Non-goals
 
 - Staging is not an identity-profile/tag management system.

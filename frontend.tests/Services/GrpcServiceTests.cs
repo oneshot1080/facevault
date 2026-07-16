@@ -75,6 +75,21 @@ namespace FaceVault.Tests.Services
         }
 
         [Fact]
+        public async Task StagingReplacementMethods_AreAvailableOnTheGrpcContract()
+        {
+            var check = new StagingReplacementCheck { Accepted = true, Distance = 0.2 };
+            _mockService.CheckStagingReplacementAsync(7, "C:/replacement.jpg").Returns(Task.FromResult(check));
+            _mockService.AttachStagingReplacementAsync(7, "C:/replacement.jpg", false)
+                .Returns(Task.FromResult(new ActionResponse { Success = true }));
+
+            var result = await _mockService.CheckStagingReplacementAsync(7, "C:/replacement.jpg");
+            var attached = await _mockService.AttachStagingReplacementAsync(7, "C:/replacement.jpg", false);
+
+            result.Accepted.Should().BeTrue();
+            attached.Success.Should().BeTrue();
+        }
+
+        [Fact]
         public async Task UserActionCommandBus_UsesMediatRHandlerForRename()
         {
             var expected = new ActionResponse { Success = true, Message = "Renamed" };

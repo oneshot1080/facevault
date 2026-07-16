@@ -8,7 +8,7 @@ from pathlib import Path
 
 from sqlalchemy import Engine, inspect, text
 
-CURRENT_SCHEMA_VERSION = 1
+CURRENT_SCHEMA_VERSION = 2
 
 
 def backup_database(path: Path) -> Path:
@@ -103,3 +103,35 @@ def apply_migrations(engine: Engine) -> None:
                 "after": '{"schema_version": 1}',
                 "reason": '{"algorithm":"versioned_migration","version":1}',
             })
+
+        if 2 not in applied:
+            add_missing_columns("staging_items", {
+                "photo_id": "INTEGER",
+                "representative_face_id": "INTEGER",
+                "subcluster_id": "INTEGER",
+                "preview_path": "TEXT",
+                "source_state": "TEXT",
+                "tags_json": "TEXT",
+                "review_state": "TEXT",
+            })
+            conn.execute(text(
+                "CREATE TABLE IF NOT EXISTS photo_identity_assignments ("
+                "assignment_id INTEGER PRIMARY KEY, photo_id INTEGER NOT NULL, "
+                "person_id INTEGER NOT NULL, evidence_type TEXT NOT NULL, body_id INTEGER, "
+                "face_id INTEGER, assignment_method TEXT NOT NULL)"
+            ))
+            conn.execute(text(
+                "CREATE INDEX IF NOT EXISTS ix_staging_unresolved_review "
+                "ON staging_items(resolution, review_state, created_at)"
+            ))
+            conn.execute(text(
+                "CREATE INDEX IF NOT EXISTS ix_photo_identity_assignment_photo "
+                "ON photo_identity_assignments(photo_id)"
+            ))
+            conn.execute(text(
+                "CREATE INDEX IF NOT EXISTS ix_photo_identity_assignment_person "
+                "ON photo_identity_assignments(person_id)"
+            ))
+            conn.execute(text(
+                "INSERT INTO schema_versions(version, applied_at) VALUES (2, :ts)"
+            ), {"ts": datetime.utcnow()})

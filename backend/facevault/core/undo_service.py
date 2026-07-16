@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import json
+import shutil
+from pathlib import Path
 from dataclasses import dataclass
 
 from sqlalchemy.orm import Session
 
-from facevault.db.models import AppConfig, EventLog, Person, Subcluster
+from facevault.db.models import AppConfig, EventLog, Person, Photo, Subcluster
+from facevault.core.file_hash import sha256_file
 
 
 @dataclass(frozen=True)
@@ -15,6 +18,8 @@ class UndoResult:
     event_id: int
     batch_id: str | None
     restored: bool
+    status: str = "success"
+    message: str = ""
 
 
 class UndoService:
@@ -25,12 +30,21 @@ class UndoService:
     def undo_event(self, event_id: int) -> UndoResult:
         event = self.session.get(EventLog, event_id)
         if event is None:
-            raise ValueError(f"Event log entry not found: {event_id}")
+            return UndoResult(event_id, None, False, "not_found", f"Event log entry not found: {event_id}")
+        already = self.session.query(EventLog).filter(
+            EventLog.event_type == "person_merge_reverted",
+            EventLog.trigger_reason.contains(f'"event_id": {event_id}'),
+        ).first()
+        if already:
+            return UndoResult(event_id, event.batch_id, False, "already_reverted", f"Event {event_id} was already reverted")
         if event.before_state is None:
             raise ValueError(f"Event {event_id} has no before_state")
 
         before = json.loads(event.before_state)
-        self._restore(event, before)
+        try:
+            self._restore(event, before)
+        except FileNotFoundError as exc:
+            return UndoResult(event_id, event.batch_id, False, "filesystem_conflict", str(exc))
         self.event_log.add_log(
             event_type="person_merge_reverted",
             actor="user",
@@ -41,7 +55,7 @@ class UndoService:
             trigger_reason={"action": "undo", "event_id": event_id},
             batch_id=event.batch_id,
         )
-        return UndoResult(event_id, event.batch_id, True)
+        return UndoResult(event_id, event.batch_id, True, "success", f"Event {event_id} reverted")
 
     def undo_batch(self, batch_id: str) -> list[UndoResult]:
         events = (
@@ -51,7 +65,7 @@ class UndoService:
             .all()
         )
         if not events:
-            raise ValueError(f"No reversible events found for batch: {batch_id}")
+            return [UndoResult(0, batch_id, False, "not_found", f"No reversible events found for batch: {batch_id}")]
         return [self.undo_event(event.event_id) for event in events]
 
     def _restore(self, event: EventLog, before: dict) -> None:
@@ -74,6 +88,23 @@ class UndoService:
                 subcluster.person_id = before["person_id"]
         elif event.target_type == "event_log":
             return
+        elif event.target_type == "photo":
+            photo = self.session.get(Photo, event.target_id)
+            if photo is None:
+                raise FileNotFoundError(f"Photo not found: {event.target_id}")
+            after = json.loads(event.after_state or "{}")
+            current = Path(photo.file_path)
+            expected = Path(after.get("file_path", ""))
+            original = Path(before.get("file_path", ""))
+            if not expected or not original or current != expected or not expected.is_file():
+                raise FileNotFoundError(f"Filesystem changed for photo {event.target_id}; expected {expected}")
+            if photo.file_hash and sha256_file(expected) != photo.file_hash:
+                raise FileNotFoundError(f"Filesystem content changed for photo {event.target_id}")
+            if original.exists():
+                raise FileNotFoundError(f"Undo destination already exists: {original}")
+            original.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(expected), str(original))
+            photo.file_path = str(original)
         elif event.target_type == "config":
             for key, value in before.items():
                 setting = self.session.get(AppConfig, key)

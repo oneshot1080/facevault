@@ -10,8 +10,10 @@ namespace FaceVault.Services
         Task<Pong> PingAsync();
         Task<ActionResponse> ShutdownAsync();
         Task<DashboardData> GetDashboardAsync();
-        IAsyncEnumerable<StagingItem> GetStagingItemsAsync(string filterType);
+        IAsyncEnumerable<StagingItem> GetStagingItemsAsync(string filterType, IEnumerable<string>? tags = null, string tagMode = "all", string sourceState = "", int offset = 0);
         Task<ActionResponse> ResolveStagingItemAsync(int stagingId, string resolution);
+        Task<StagingReplacementCheck> CheckStagingReplacementAsync(int stagingId, string replacementPath);
+        Task<ActionResponse> AttachStagingReplacementAsync(int stagingId, string replacementPath, bool confirmed);
 
         Task<PersonsList> GetPersonsAsync();
         Task<ActionResponse> RenamePersonAsync(int id, string newName);

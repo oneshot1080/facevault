@@ -18,10 +18,17 @@ from facevault.service import photomgmt_pb2
 from facevault.service import photomgmt_pb2_grpc
 from facevault.db.database import get_session
 from facevault.db.models import Person, Photo
-from facevault.config import Config, IMAGE_EXTENSIONS, VIDEO_EXTENSIONS
+from facevault.config import Config, IMAGE_EXTENSIONS, VIDEO_EXTENSIONS, validate_setting, validate_folder_sets
 from facevault.service.inference_engine_cache import InferenceEngineCache
+from facevault.core.file_hash import sha256_file
 
 logger = logging.getLogger(__name__)
+
+_EMPTY_SCAN_STATE = {
+    "running": False, "total": 0, "processed": 0, "ingested": 0,
+    "skipped": 0, "moved": 0, "errors": 0, "current_file": "",
+    "status": "Idle",
+}
 
 # gRPC server named pipe or TCP address
 # Production uses a Windows Named Pipe; PORT remains the injectable TCP test adapter.
@@ -46,6 +53,40 @@ def _parse_scan_depth(value: str | None) -> int | None:
         return max(0, int(value))
     except (TypeError, ValueError):
         return 0
+
+
+def _validate_person_name(name: str, session, exclude_id: int | None = None) -> str | None:
+    value = (name or "").strip()
+    if not value:
+        return "Person name cannot be empty"
+    if len(value) > 200:
+        return "Person name is too long"
+    sanitized = re.sub(r'[<>:"/\\|?*]', "_", value).strip(" .")
+    if not sanitized:
+        return "Person name must contain a valid character"
+    query = session.query(Person).filter(Person.status != "merged")
+    if exclude_id is not None:
+        query = query.filter(Person.person_id != exclude_id)
+    for existing in query.all():
+        existing_sanitized = re.sub(r'[<>:"/\\|?*]', "_", (existing.display_name or "")).strip(" .")
+        if existing_sanitized.casefold() == sanitized.casefold():
+            return "Person name conflicts with an existing person"
+    return None
+
+
+def _cleanup_copied_sample(path: Path | None) -> None:
+    if path is None:
+        return
+    try:
+        path.unlink(missing_ok=True)
+        parent = path.parent
+        for _ in range(3):
+            if not parent.exists() or any(parent.iterdir()):
+                break
+            parent.rmdir()
+            parent = parent.parent
+    except OSError:
+        logger.warning("Unable to clean failed person sample %s", path)
 
 
 def _iter_scan_files(
@@ -153,6 +194,58 @@ def _staging_payload_for_display(session, item) -> dict:
     return payload
 
 
+def _staging_payload(item) -> dict:
+    try:
+        value = json.loads(item.payload_json)
+        return value if isinstance(value, dict) else {}
+    except (TypeError, ValueError, json.JSONDecodeError):
+        return {}
+
+
+def _staging_tags(tags_json: str | None) -> list[str]:
+    try:
+        value = json.loads(tags_json or "[]")
+        return [str(tag) for tag in value] if isinstance(value, list) else []
+    except (TypeError, ValueError, json.JSONDecodeError):
+        return []
+
+
+def _matches_staging_tags(tags_json: str | None, requested: set[str], mode: str) -> bool:
+    tags = set(_staging_tags(tags_json))
+    return requested.issubset(tags) if mode != "any" else bool(tags & requested)
+
+
+def _resolution_person(session, resolution: str):
+    from facevault.db.models import Person
+    if resolution.startswith("create:"):
+        name = resolution[7:].strip()
+        if not name:
+            raise ValueError("A person name is required")
+        person = session.query(Person).filter_by(display_name=name, status="active").first()
+        if person is None:
+            person = Person(display_name=name, status="active")
+            session.add(person)
+            session.flush()
+        return person
+    if resolution.startswith("assign:"):
+        person = session.get(Person, int(resolution[7:]))
+        if person is None or person.status != "active":
+            raise ValueError("Target person not found")
+        return person
+    return None
+
+
+def _delete_staging_preview(session, item) -> None:
+    preview = Path(item.preview_path) if item.preview_path else None
+    if preview is not None:
+        try:
+            if preview.resolve().is_relative_to(Config(session).staging_preview_dir.resolve()):
+                preview.unlink(missing_ok=True)
+        except OSError:
+            pass
+    item.preview_path = None
+
+
 def _resolve_split(session, item, resolution: str) -> None:
     """Apply a two-way suggested split with existing and/or new people."""
     from facevault.db.models import Embedding, Face, Subcluster, SubclusterMember
@@ -233,6 +326,15 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
         self._engine_cache = InferenceEngineCache()
         self._scan_lock = threading.Lock()
         self._scan_cancel_event: threading.Event | None = None
+        self._scan_state = dict(_EMPTY_SCAN_STATE)
+
+    def _update_scan_state(self, **updates):
+        with self._scan_lock:
+            self._scan_state.update(updates)
+
+    def _scan_progress(self):
+        with self._scan_lock:
+            return dict(self._scan_state)
 
     def _get_engines(self, backend, device_id):
         return self._engine_cache.get(backend, device_id)
@@ -264,19 +366,24 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
         session = get_session()
         try:
             cfg = Config(session)
-            before = {key: cfg.get(key) for key in request.settings.keys()}
-            for key, val in request.settings.items():
-                cfg.set(key, val)
-            after = {key: cfg.get(key) or "" for key in request.settings.keys()}
+            validated = {key: validate_setting(key, val) for key, val in request.settings.items()}
+            watched = validated.get("watched_folders", cfg.get("watched_folders") or "").split(",")
+            excluded = validated.get("exclude_folders", cfg.get("exclude_folders") or "").split(",")
+            output = validated.get("output_dir", cfg.get("output_dir") or "")
+            validate_folder_sets(watched, excluded, output)
+            before = {key: cfg.get(key) for key in validated}
+            for key, val in validated.items():
+                cfg.set(key, val, commit=False)
+            after = {key: cfg.get(key) or "" for key in validated}
             from facevault.core.event_log_repo import EventLogRepository
             EventLogRepository(session).add_log(
                 "config_changed", "user", "config", 0,
-                {"reason": "user_config_update", "keys": sorted(request.settings.keys())},
+                {"reason": "user_config_update", "keys": sorted(validated.keys())},
                 before_state=before,
                 after_state=after,
             )
             session.commit()
-            if {"gpu_backend", "gpu_device_id"} & set(request.settings):
+            if {"gpu_backend", "gpu_device_id"} & set(validated):
                 self._engine_cache.invalidate()
             # Return fresh config
             return photomgmt_pb2.ConfigResponse(settings=after)
@@ -341,145 +448,142 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
             query = session.query(StagingItem).filter(StagingItem.resolution == None)
             if request.filter_type != "all" and request.filter_type != "":
                 query = query.filter_by(item_type=request.filter_type)
-            
-            items = query.limit(request.limit or 50).offset(request.offset or 0).all()
+            if request.source_state:
+                query = query.filter(StagingItem.source_state == request.source_state)
+            requested_tags = set(request.tags)
+            if requested_tags:
+                candidates = query.order_by(StagingItem.created_at, StagingItem.staging_id).all()
+                mode = request.tag_mode.lower() if request.tag_mode else "all"
+                items = [item for item in candidates if _matches_staging_tags(item.tags_json, requested_tags, mode)]
+                items = items[request.offset or 0:(request.offset or 0) + (request.limit or 50)]
+            else:
+                items = query.order_by(StagingItem.created_at, StagingItem.staging_id).limit(request.limit or 50).offset(request.offset or 0).all()
             for item in items:
+                display_payload = _staging_payload_for_display(session, item)
+                display_payload["source_state"] = item.source_state or display_payload.get("source_state", "")
+                display_payload["tags"] = _staging_tags(item.tags_json)
                 yield photomgmt_pb2.StagingItem(
                     id=item.staging_id,
                     item_type=item.item_type,
-                    payload_json=json.dumps(_staging_payload_for_display(session, item)),
-                    created_at=item.created_at.isoformat() if item.created_at else ""
+                    payload_json=json.dumps(display_payload),
+                    created_at=item.created_at.isoformat() if item.created_at else "",
+                    photo_id=item.photo_id or 0,
+                    representative_face_id=item.representative_face_id or 0,
+                    preview_path=display_payload.get("preview_path", ""),
+                    source_state=display_payload["source_state"],
+                    tags=display_payload["tags"],
+                    review_state=item.review_state or "",
                 )
         finally:
             session.close()
 
     def ResolveStagingItems(self, request, context):
         session = get_session()
+        allocation_results = []
         try:
-            from facevault.db.models import StagingItem, Person, Subcluster, SubclusterMember, Face, Embedding, EventLog
+            from facevault.core.staging_allocation_service import StagingAllocationService
+            from facevault.db.models import StagingItem, Person, Subcluster, SubclusterMember, Face, PhotoIdentityAssignment
+            planner = StagingAllocationService(session)
             for sid in request.staging_ids:
                 item = session.get(StagingItem, sid)
-                if item:
-                    item.resolution = request.resolution
-                    item.resolved_at = datetime.utcnow()
-                    
-                    # Execute database changes for manual resolution
-                    try:
-                        payload = json.loads(item.payload_json)
-                        if item.item_type == "suggested_split" and request.resolution.startswith("split:"):
-                            _resolve_split(session, item, request.resolution)
-                            continue
-                        if item.item_type == "unidentified_group" and request.resolution.startswith(("create:", "assign:")):
-                            subcluster = session.get(Subcluster, payload.get("subcluster_id"))
-                            if subcluster is None or subcluster.status != "unidentified":
-                                raise ValueError("Unidentified group is unavailable")
-                            if request.resolution.startswith("create:"):
-                                display_name = request.resolution[7:].strip()
-                                if not display_name:
-                                    raise ValueError("A person name is required")
-                                person = session.query(Person).filter_by(display_name=display_name, status="active").first()
-                                if person is None:
-                                    person = Person(display_name=display_name, status="active")
-                                    session.add(person)
-                                    session.flush()
-                            else:
-                                person = session.get(Person, int(request.resolution[7:]))
-                                if person is None or person.status != "active":
-                                    raise ValueError("Target person not found")
-                            subcluster.person_id = person.person_id
-                            subcluster.status = "active"
-                            if person.primary_subcluster_id is None:
-                                person.primary_subcluster_id = subcluster.subcluster_id
-                            session.add(EventLog(
-                                event_type="unidentified_group_resolved",
-                                actor="user",
-                                target_type="subcluster",
-                                target_id=subcluster.subcluster_id,
-                                trigger_reason=json.dumps({"resolution": request.resolution}),
-                                after_state=json.dumps({
-                                    "person_id": person.person_id,
-                                    "member_count": subcluster.member_count,
-                                }),
-                            ))
-                            continue
-                        face_id = payload.get("face_id")
-                        face = session.get(Face, face_id) if face_id else None
-                        is_low_quality = (
-                            item.item_type == "uncertain_face"
-                            and (payload.get("quality_score") is not None or face is None or face.embedding_id is None)
-                        )
-                        
-                        if request.resolution.startswith("create:") and face_id:
-                            display_name = request.resolution[7:].strip()
-                            if not display_name:
-                                raise ValueError("A person name is required")
-                            person = session.query(Person).filter_by(display_name=display_name, status="active").first()
-                            if not person:
-                                person = Person(display_name=display_name, status="active")
-                                session.add(person)
-                                session.flush()
-
-                            if is_low_quality:
-                                payload["assigned_person_id"] = person.person_id
-                                payload["moved_path"] = _move_to_person_folder(session, face_id, person)
-                                item.payload_json = json.dumps(payload)
-                                continue
-                            
+                if item is None:
+                    continue
+                if request.resolution in {"dismiss", "ignored", "rejected"}:
+                    _delete_staging_preview(session, item)
+                else:
+                    payload = _staging_payload(item)
+                    person = _resolution_person(session, request.resolution)
+                    if item.item_type == "suggested_split" and request.resolution.startswith("split:"):
+                        _resolve_split(session, item, request.resolution)
+                        for face_ids in payload.get("proposed_clusters", []):
+                            for face_id in face_ids:
+                                face = session.get(Face, face_id)
+                                if face is not None:
+                                    result = planner.allocate_photo(face.photo_id)
+                                    allocation_results.append(result)
+                    elif item.item_type == "unidentified_group" and person is not None:
+                        subcluster = session.get(Subcluster, item.subcluster_id or payload.get("subcluster_id"))
+                        if subcluster is None or subcluster.status != "unidentified":
+                            raise ValueError("Unidentified group is unavailable")
+                        subcluster.person_id, subcluster.status = person.person_id, "active"
+                        if person.primary_subcluster_id is None:
+                            person.primary_subcluster_id = subcluster.subcluster_id
+                        results = planner.allocate_group(subcluster.subcluster_id, person.person_id)
+                        allocation_results.extend(results)
+                        errors = [result.error for result in results if result.error]
+                        if errors:
+                            raise ValueError(errors[0])
+                    elif person is not None and item.item_type in {"body_hint", "uncertain_face"}:
+                        photo_id = item.photo_id or payload.get("photo_id")
+                        face_id = item.representative_face_id or payload.get("face_id")
+                        if photo_id is None and face_id:
                             face = session.get(Face, face_id)
-                            if face:
-                                emb = session.get(Embedding, face.embedding_id)
-                                vector_data = emb.vector if emb else b""
-                                
-                                sub = Subcluster(
-                                    person_id=person.person_id,
-                                    exemplar_face_ids=json.dumps([face_id]),
-                                    centroid_vector=vector_data,
-                                    member_count=1,
-                                    intra_mean=0.0,
-                                    intra_std=0.0,
-                                    status="active"
-                                )
-                                session.add(sub)
-                                session.flush()
-                                
-                                person.primary_subcluster_id = sub.subcluster_id
-                                
-                                member = SubclusterMember(
-                                    subcluster_id=sub.subcluster_id,
-                                    face_id=face_id,
-                                    distance_to_nearest_exemplar=0.0,
-                                    assignment_method="manual"
-                                )
-                                session.add(member)
-                        
-                        elif request.resolution.startswith("assign:") and face_id:
-                            person_id = int(request.resolution[7:])
-                            person = session.get(Person, person_id)
-                            if person is None or person.status != "active":
-                                raise ValueError("Target person not found")
-                            if is_low_quality:
-                                payload["assigned_person_id"] = person.person_id
-                                payload["moved_path"] = _move_to_person_folder(session, face_id, person)
-                                item.payload_json = json.dumps(payload)
-                                continue
-                            sub = session.query(Subcluster).filter_by(person_id=person_id).first()
-                            if sub:
-                                member = SubclusterMember(
-                                    subcluster_id=sub.subcluster_id,
-                                    face_id=face_id,
-                                    distance_to_nearest_exemplar=0.0,
-                                    assignment_method="manual"
-                                )
-                                session.add(member)
-                                sub.member_count += 1
-                    except Exception as parse_err:
-                        raise ValueError(f"Error resolving staging item {sid}: {parse_err}") from parse_err
-                        
+                            photo_id = face.photo_id if face else None
+                        if photo_id is None:
+                            raise ValueError("Staging photo is unavailable")
+                        if session.query(PhotoIdentityAssignment).filter_by(photo_id=photo_id, person_id=person.person_id, evidence_type="body_hint", face_id=face_id).first() is None:
+                            session.add(PhotoIdentityAssignment(photo_id=photo_id, person_id=person.person_id, evidence_type="body_hint", face_id=face_id, assignment_method="staging_resolution"))
+                        result = planner.allocate_photo(photo_id)
+                        allocation_results.append(result)
+                        if result.error:
+                            raise ValueError(result.error)
+                    elif person is not None and item.item_type == "bulk_import_onboarding":
+                        subcluster = session.get(Subcluster, item.subcluster_id or payload.get("subcluster_id"))
+                        if subcluster is None:
+                            raise ValueError("Bulk-import subcluster is unavailable")
+                        subcluster.person_id, subcluster.status = person.person_id, "active"
+                        results = planner.allocate_group(subcluster.subcluster_id, person.person_id)
+                        allocation_results.extend(results)
+                        errors = [result.error for result in results if result.error]
+                        if errors:
+                            raise ValueError(errors[0])
+                item.resolution, item.resolved_at = request.resolution, datetime.utcnow()
             session.commit()
+            planner.complete_allocations(allocation_results)
             return photomgmt_pb2.ActionResponse(success=True, message="Resolved staging items successfully.")
         except Exception as e:
+            planner = locals().get("planner")
+            if planner is not None:
+                planner.rollback_allocations(allocation_results)
             session.rollback()
             return photomgmt_pb2.ActionResponse(success=False, message=str(e))
+        finally:
+            session.close()
+
+    def CheckStagingReplacement(self, request, context):
+        session = get_session()
+        try:
+            from facevault.config import Config
+            from facevault.core.staging_media_service import StagingMediaService
+            from facevault.db.models import StagingItem
+            item = session.get(StagingItem, request.staging_id)
+            if item is None:
+                return photomgmt_pb2.StagingReplacementCheck(message="Staging item not found")
+            check = StagingMediaService(session, Config(session)).check_replacement(item, Path(request.replacement_path))
+            return photomgmt_pb2.StagingReplacementCheck(accepted=check.accepted, confirmation_required=check.confirmation_required, distance=check.distance or 0.0)
+        finally:
+            session.close()
+
+    def AttachStagingReplacement(self, request, context):
+        session = get_session()
+        try:
+            from facevault.config import Config
+            from facevault.core.staging_media_service import StagingMediaService
+            from facevault.db.models import StagingItem
+            item = session.get(StagingItem, request.staging_id)
+            if item is None:
+                raise ValueError("Staging item not found")
+            if item.resolved_at is not None or item.resolution:
+                raise ValueError("Resolved staging items cannot accept replacements")
+            result = StagingMediaService(session, Config(session)).attach_replacement(item, Path(request.replacement_path), request.confirmed)
+            if result.state == "replacement_rejected":
+                raise ValueError("Replacement was rejected")
+            item.review_state = "replacement_pending"
+            session.commit()
+            return photomgmt_pb2.ActionResponse(success=True, message="Replacement attached; review remains pending.")
+        except Exception as exc:
+            session.rollback()
+            return photomgmt_pb2.ActionResponse(success=False, message=str(exc))
         finally:
             session.close()
 
@@ -590,6 +694,9 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
             p = session.get(Person, request.person_id)
             if not p:
                 return photomgmt_pb2.ActionResponse(success=False, message="Person not found")
+            validation_error = _validate_person_name(request.new_name, session, p.person_id)
+            if validation_error:
+                return photomgmt_pb2.ActionResponse(success=False, message=validation_error)
             
             before = {"display_name": p.display_name}
             p.display_name = request.new_name
@@ -671,8 +778,12 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
         import shutil
         session_factory = lambda: get_session()
         uow = UnitOfWork(session_factory)
+        copied_sample = None
         with uow:
             try:
+                validation_error = _validate_person_name(request.name, uow.session)
+                if validation_error:
+                    return photomgmt_pb2.ActionResponse(success=False, message=validation_error)
                 person = Person(display_name=request.name, status="active")
                 uow.session.add(person)
                 uow.session.flush() # get person_id
@@ -682,12 +793,16 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
                 trigger_reason = {"action": "create_person", "name": request.name}
                 
                 # If sample path provided, copy to facevault samples folder
-                if request.sample_path and os.path.exists(request.sample_path):
+                if request.sample_path and not os.path.isfile(request.sample_path):
+                    uow.rollback()
+                    return photomgmt_pb2.ActionResponse(success=False, message="Sample path does not exist")
+                if request.sample_path and os.path.isfile(request.sample_path):
                     sample_path = Path(request.sample_path)
                     dest_dir = Path.home() / ".facevault" / "samples" / str(person.person_id)
                     dest_dir.mkdir(parents=True, exist_ok=True)
                     dest_file = dest_dir / sample_path.name
                     shutil.copy2(request.sample_path, dest_file)
+                    copied_sample = dest_file
                     after_state["sample_copied"] = str(dest_file)
                     
                     # Analyze and assign
@@ -705,7 +820,7 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
                         
                         # Add mock photo record for sample
                         from facevault.db.models import Photo
-                        file_hash = hashlib.sha256(str(dest_file).encode('utf-8')).hexdigest()
+                        file_hash = sha256_file(dest_file)
                         photo = Photo(file_path=str(dest_file), file_hash=file_hash, status="active")
                         uow.session.add(photo)
                         uow.session.flush()
@@ -755,18 +870,23 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
                 return photomgmt_pb2.ActionResponse(success=True, message=f"Created person {person.person_id}")
             except Exception as e:
                 uow.rollback()
+                if copied_sample is not None:
+                    try:
+                        _cleanup_copied_sample(copied_sample)
+                    except OSError:
+                        logger.warning("Unable to clean failed person sample %s", copied_sample)
                 return photomgmt_pb2.ActionResponse(success=False, message=str(e))
 
     def AddSample(self, request, context):
         from facevault.core.uow import UnitOfWork
         import shutil
-        import hashlib
         from facevault.engine.face_engine import FaceEngine
         from facevault.db.models import Face, Embedding, Subcluster, SubclusterMember, ModelVersion, Photo
         from facevault.core.exemplars import update_exemplars, cosine_distance
         
         session_factory = lambda: get_session()
         uow = UnitOfWork(session_factory)
+        copied_sample = None
         
         with uow:
             try:
@@ -781,14 +901,17 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
                 dest_dir.mkdir(parents=True, exist_ok=True)
                 dest_file = dest_dir / Path(request.sample_path).name
                 shutil.copy2(request.sample_path, dest_file)
+                copied_sample = dest_file
                 
                 cfg = Config(uow.session)
                 face_engine, _ = self._get_engines(cfg.gpu_backend, cfg.gpu_device_id)
                 res = face_engine.analyze_image(str(dest_file))
                 if not res.has_face or res.embedding is None:
+                    _cleanup_copied_sample(copied_sample)
+                    copied_sample = None
                     return photomgmt_pb2.ActionResponse(success=False, message="No face detected in sample image")
                 
-                file_hash = hashlib.sha256(str(dest_file).encode('utf-8')).hexdigest()
+                file_hash = sha256_file(dest_file)
                 photo = Photo(file_path=str(dest_file), file_hash=file_hash, status="active")
                 uow.session.add(photo)
                 uow.session.flush()
@@ -896,6 +1019,11 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
                 return photomgmt_pb2.ActionResponse(success=True, message=f"Added sample to person {person.person_id}")
             except Exception as e:
                 uow.rollback()
+                if copied_sample is not None:
+                    try:
+                        _cleanup_copied_sample(copied_sample)
+                    except OSError:
+                        logger.warning("Unable to clean failed person sample %s", copied_sample)
                 return photomgmt_pb2.ActionResponse(success=False, message=str(e))
 
     def DeletePerson(self, request, context):
@@ -940,63 +1068,21 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
                 return photomgmt_pb2.ActionResponse(success=False, message=str(e))
 
     def Undo(self, request, context):
-        from facevault.core.uow import UnitOfWork
-        from facevault.db.models import EventLog, Subcluster
-        session_factory = lambda: get_session()
-        uow = UnitOfWork(session_factory)
-        
-        with uow:
-            try:
-                log_entry = uow.session.get(EventLog, request.event_id)
-                if not log_entry:
-                    return photomgmt_pb2.ActionResponse(success=False, message="Event log entry not found")
-                
-                if not log_entry.before_state:
-                    return photomgmt_pb2.ActionResponse(success=False, message="No before_state available for rollback")
-                
-                before = json.loads(log_entry.before_state)
-                
-                # Perform exact rollback based on target_type and event_type
-                if log_entry.target_type == "person":
-                    person = uow.session.get(Person, log_entry.target_id)
-                    if person:
-                        if "status" in before:
-                            person.status = before["status"]
-                        if "display_name" in before:
-                            person.display_name = before["display_name"]
-                        if "primary_subcluster_id" in before:
-                            person.primary_subcluster_id = before["primary_subcluster_id"]
-                        
-                        # Relink subclusters if we unlinked them during DeletePerson
-                        if "unlinked_subclusters" in before:
-                            for sub_id in before["unlinked_subclusters"]:
-                                sub = uow.session.get(Subcluster, sub_id)
-                                if sub:
-                                    sub.person_id = person.person_id
-                                    
-                        # Rollback subcluster changes if we updated exemplars/member count
-                        if log_entry.event_type == "exemplar_replaced":
-                            sub = uow.session.get(Subcluster, before["subcluster_id"])
-                            if sub:
-                                sub.exemplar_face_ids = before["exemplar_face_ids"]
-                                sub.member_count = before["member_count"]
-                                sub.intra_mean = before["intra_mean"]
-                                sub.intra_std = before["intra_std"]
-                
-                uow.event_log.add_log(
-                    event_type="person_merge_reverted",
-                    actor="user",
-                    target_type="event_log",
-                    target_id=log_entry.event_id,
-                    before_state={"event_id": log_entry.event_id},
-                    after_state={"status": "rolled_back"},
-                    trigger_reason={"action": "undo", "event_id": request.event_id}
-                )
-                uow.commit()
-                return photomgmt_pb2.ActionResponse(success=True, message="Undo executed successfully")
-            except Exception as e:
-                uow.rollback()
-                return photomgmt_pb2.ActionResponse(success=False, message=str(e))
+        session = get_session()
+        try:
+            from facevault.core.event_log_repo import EventLogRepository
+            from facevault.core.undo_service import UndoService
+            result = UndoService(session, EventLogRepository(session)).undo_event(request.event_id)
+            session.commit()
+            return photomgmt_pb2.ActionResponse(
+                success=result.restored,
+                message=json.dumps({"event_id": result.event_id, "status": result.status, "message": result.message}, sort_keys=True),
+            )
+        except Exception as exc:
+            session.rollback()
+            return photomgmt_pb2.ActionResponse(success=False, message=json.dumps({"event_id": request.event_id, "status": "error", "message": str(exc)}))
+        finally:
+            session.close()
 
     def ResetDatabase(self, request, context):
         from facevault.db.database import Base, engine
@@ -1020,16 +1106,33 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
             
             logs = query.order_by(DBEventLog.event_id.desc()).limit(request.limit or 50).offset(request.offset or 0).all()
             for log in logs:
+                raw_before, raw_after, raw_reason = log.before_state or "", log.after_state or "", log.trigger_reason or ""
+                malformed = []
+                for label, raw in (("before_state", raw_before), ("after_state", raw_after), ("trigger_reason", raw_reason)):
+                    if raw:
+                        try:
+                            json.loads(raw)
+                        except (TypeError, ValueError):
+                            malformed.append(label)
+                event_type = log.event_type
+                if malformed:
+                    event_type = "data_error"
+                    raw_reason = json.dumps({
+                        "data_error": malformed,
+                        "raw_trigger_reason": raw_reason,
+                        "raw_before_state": raw_before,
+                        "raw_after_state": raw_after,
+                    }, sort_keys=True)
                 yield photomgmt_pb2.EventLogEntry(
                     event_id=log.event_id,
                     timestamp=log.ts.isoformat() if log.ts else "",
-                    event_type=log.event_type,
+                    event_type=event_type,
                     actor=log.actor or "",
                     target_type=log.target_type,
                     target_id=log.target_id,
-                    before_state=log.before_state or "",
-                    after_state=log.after_state or "",
-                    trigger_reason=log.trigger_reason or "",
+                    before_state=raw_before,
+                    after_state=raw_after,
+                    trigger_reason=raw_reason,
                     batch_id=log.batch_id or ""
                 )
         finally:
@@ -1060,6 +1163,7 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
                 return
             cancel_event = threading.Event()
             self._scan_cancel_event = cancel_event
+            self._scan_state = dict(_EMPTY_SCAN_STATE, running=True, status="Discovering files...")
         try:
             files_to_ingest = []
             yield photomgmt_pb2.ProgressUpdate(
@@ -1074,6 +1178,8 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
                 cancel_event,
             ):
                 files_to_ingest.append(file_path)
+                self._update_scan_state(total=len(files_to_ingest), current_file=file_path.name,
+                                        status=f"Discovering files: {len(files_to_ingest)} found")
                 if len(files_to_ingest) % 50 == 0:
                     yield photomgmt_pb2.ProgressUpdate(
                         total=0,
@@ -1082,13 +1188,16 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
                         status_message=f"Discovering files: {len(files_to_ingest)} found",
                     )
             if cancel_event.is_set():
+                self._update_scan_state(running=False, status="Scan cancelled during discovery.")
                 yield photomgmt_pb2.ProgressUpdate(finished=True, status_message="Scan cancelled during discovery.")
                 return
             total = len(files_to_ingest)
             if total == 0:
+                self._update_scan_state(running=False, total=0, status="No images found.")
                 yield photomgmt_pb2.ProgressUpdate(total=0, processed=0, finished=True, status_message="No images found.")
                 return
             yield photomgmt_pb2.ProgressUpdate(total=total, processed=0, status_message=f"Discovered {total} images.")
+            self._update_scan_state(total=total, status=f"Discovered {total} images.")
 
             session_factory = lambda: get_session()
             uow = UnitOfWork(session_factory)
@@ -1099,6 +1208,7 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
             processed = ingested = skipped = moved = errors = 0
             for file_path in files_to_ingest:
                 if cancel_event.is_set():
+                    self._update_scan_state(running=False, status="Scan cancelled.")
                     yield photomgmt_pb2.ProgressUpdate(
                         total=total, processed=processed, ingested=ingested,
                         skipped=skipped, moved=moved, errors=errors,
@@ -1160,6 +1270,10 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
                     logger.error("Error ingesting %s: %s", file_path, e)
                 finally:
                     processed += 1
+                    self._update_scan_state(total=total, processed=processed, ingested=ingested,
+                                            skipped=skipped, moved=moved, errors=errors,
+                                            current_file=file_path.name,
+                                            status=f"Ingesting file {processed}/{total}")
                 yield photomgmt_pb2.ProgressUpdate(
                     total=total, processed=processed, ingested=ingested,
                     skipped=skipped, moved=moved, errors=errors,
@@ -1174,18 +1288,20 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
                     f"{skipped} skipped, {errors} errors."
                 ),
             )
+            self._update_scan_state(running=False, total=total, processed=processed,
+                                    ingested=ingested, skipped=skipped, moved=moved,
+                                    errors=errors, status=f"Scan completed: {ingested} ingested, {moved} moved, {skipped} skipped, {errors} errors.")
         finally:
             with self._scan_lock:
                 self._scan_cancel_event = None
+                self._scan_state["running"] = False
 
     def GetScanProgress(self, request, context):
+        state = self._scan_progress()
         return photomgmt_pb2.ScanProgressResponse(
-            running=False,
-            total=0,
-            processed=0,
-            moved=0,
-            current_file=""
-        )
+            running=state["running"], total=state["total"],
+            processed=state["processed"], moved=state["moved"],
+            current_file=state["current_file"])
 
     def StopScan(self, request, context):
         with self._scan_lock:
@@ -1261,9 +1377,17 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
             from facevault.core.undo_service import UndoService
             result = UndoService(session, EventLogRepository(session)).undo_batch(request.batch_id)
             session.commit()
+            summary = {
+                "batch_id": request.batch_id,
+                "results": [
+                    {"event_id": r.event_id, "status": r.status, "message": r.message}
+                    for r in result
+                ],
+            }
+            failed = [r for r in result if not r.restored]
             return photomgmt_pb2.ActionResponse(
-                success=True,
-                message=f"Undid {len(result)} event(s) in batch {request.batch_id}",
+                success=not failed,
+                message=json.dumps(summary, sort_keys=True),
             )
         except Exception as exc:
             session.rollback()
@@ -1414,8 +1538,11 @@ class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
         session = get_session()
         try:
             cfg = Config(session)
-            cfg.set("watched_folders", ",".join(request.watched_folders))
-            cfg.set("exclude_folders", ",".join(request.exclude_folders))
+            watched = list(request.watched_folders)
+            excluded = list(request.exclude_folders)
+            validate_folder_sets(watched, excluded, str(cfg.output_dir))
+            cfg.set("watched_folders", validate_setting("watched_folders", ",".join(watched)))
+            cfg.set("exclude_folders", validate_setting("exclude_folders", ",".join(excluded)))
             return photomgmt_pb2.ActionResponse(
                 success=True,
                 message="Folders updated successfully."

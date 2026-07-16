@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 # ---------------------------------------------------------------------------
 
 DEFAULT_OUTPUT_DIR: str = str(Path.home() / "Downloads" / "TONG_HOP_ANH")
+DEFAULT_STAGING_PREVIEW_DIR: Path = Path.home() / ".facevault" / "staging-previews"
 
 THRESHOLD_PRESETS: dict[str, float] = {
     "strict": 0.65,
@@ -47,6 +48,79 @@ DEFAULTS: dict[str, str] = {
     "scan_depth":         "all",
 }
 
+SETTING_KEYS = set(DEFAULTS) | {
+    "k_factor", "review_margin", "gpu_execution", "staging_preview_dir",
+    "watched_folders", "exclude_folders", "gpu_device_id", "scan_delay_secs",
+}
+
+
+def normalized_path(value: str | os.PathLike[str]) -> Path:
+    """Return a comparable absolute path without requiring it to exist."""
+    return Path(value).expanduser().resolve(strict=False)
+
+
+def paths_overlap(left: str | os.PathLike[str], right: str | os.PathLike[str]) -> bool:
+    a, b = normalized_path(left), normalized_path(right)
+    # Path.is_relative_to performs a component-aware comparison and is
+    # case-insensitive on Windows through pathlib's WindowsPath implementation.
+    return a == b or a.is_relative_to(b) or b.is_relative_to(a)
+
+
+def validate_setting(key: str, value: Any) -> str:
+    """Validate and normalize one externally supplied setting."""
+    if key not in SETTING_KEYS:
+        raise ValueError(f"Unsupported setting: {key}")
+    text = str(value).strip()
+    if key in {"output_dir", "staging_preview_dir"}:
+        if not text:
+            raise ValueError(f"{key} must not be empty")
+        return str(normalized_path(text))
+    if key in {"threshold_preset"} and text not in THRESHOLD_PRESETS:
+        raise ValueError(f"threshold_preset must be one of: {', '.join(THRESHOLD_PRESETS)}")
+    if key == "gpu_backend" and text not in GPU_BACKENDS:
+        raise ValueError(f"gpu_backend must be one of: {', '.join(GPU_BACKENDS)}")
+    if key in {"max_history"}:
+        try:
+            if int(text) < 1: raise ValueError
+        except ValueError:
+            raise ValueError("max_history must be a positive integer") from None
+    if key == "gpu_device_id":
+        try:
+            if int(text) < 0: raise ValueError
+        except ValueError:
+            raise ValueError("gpu_device_id must be a non-negative integer") from None
+    if key == "scan_delay_secs":
+        try:
+            if float(text) < 0: raise ValueError
+        except ValueError:
+            raise ValueError("scan_delay_secs must be non-negative") from None
+    if key in {"scan_depth"} and text not in {"all", "top", "1", "2", "3"}:
+        raise ValueError("scan_depth must be all, top, or an integer from 1 to 3")
+    if key in {"k_factor", "review_margin"}:
+        try:
+            number = float(text)
+        except ValueError:
+            raise ValueError(f"{key} must be numeric") from None
+        if not 0 <= number <= 1:
+            raise ValueError(f"{key} must be between 0 and 1")
+    if key in {"watched_folders", "exclude_folders"}:
+        paths = [p.strip() for p in text.split(",") if p.strip()]
+        return ",".join(str(normalized_path(p)) for p in paths)
+    return text
+
+
+def validate_folder_sets(watched: list[str], excluded: list[str], output_dir: str | None = None) -> None:
+    watched_paths = [normalized_path(p) for p in watched if str(p).strip()]
+    excluded_paths = [normalized_path(p) for p in excluded if str(p).strip()]
+    for watch in watched_paths:
+        for exclude in excluded_paths:
+            if paths_overlap(watch, exclude):
+                raise ValueError(f"watched and excluded folders overlap: {watch} / {exclude}")
+    if output_dir:
+        output = normalized_path(output_dir)
+        if any(paths_overlap(output, watch) for watch in watched_paths):
+            raise ValueError("output directory must not overlap a watched folder")
+
 
 # ---------------------------------------------------------------------------
 # Config helpers
@@ -66,7 +140,7 @@ class Config:
             return DEFAULTS.get(key, default)
         return row.value
 
-    def set(self, key: str, value: Any) -> None:
+    def set(self, key: str, value: Any, *, commit: bool = True) -> None:
         from facevault.db.models import AppConfig
         row = self._session.get(AppConfig, key)
         if row is None:
@@ -74,7 +148,8 @@ class Config:
             self._session.add(row)
         else:
             row.value = str(value)
-        self._session.commit()
+        if commit:
+            self._session.commit()
 
     # ------------------------------------------------------------------
     # Typed helpers
@@ -82,6 +157,10 @@ class Config:
     @property
     def output_dir(self) -> Path:
         return Path(self.get("output_dir") or DEFAULT_OUTPUT_DIR)
+
+    @property
+    def staging_preview_dir(self) -> Path:
+        return Path(self.get("staging_preview_dir") or DEFAULT_STAGING_PREVIEW_DIR)
 
     @property
     def threshold(self) -> float:

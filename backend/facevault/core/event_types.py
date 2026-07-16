@@ -32,6 +32,9 @@ EVENT_TYPES = frozenset({
     "unidentified_group_extended",
     "photo_force_rescanned",
     "staging_item_resolved",
+    "staging_preview_generated",
+    "staging_source_relinked",
+    "staging_replacement_attached",
 })
 
 

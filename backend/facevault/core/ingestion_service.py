@@ -1,4 +1,3 @@
-import hashlib
 import json
 from datetime import datetime
 from dataclasses import dataclass
@@ -16,8 +15,10 @@ from facevault.core.quality import calculate_quality_score
 from facevault.core.linker import link_faces_to_bodies, suppress_overlapping_faces
 from facevault.core.loader import load_active_subclusters_with_exemplars
 from facevault.core.assignment import assign_face_to_subclusters
-from facevault.core.rescan_service import remove_existing_photo, rebuild_subclusters
+from facevault.core.rescan_service import remove_existing_photo, rebuild_subclusters, remap_staging_references
+from facevault.core.staging_allocation_service import StagingAllocationService
 from facevault.config import VIDEO_EXTENSIONS
+from facevault.core.file_hash import sha256_file
 
 
 class IngestDisposition(str, Enum):
@@ -52,11 +53,7 @@ class IngestionService:
             self.yolo_engine.initialize()
 
     def _hash_file(self, file_path: str) -> str:
-        h = hashlib.sha256()
-        with open(file_path, 'rb') as f:
-            while chunk := f.read(8192):
-                h.update(chunk)
-        return h.hexdigest()
+        return sha256_file(file_path)
 
     def _ingest_video(self, file_path: str, batch_id: str = None, force_reprocess: bool = False) -> IngestResult:
         if not force_reprocess:
@@ -65,7 +62,10 @@ class IngestionService:
                 if existing:
                     return IngestResult(None, IngestDisposition.SKIPPED, "existing_path")
 
-        file_hash = self._hash_file(file_path)
+        try:
+            file_hash = self._hash_file(file_path)
+        except (OSError, IOError) as exc:
+            return IngestResult(None, IngestDisposition.CORRUPT, f"source_unavailable: {exc}")
         with self.uow:
             removal = remove_existing_photo(self.uow.session, file_path, file_hash) if force_reprocess else None
             rebuilt_ids = rebuild_subclusters(self.uow.session, removal.affected_subcluster_ids) if removal else set()
@@ -77,7 +77,6 @@ class IngestionService:
                 self.uow.session.refresh(existing)
                 self.uow.session.expunge(existing)
                 return IngestResult(existing, IngestDisposition.INGESTED, "rebound_missing_path")
-                return IngestResult(None, IngestDisposition.SKIPPED, "existing_hash")
 
             result = self.face_engine.analyze_video(Path(file_path)) if self.face_engine else None
             if force_reprocess and (result is None or result.error):
@@ -93,6 +92,8 @@ class IngestionService:
             self.uow.session.flush()
 
             if result is None or not result.has_face or result.embedding is None:
+                if removal is not None:
+                    remap_staging_references(self.uow.session, removal, photo.photo_id)
                 self.uow.event_log.add_log(
                     event_type="photo_force_rescanned" if force_reprocess else "video_ingested",
                     actor="system",
@@ -148,12 +149,21 @@ class IngestionService:
             self.uow.session.add(face)
             self.uow.session.flush()
 
-            assign_face_to_subclusters(
+            assignment = assign_face_to_subclusters(
                 self.uow,
                 face_id=face.face_id,
                 embedding=vector,
                 subclusters_with_exemplars=load_active_subclusters_with_exemplars(self.uow.session),
             )
+            StagingAllocationService(self.uow.session).allocate_photo(photo.photo_id)
+            if removal is not None:
+                remap_staging_references(
+                    self.uow.session,
+                    removal,
+                    photo.photo_id,
+                    face.face_id,
+                    assignment.subcluster_id,
+                )
             rebuilt_ids |= rebuild_subclusters(self.uow.session, removal.affected_subcluster_ids) if removal else set()
             self.uow.event_log.add_log(
                 event_type="photo_force_rescanned" if force_reprocess else "video_ingested",
@@ -179,7 +189,10 @@ class IngestionService:
                 if existing:
                     return IngestResult(None, IngestDisposition.SKIPPED, "existing_path")
 
-        file_hash = self._hash_file(file_path)
+        try:
+            file_hash = self._hash_file(file_path)
+        except (OSError, IOError) as exc:
+            return IngestResult(None, IngestDisposition.CORRUPT, f"source_unavailable: {exc}")
         
         with self.uow:
             removal = remove_existing_photo(self.uow.session, file_path, file_hash) if force_reprocess else None
@@ -385,14 +398,29 @@ class IngestionService:
             active_subs = load_active_subclusters_with_exemplars(self.uow.session)
 
             # Loop through face records to assign high-quality faces
+            assignments = []
             for face_record, f in accepted_faces:
                 if face_record.embedding_id is not None:
-                    assign_face_to_subclusters(
+                    assignment = assign_face_to_subclusters(
                         self.uow,
                         face_id=face_record.face_id,
                         embedding=f.embedding.astype(np.float32),
                         subclusters_with_exemplars=active_subs
                     )
+                    assignments.append((face_record, assignment))
+
+            StagingAllocationService(self.uow.session).allocate_photo(photo.photo_id)
+            if removal is not None:
+                replacement_face = replacement_assignment = None
+                if len(assignments) == 1:
+                    replacement_face, replacement_assignment = assignments[0]
+                remap_staging_references(
+                    self.uow.session,
+                    removal,
+                    photo.photo_id,
+                    replacement_face.face_id if replacement_face else None,
+                    replacement_assignment.subcluster_id if replacement_assignment else None,
+                )
 
             rebuilt_ids |= rebuild_subclusters(self.uow.session, removal.affected_subcluster_ids) if removal else set()
             # Log events into event_log

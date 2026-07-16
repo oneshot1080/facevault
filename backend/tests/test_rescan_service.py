@@ -4,7 +4,7 @@ import numpy as np
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
-from facevault.core.rescan_service import rebuild_subclusters, remove_existing_photo
+from facevault.core.rescan_service import rebuild_subclusters, remove_existing_photo, remap_staging_references
 from facevault.db.models import Base, Embedding, Face, Person, Photo, StagingItem, Subcluster, SubclusterMember
 
 
@@ -48,9 +48,117 @@ def test_remove_existing_photo_deletes_only_target_graph():
     assert session.query(Face).filter_by(face_id=old_face_id).count() == 0
     assert session.query(Face).filter_by(face_id=keep_face_id).count() == 1
     assert session.query(Person).filter_by(person_id=person.person_id).count() == 1
-    assert session.query(StagingItem).count() == 0
+    preserved = session.query(StagingItem).one()
+    assert "scan_result_changed" in json.loads(preserved.tags_json)
+    assert preserved.representative_face_id is None
     session.close()
     engine.dispose()
+
+
+def test_remove_existing_photo_preserves_typed_unresolved_link_without_payload_ids():
+    engine, factory = session_factory()
+    session = factory()
+    photo = Photo(file_path="typed.jpg", file_hash="typed")
+    embedding = Embedding(vector=np.array([1, 0], dtype=np.float32).tobytes(), dim=2)
+    session.add_all([photo, embedding])
+    session.flush()
+    face = Face(photo_id=photo.photo_id, embedding_id=embedding.embedding_id)
+    subcluster = Subcluster(status="unidentified", exemplar_face_ids="[]")
+    session.add_all([face, subcluster])
+    session.flush()
+    session.add(SubclusterMember(subcluster_id=subcluster.subcluster_id, face_id=face.face_id))
+    item = StagingItem(
+        item_type="unidentified_group", payload_json=json.dumps({"note": "typed links only"}),
+        photo_id=photo.photo_id, representative_face_id=face.face_id, subcluster_id=subcluster.subcluster_id,
+    )
+    session.add(item)
+    session.commit()
+
+    remove_existing_photo(session, "typed.jpg", "typed")
+    session.commit()
+
+    preserved = session.get(StagingItem, item.staging_id)
+    assert preserved is not None
+    assert "scan_result_changed" in json.loads(preserved.tags_json)
+    assert preserved.photo_id is None
+    assert preserved.representative_face_id is None
+    assert preserved.subcluster_id is None
+    session.close()
+    engine.dispose()
+
+
+def test_remap_staging_references_reconnects_replacement_and_preserves_body_hint():
+    engine, factory = session_factory()
+    session = factory()
+    old_photo = Photo(file_path="old.jpg", file_hash="old")
+    session.add(old_photo)
+    session.flush()
+    old_face = Face(photo_id=old_photo.photo_id)
+    old_sub = Subcluster(status="unidentified", exemplar_face_ids="[]")
+    session.add_all([old_face, old_sub])
+    session.flush()
+    item = StagingItem(
+        item_type="body_hint", photo_id=old_photo.photo_id,
+        representative_face_id=old_face.face_id, subcluster_id=old_sub.subcluster_id,
+        payload_json=json.dumps({"body_hint": "known"}), tags_json=json.dumps(["body_hint"]),
+    )
+    session.add(item)
+    session.commit()
+    removal = remove_existing_photo(session, "old.jpg", "old")
+    new_photo = Photo(file_path="new.jpg", file_hash="new")
+    new_face = Face(photo_id=None)
+    new_sub = Subcluster(status="unidentified", exemplar_face_ids="[]")
+    session.add_all([new_photo, new_sub])
+    session.flush()
+    new_face.photo_id = new_photo.photo_id
+    session.add(new_face)
+    session.flush()
+    session.add(SubclusterMember(subcluster_id=new_sub.subcluster_id, face_id=new_face.face_id))
+    session.flush()
+    assert remap_staging_references(session, removal, new_photo.photo_id, new_face.face_id, new_sub.subcluster_id) == 1
+    session.commit()
+    stored = session.get(StagingItem, item.staging_id)
+    assert stored.photo_id == new_photo.photo_id
+    assert stored.representative_face_id == new_face.face_id
+    assert stored.subcluster_id == new_sub.subcluster_id
+    assert "body_hint" in json.loads(stored.tags_json)
+    assert "replacement_pending" not in json.loads(stored.tags_json)
+    session.close(); engine.dispose()
+
+
+def test_remap_rejects_face_from_other_photo_and_marks_pending():
+    engine, factory = session_factory(); session = factory()
+    old = Photo(file_path="old.jpg", file_hash="old"); other = Photo(file_path="other.jpg", file_hash="other")
+    session.add_all([old, other]); session.flush()
+    old_face = Face(photo_id=old.photo_id); wrong_face = Face(photo_id=other.photo_id)
+    session.add_all([old_face, wrong_face]); session.flush()
+    item = StagingItem(item_type="uncertain_face", photo_id=old.photo_id,
+                       representative_face_id=old_face.face_id,
+                       payload_json=json.dumps({"face_id": old_face.face_id}))
+    session.add(item); session.commit()
+    removal = remove_existing_photo(session, "old.jpg", "old")
+    replacement = Photo(file_path="replacement.jpg", file_hash="replacement")
+    session.add(replacement); session.flush()
+    remap_staging_references(session, removal, replacement.photo_id, wrong_face.face_id, None)
+    session.commit()
+    stored = session.get(StagingItem, item.staging_id)
+    assert stored.photo_id is None
+    assert "replacement_pending" in json.loads(stored.tags_json)
+    session.close(); engine.dispose()
+
+
+def test_remap_without_replacement_marks_pending():
+    engine, factory = session_factory(); session = factory()
+    photo = Photo(file_path="old.jpg", file_hash="old"); session.add(photo); session.flush()
+    face = Face(photo_id=photo.photo_id); session.add(face); session.flush()
+    item = StagingItem(item_type="uncertain_face", photo_id=photo.photo_id,
+                       representative_face_id=face.face_id,
+                       payload_json=json.dumps({"face_id": face.face_id}))
+    session.add(item); session.commit()
+    removal = remove_existing_photo(session, "old.jpg", "old")
+    remap_staging_references(session, removal)
+    assert "replacement_pending" in json.loads(session.get(StagingItem, item.staging_id).tags_json)
+    session.close(); engine.dispose()
 
 
 def test_remove_existing_photo_prefers_path_over_hash_fallback():

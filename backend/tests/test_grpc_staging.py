@@ -1,6 +1,7 @@
 import pytest
 import grpc
 import json
+from datetime import datetime
 from concurrent import futures
 from facevault.service import photomgmt_pb2, photomgmt_pb2_grpc
 from facevault.service.grpc_server import PhotoManagementServicer
@@ -28,6 +29,38 @@ def test_grpc_dashboard_and_staging(grpc_server):
     # Verify GetStagingItems stream doesn't crash
     items = list(grpc_server.GetStagingItems(photomgmt_pb2.GetStagingRequest(limit=10, offset=0, filter_type="all")))
     assert isinstance(items, list)
+
+
+def test_resolve_rpc_commit_failure_keeps_staging_and_restores_file(tmp_path, monkeypatch):
+    """The RPC transaction boundary must undo filesystem work on commit failure."""
+    from facevault.service import grpc_server as grpc_module
+    source = tmp_path / "rpc-source.jpg"; source.write_bytes(b"image")
+    init_db(tmp_path / "commit-failure.db")
+    session = get_session()
+    person = Person(display_name="RPC Person", status="active")
+    photo = Photo(file_path=str(source), file_hash="rpc-commit-failure", status="active")
+    session.add_all([person, photo]); session.flush()
+    face = Face(photo_id=photo.photo_id, quality_score=0.1)
+    session.add(face); session.flush()
+    item = StagingItem(item_type="uncertain_face", photo_id=photo.photo_id,
+                       representative_face_id=face.face_id,
+                       payload_json=json.dumps({"photo_id": photo.photo_id, "face_id": face.face_id}))
+    session.add(item); session.commit()
+    item_id = item.staging_id
+    real_session = session
+    original_commit = real_session.commit
+    def fail_commit():
+        raise RuntimeError("simulated commit failure")
+    monkeypatch.setattr(real_session, "commit", fail_commit)
+    monkeypatch.setattr(grpc_module, "get_session", lambda: real_session)
+    response = grpc_module.PhotoManagementServicer().ResolveStagingItems(
+        photomgmt_pb2.ResolveRequest(staging_ids=[item.staging_id], resolution=f"assign:{person.person_id}"), None)
+    assert not response.success
+    assert source.is_file()
+    check = get_session().get(StagingItem, item_id)
+    assert check.resolved_at is None
+    monkeypatch.setattr(real_session, "commit", original_commit)
+    real_session.close()
 
 
 def test_uncertain_face_assignment_copies_photo_without_joining_cluster(grpc_server, tmp_path):
@@ -108,6 +141,80 @@ def test_staging_invalid_payload_has_no_preview(grpc_server):
     assert payload["review_reason"] == "invalid_payload"
     assert payload["preview_path"] == ""
     assert payload["preview_unavailable"] is True
+    session.close()
+
+
+def test_get_staging_items_exposes_typed_fields_filters_tags_and_pages_deterministically(grpc_server):
+    session = get_session()
+    photo = Photo(file_path="C:/tmp/staging.jpg", file_hash="staging-hash", status="active")
+    session.add(photo)
+    session.flush()
+    first = StagingItem(
+        item_type="uncertain_face", payload_json="{}", photo_id=photo.photo_id,
+        preview_path="C:/cache/first.jpg", source_state="available",
+        tags_json=json.dumps(["needs-review", "family"]), review_state="open",
+    )
+    second = StagingItem(
+        item_type="uncertain_face", payload_json="{}", photo_id=photo.photo_id,
+        preview_path="C:/cache/second.jpg", source_state="missing",
+        tags_json=json.dumps(["family"]), review_state="open",
+    )
+    session.add_all([first, second])
+    session.commit()
+
+    request = photomgmt_pb2.GetStagingRequest(
+        limit=1, offset=1, filter_type="uncertain_face", tags=["family"],
+        tag_mode="all", source_state="available",
+    )
+    items = list(grpc_server.GetStagingItems(request))
+
+    assert [item.id for item in items] == []
+    first_page = list(grpc_server.GetStagingItems(photomgmt_pb2.GetStagingRequest(
+        limit=1, offset=0, filter_type="uncertain_face", tags=["family"], tag_mode="all")))
+    assert [item.id for item in first_page] == [first.staging_id]
+    item = first_page[0]
+    assert item.photo_id == photo.photo_id
+    assert item.preview_path == json.loads(item.payload_json)["preview_path"]
+    assert item.source_state == "available"
+    assert list(item.tags) == ["needs-review", "family"]
+    assert item.review_state == "open"
+    session.close()
+
+
+def test_staging_typed_display_fields_match_the_display_payload(grpc_server):
+    session = get_session()
+    photo = Photo(file_path="C:/tmp/effective-preview.jpg", file_hash="effective-preview", status="active")
+    session.add(photo)
+    session.flush()
+    session.add(StagingItem(
+        item_type="uncertain_face", payload_json="{}", photo_id=photo.photo_id,
+        preview_path="C:/stale-cache.jpg", source_state="available",
+        tags_json=json.dumps(["needs-review"]), review_state="open",
+    ))
+    session.commit()
+
+    item = next(grpc_server.GetStagingItems(photomgmt_pb2.GetStagingRequest(filter_type="uncertain_face")))
+    display = json.loads(item.payload_json)
+
+    assert item.preview_path == display["preview_path"]
+    assert item.source_state == display["source_state"]
+    assert list(item.tags) == display["tags"]
+    session.close()
+
+
+def test_attach_replacement_rejects_a_resolved_staging_case(grpc_server, tmp_path):
+    replacement = tmp_path / "replacement.jpg"
+    replacement.write_bytes(b"replacement")
+    session = get_session()
+    item = StagingItem(item_type="uncertain_face", payload_json="{}", resolution="dismiss", resolved_at=datetime.utcnow())
+    session.add(item)
+    session.commit()
+
+    response = grpc_server.AttachStagingReplacement(photomgmt_pb2.AttachStagingReplacementRequest(
+        staging_id=item.staging_id, replacement_path=str(replacement), confirmed=True))
+
+    assert not response.success
+    assert "resolved" in response.message.lower()
     session.close()
 
 

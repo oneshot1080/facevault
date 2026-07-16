@@ -14,7 +14,16 @@
             <TextBlock Text="Staging Area Review" Style="{ThemeResource TitleTextBlockStyle}" Foreground="{ThemeResource AccentLightPurpleBrush}" />
             <Button x:Name="RepairRescanButton" Content="Repair paths &amp; rescan sources" HorizontalAlignment="Right" Click="RepairRescanButton_Click" />
         </Grid>
-        <TextBlock Grid.Row="1" Text="Review each suggestion with its image, reason, and safe next action." Foreground="{ThemeResource TextSecondaryBrush}" />
+        <StackPanel Grid.Row="1" Spacing="4">
+            <TextBlock Text="Review each suggestion with its image, reason, and safe next action." Foreground="{ThemeResource TextSecondaryBrush}" />
+            <TextBlock Text="System tags and source state" Foreground="{ThemeResource TextSecondaryBrush}" />
+            <StackPanel Orientation="Horizontal" Spacing="8">
+                <ListView x:Name="SystemTagFilter" Width="220" Height="72" SelectionMode="Multiple" SelectionChanged="TagFilterChanged" />
+                <ToggleSwitch x:Name="TagModeToggle" Header="Match any tag" OffContent="AND" OnContent="OR" Toggled="ToggleFilterChanged" />
+                <ComboBox x:Name="SourceStateFilter" PlaceholderText="Source state" Width="180" SelectionChanged="TagFilterChanged" />
+                <Button Content="Load more" Click="LoadMoreButton_Click" />
+            </StackPanel>
+        </StackPanel>
         <ListView x:Name="StagingListView" Grid.Row="2" Margin="0,8,0,0" SelectionMode="None" Background="Transparent">
             <ListView.ItemContainerStyle>
                 <Style TargetType="ListViewItem">
@@ -42,10 +51,12 @@
                                 <TextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="17" />
                                 <TextBlock Text="{Binding Description}" TextWrapping="Wrap" Foreground="{ThemeResource TextSecondaryBrush}" />
                                 <TextBlock Text="{Binding Metrics}" TextWrapping="Wrap" FontSize="12" Foreground="{ThemeResource AccentLightPurpleBrush}" />
+                                <TextBlock Text="{Binding SystemTags}" FontSize="12" Foreground="{ThemeResource TextSecondaryBrush}" />
+                                <TextBlock Text="{Binding SourceState}" FontSize="12" Foreground="{ThemeResource AccentLightPurpleBrush}" />
                                 <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,6,0,0">
                                     <Button Content="{Binding PrimaryAction}" Tag="primary" Click="ActionButton_Click" Visibility="{Binding PrimaryVisibility}" />
                                     <Button Content="{Binding SecondaryAction}" Tag="secondary" Click="ActionButton_Click" Visibility="{Binding SecondaryVisibility}" />
-                                    <Button Content="Dismiss" Tag="dismiss" Click="ActionButton_Click" />
+                                    <Button Content="Dismiss (identity decision only)" Tag="dismiss" Click="ActionButton_Click" />
                                 </StackPanel>
                             </StackPanel>
                         </Grid>

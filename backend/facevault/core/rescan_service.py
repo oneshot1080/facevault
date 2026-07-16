@@ -19,6 +19,8 @@ class RescanRemovalResult:
     affected_subcluster_ids: set[int]
     original_path: str
     original_file_hash: str
+    affected_face_ids: set[int] = frozenset()
+    staging_item_ids: set[int] = frozenset()
 
 
 def _payload_references(payload: str, face_ids: set[int], subcluster_ids: set[int]) -> bool:
@@ -59,9 +61,27 @@ def remove_existing_photo(session: Session, file_path: str, file_hash: str) -> R
     memberships = session.query(SubclusterMember).filter(SubclusterMember.face_id.in_(face_ids)).all() if face_ids else []
     subcluster_ids = {member.subcluster_id for member in memberships}
 
+    staging_item_ids: set[int] = set()
     for item in session.query(StagingItem).filter(StagingItem.resolved_at.is_(None)).all():
-        if _payload_references(item.payload_json, face_ids, subcluster_ids):
-            session.delete(item)
+        typed_reference = (
+            item.photo_id == photo_id
+            or item.representative_face_id in face_ids
+            or item.subcluster_id in subcluster_ids
+        )
+        if typed_reference or _payload_references(item.payload_json, face_ids, subcluster_ids):
+            staging_item_ids.add(item.staging_id)
+            # A force rescan must not erase a pending user decision.  The
+            # replacement scan may later remap it; until then keep the case
+            # open and make the changed evidence explicit.
+            try:
+                tags = json.loads(item.tags_json or "[]")
+                tags = tags if isinstance(tags, list) else []
+            except (TypeError, ValueError, json.JSONDecodeError):
+                tags = []
+            item.tags_json = json.dumps(sorted(set([*tags, "scan_result_changed"])))
+            item.photo_id = None
+            item.representative_face_id = None
+            item.subcluster_id = None
     if subcluster_ids:
         session.query(SubclusterMember).filter(SubclusterMember.face_id.in_(face_ids)).delete(synchronize_session=False)
     session.query(Body).filter(Body.photo_id == photo_id).delete(synchronize_session=False)
@@ -74,7 +94,57 @@ def remove_existing_photo(session: Session, file_path: str, file_hash: str) -> R
             embedding = session.get(Embedding, embedding_id)
             if embedding is not None:
                 session.delete(embedding)
-    return RescanRemovalResult(photo_id, subcluster_ids, original_path, original_hash)
+    return RescanRemovalResult(photo_id, subcluster_ids, original_path, original_hash, face_ids, staging_item_ids)
+
+
+def remap_staging_references(
+    session: Session,
+    removal: RescanRemovalResult,
+    replacement_photo_id: int | None = None,
+    replacement_face_id: int | None = None,
+    replacement_subcluster_id: int | None = None,
+) -> int:
+    """Reconnect pending cases to a verified replacement graph.
+
+    Only cases captured by ``remove_existing_photo`` are touched.  Body hints
+    and unrelated typed assignments remain intact; a case with no replacement
+    stays open and is explicitly marked ``replacement_pending``.
+    """
+    if replacement_photo_id is not None:
+        replacement_photo = session.get(Photo, replacement_photo_id)
+        replacement_face = session.get(Face, replacement_face_id) if replacement_face_id is not None else None
+        if replacement_photo is None or replacement_face is None or replacement_face.photo_id != replacement_photo_id:
+            replacement_photo_id = replacement_face_id = replacement_subcluster_id = None
+        elif replacement_subcluster_id is not None:
+            membership = session.query(SubclusterMember).filter_by(
+                subcluster_id=replacement_subcluster_id, face_id=replacement_face_id
+            ).first()
+            if membership is None:
+                replacement_photo_id = replacement_face_id = replacement_subcluster_id = None
+    if not removal.staging_item_ids:
+        return 0
+    changed = 0
+    for item in session.query(StagingItem).filter(StagingItem.staging_id.in_(removal.staging_item_ids)).all():
+        if item.resolved_at is not None:
+            continue
+        tags = []
+        try:
+            parsed = json.loads(item.tags_json or "[]")
+            tags = parsed if isinstance(parsed, list) else []
+        except (TypeError, ValueError, json.JSONDecodeError):
+            pass
+        tags = set(tags)
+        if replacement_photo_id is None:
+            tags.add("replacement_pending")
+        else:
+            item.photo_id = replacement_photo_id
+            item.representative_face_id = replacement_face_id
+            item.subcluster_id = replacement_subcluster_id
+            tags.discard("replacement_pending")
+            tags.discard("missing_source")
+        item.tags_json = json.dumps(sorted(tags))
+        changed += 1
+    return changed
 
 
 def rebuild_subclusters(session: Session, subcluster_ids: set[int]) -> set[int]:

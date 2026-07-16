@@ -75,6 +75,37 @@ public sealed class ScanSessionCoordinator : IScanSessionCoordinator
         return completion.Task;
     }
 
+    public async Task RefreshProgressAsync()
+    {
+        ScanProgressResponse progress;
+        try { progress = await _grpc.GetScanProgressAsync().ConfigureAwait(false); }
+        catch { return; }
+        var update = new ProgressUpdate {
+            Total = progress.Total,
+            Processed = progress.Processed,
+            Moved = progress.Moved,
+            CurrentFile = progress.CurrentFile,
+            Finished = false,
+            StatusMessage = "Scanning..."
+        };
+        NotificationPlan plan;
+        ScanSessionSnapshot snapshot;
+        lock (_gate)
+        {
+            // Re-check and apply under the same lock: a stream terminal update
+            // may arrive while the RPC was in flight.
+            if (!Current.IsRunning) return;
+            var latest = Current.LatestProgress;
+            if (latest is not null &&
+                (progress.Processed < latest.Processed || progress.Total < latest.Total))
+                return;
+            snapshot = Current with { LatestProgress = update };
+            Current = snapshot;
+            plan = CreateNotificationPlanLocked(snapshot, terminal: false);
+        }
+        ExecuteNotificationPlan(plan, snapshot, terminal: false);
+    }
+
     private async Task StopScanAndCompleteAsync(TaskCompletionSource completion)
     {
         await StopScanAndHandleAsync();
@@ -133,9 +164,12 @@ public sealed class ScanSessionCoordinator : IScanSessionCoordinator
             if (IsCurrentRunning())
                 UpdateCurrent(Current with { IsRunning = false, IsCancelling = false, Status = "Completed" }, terminal: true);
         }
-        catch
+        catch (Exception exception)
         {
-            UpdateCurrent(Current with { IsRunning = false, IsCancelling = false, Path = path, Status = "Error" }, terminal: true);
+            var failure = new ProgressUpdate { Finished = true, Errors = 1,
+                StatusMessage = $"Scan failed: {exception.Message}" };
+            UpdateCurrent(Current with { IsRunning = false, IsCancelling = false,
+                Path = path, Status = "Error", LatestProgress = failure }, terminal: true);
         }
         finally
         {

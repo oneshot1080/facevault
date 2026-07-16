@@ -22,6 +22,7 @@ namespace FaceVault.Views
         {
             Session.StateChanged += Session_StateChanged;
             Render(Session.Current);
+            _ = Session.RefreshProgressAsync();
         }
 
         private void ScanPage_Unloaded(object sender, RoutedEventArgs e)

@@ -2,7 +2,7 @@ import json
 from dataclasses import dataclass
 
 import numpy as np
-from facevault.db.models import Subcluster, StagingItem, SubclusterMember
+from facevault.db.models import Face, Subcluster, StagingItem, SubclusterMember
 from facevault.core.uow import UnitOfWork
 from facevault.core.threshold import compute_accept_threshold
 from facevault.core.exemplars import cosine_distance, update_exemplars
@@ -98,7 +98,11 @@ def assign_face_to_subclusters(
             }
             item = StagingItem(
                 item_type="uncertain_face",
-                payload_json=json.dumps(payload)
+                payload_json=json.dumps(payload),
+                photo_id=uow.session.get(Face, face_id).photo_id,
+                representative_face_id=face_id,
+                subcluster_id=best_subcluster.subcluster_id,
+                review_state="open",
             )
             uow.session.add(item)
             
@@ -190,12 +194,17 @@ def assign_face_to_subclusters(
         distance_to_nearest_exemplar=0.0,
         assignment_method="auto",
     ))
+    staged_face = uow.session.get(Face, face_id)
     uow.session.add(StagingItem(
         item_type="unidentified_group",
         payload_json=json.dumps({
             "subcluster_id": subcluster.subcluster_id,
             "face_id": face_id,
         }),
+        photo_id=staged_face.photo_id if staged_face is not None else None,
+        representative_face_id=face_id,
+        subcluster_id=subcluster.subcluster_id,
+        review_state="open",
     ))
     uow.event_log.add_log(
         event_type="unidentified_group_created",
