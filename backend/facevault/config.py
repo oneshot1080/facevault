@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 # ---------------------------------------------------------------------------
 
 DEFAULT_OUTPUT_DIR: str = str(Path.home() / "Downloads" / "TONG_HOP_ANH")
+DEFAULT_STAGING_PREVIEW_DIR: Path = Path.home() / ".facevault" / "staging-previews"
 
 THRESHOLD_PRESETS: dict[str, float] = {
     "strict": 0.65,
@@ -82,6 +83,10 @@ class Config:
     @property
     def output_dir(self) -> Path:
         return Path(self.get("output_dir") or DEFAULT_OUTPUT_DIR)
+
+    @property
+    def staging_preview_dir(self) -> Path:
+        return Path(self.get("staging_preview_dir") or DEFAULT_STAGING_PREVIEW_DIR)
 
     @property
     def threshold(self) -> float:

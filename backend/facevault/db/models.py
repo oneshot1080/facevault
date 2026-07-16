@@ -1,5 +1,5 @@
 from datetime import datetime
-from sqlalchemy import Column, Integer, String, Text, Float, DateTime, ForeignKey, BLOB
+from sqlalchemy import BLOB, Column, DateTime, Float, ForeignKey, Index, Integer, String, Text
 from sqlalchemy.orm import DeclarativeBase
 
 class Base(DeclarativeBase):
@@ -85,12 +85,34 @@ class SubclusterMember(Base):
 
 class StagingItem(Base):
     __tablename__ = 'staging_items'
+    __table_args__ = (Index('ix_staging_unresolved_review', 'resolution', 'review_state', 'created_at'),)
     staging_id = Column(Integer, primary_key=True)
     item_type = Column(Text)
     payload_json = Column(Text, nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow)
     resolved_at = Column(DateTime)
     resolution = Column(Text)
+    photo_id = Column(Integer, ForeignKey('photos.photo_id'), nullable=True)
+    representative_face_id = Column(Integer, ForeignKey('faces.face_id'), nullable=True)
+    subcluster_id = Column(Integer, ForeignKey('subclusters.subcluster_id'), nullable=True)
+    preview_path = Column(Text, nullable=True)
+    source_state = Column(Text, nullable=True)
+    tags_json = Column(Text, nullable=True)
+    review_state = Column(Text, nullable=True)
+
+class PhotoIdentityAssignment(Base):
+    __tablename__ = 'photo_identity_assignments'
+    __table_args__ = (
+        Index('ix_photo_identity_assignment_photo', 'photo_id'),
+        Index('ix_photo_identity_assignment_person', 'person_id'),
+    )
+    assignment_id = Column(Integer, primary_key=True)
+    photo_id = Column(Integer, ForeignKey('photos.photo_id'), nullable=False)
+    person_id = Column(Integer, ForeignKey('persons.person_id'), nullable=False)
+    evidence_type = Column(Text, nullable=False)
+    body_id = Column(Integer, ForeignKey('bodies.body_id'), nullable=True)
+    face_id = Column(Integer, ForeignKey('faces.face_id'), nullable=True)
+    assignment_method = Column(Text, nullable=False)
 
 class EventLog(Base):
     __tablename__ = 'event_log'
