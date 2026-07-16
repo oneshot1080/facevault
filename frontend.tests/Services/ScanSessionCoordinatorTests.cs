@@ -187,6 +187,21 @@ public class ScanSessionCoordinatorTests
     [Fact] public async Task TerminalSuccess_InvokesCompletionOnce() { var (grpc, updates) = CreateControlledGrpc(); var completed=0; var c=new ScanSessionCoordinator(grpc,()=>completed++); var run=c.StartAsync("x"); await updates.Writer.WriteAsync(new ProgressUpdate { Finished=true, Processed=1, Total=1, StatusMessage="Done"}); updates.Writer.TryComplete(); await run; completed.Should().Be(1); c.Current.Status.Should().Be("Completed"); c.Current.IsRunning.Should().BeFalse(); }
     [Fact] public async Task TerminalCancellation_DoesNotInvokeCompletion() { var (grpc, updates) = CreateControlledGrpc(); var completed=0; var c=new ScanSessionCoordinator(grpc,()=>completed++); var run=c.StartAsync("x"); await updates.Writer.WriteAsync(new ProgressUpdate { Finished=true, StatusMessage="Scan cancelled"}); updates.Writer.TryComplete(); await run; completed.Should().Be(0); c.Current.Status.Should().Be("Cancelled"); }
     [Fact] public async Task ExceptionPublishesError() { var grpc=Substitute.For<IGrpcService>(); grpc.IngestPhotosAsync(Arg.Any<List<string>>()).Returns(_ => Throwing()); var c=new ScanSessionCoordinator(grpc,()=>{}); await c.StartAsync("x"); c.Current.Status.Should().Be("Error"); c.Current.IsRunning.Should().BeFalse(); }
+
+    [Fact]
+    public async Task RefreshProgress_DoesNotOverwriteCompletedStreamSnapshot()
+    {
+        var (grpc, updates) = CreateControlledGrpc();
+        grpc.GetScanProgressAsync().Returns(new ScanProgressResponse { Total = 0, Processed = 0 });
+        var c = new ScanSessionCoordinator(grpc, () => { });
+        var run = c.StartAsync("x");
+        await updates.Writer.WriteAsync(new ProgressUpdate { Total = 4, Processed = 4, Finished = true, StatusMessage = "Done" });
+        updates.Writer.TryComplete();
+        await run;
+        await c.RefreshProgressAsync();
+        c.Current.Status.Should().Be("Completed");
+        c.Current.LatestProgress!.Processed.Should().Be(4);
+    }
     [Fact]
     public async Task CancelAsync_WhenStopRpcFails_KeepsStreamRunningAndSurfacesFailure()
     {
