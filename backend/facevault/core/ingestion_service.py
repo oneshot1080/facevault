@@ -414,14 +414,16 @@ class IngestionService:
                     assignments.append((face_record, assignment))
 
             StagingAllocationService(self.uow.session).allocate_photo(photo.photo_id)
-            if removal is not None and len(assignments) == 1:
-                replacement_face, replacement_assignment = assignments[0]
+            if removal is not None:
+                replacement_face = replacement_assignment = None
+                if len(assignments) == 1:
+                    replacement_face, replacement_assignment = assignments[0]
                 remap_staging_references(
                     self.uow.session,
                     removal,
                     photo.photo_id,
-                    replacement_face.face_id,
-                    replacement_assignment.subcluster_id,
+                    replacement_face.face_id if replacement_face else None,
+                    replacement_assignment.subcluster_id if replacement_assignment else None,
                 )
 
             rebuilt_ids |= rebuild_subclusters(self.uow.session, removal.affected_subcluster_ids) if removal else set()

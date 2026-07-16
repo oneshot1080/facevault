@@ -110,6 +110,17 @@ def remap_staging_references(
     and unrelated typed assignments remain intact; a case with no replacement
     stays open and is explicitly marked ``replacement_pending``.
     """
+    if replacement_photo_id is not None:
+        replacement_photo = session.get(Photo, replacement_photo_id)
+        replacement_face = session.get(Face, replacement_face_id) if replacement_face_id is not None else None
+        if replacement_photo is None or replacement_face is None or replacement_face.photo_id != replacement_photo_id:
+            replacement_photo_id = replacement_face_id = replacement_subcluster_id = None
+        elif replacement_subcluster_id is not None:
+            membership = session.query(SubclusterMember).filter_by(
+                subcluster_id=replacement_subcluster_id, face_id=replacement_face_id
+            ).first()
+            if membership is None:
+                replacement_photo_id = replacement_face_id = replacement_subcluster_id = None
     if not removal.staging_item_ids:
         return 0
     changed = 0

@@ -113,6 +113,8 @@ def test_remap_staging_references_reconnects_replacement_and_preserves_body_hint
     new_face.photo_id = new_photo.photo_id
     session.add(new_face)
     session.flush()
+    session.add(SubclusterMember(subcluster_id=new_sub.subcluster_id, face_id=new_face.face_id))
+    session.flush()
     assert remap_staging_references(session, removal, new_photo.photo_id, new_face.face_id, new_sub.subcluster_id) == 1
     session.commit()
     stored = session.get(StagingItem, item.staging_id)
@@ -121,6 +123,41 @@ def test_remap_staging_references_reconnects_replacement_and_preserves_body_hint
     assert stored.subcluster_id == new_sub.subcluster_id
     assert "body_hint" in json.loads(stored.tags_json)
     assert "replacement_pending" not in json.loads(stored.tags_json)
+    session.close(); engine.dispose()
+
+
+def test_remap_rejects_face_from_other_photo_and_marks_pending():
+    engine, factory = session_factory(); session = factory()
+    old = Photo(file_path="old.jpg", file_hash="old"); other = Photo(file_path="other.jpg", file_hash="other")
+    session.add_all([old, other]); session.flush()
+    old_face = Face(photo_id=old.photo_id); wrong_face = Face(photo_id=other.photo_id)
+    session.add_all([old_face, wrong_face]); session.flush()
+    item = StagingItem(item_type="uncertain_face", photo_id=old.photo_id,
+                       representative_face_id=old_face.face_id,
+                       payload_json=json.dumps({"face_id": old_face.face_id}))
+    session.add(item); session.commit()
+    removal = remove_existing_photo(session, "old.jpg", "old")
+    replacement = Photo(file_path="replacement.jpg", file_hash="replacement")
+    session.add(replacement); session.flush()
+    remap_staging_references(session, removal, replacement.photo_id, wrong_face.face_id, None)
+    session.commit()
+    stored = session.get(StagingItem, item.staging_id)
+    assert stored.photo_id is None
+    assert "replacement_pending" in json.loads(stored.tags_json)
+    session.close(); engine.dispose()
+
+
+def test_remap_without_replacement_marks_pending():
+    engine, factory = session_factory(); session = factory()
+    photo = Photo(file_path="old.jpg", file_hash="old"); session.add(photo); session.flush()
+    face = Face(photo_id=photo.photo_id); session.add(face); session.flush()
+    item = StagingItem(item_type="uncertain_face", photo_id=photo.photo_id,
+                       representative_face_id=face.face_id,
+                       payload_json=json.dumps({"face_id": face.face_id}))
+    session.add(item); session.commit()
+    removal = remove_existing_photo(session, "old.jpg", "old")
+    remap_staging_references(session, removal)
+    assert "replacement_pending" in json.loads(session.get(StagingItem, item.staging_id).tags_json)
     session.close(); engine.dispose()
 
 
