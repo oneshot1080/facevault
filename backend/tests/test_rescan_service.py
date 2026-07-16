@@ -56,9 +56,13 @@ def test_remove_existing_photo_deletes_only_target_graph():
 def test_rebuild_subcluster_caps_exemplars_and_marks_empty_inactive():
     engine, factory = session_factory()
     session = factory()
-    sub = Subcluster(status="active", exemplar_face_ids="[]")
+    person = Person(display_name="Threshold", status="active", custom_threshold=0.17)
+    session.add(person)
+    session.flush()
+    sub = Subcluster(person_id=person.person_id, status="active", exemplar_face_ids="[]")
     session.add(sub)
     session.flush()
+    person.primary_subcluster_id = sub.subcluster_id
     for index in range(10):
         vector = np.array([1.0, float(index)], dtype=np.float32)
         embedding = Embedding(vector=vector.tobytes(), dim=2)
@@ -77,6 +81,9 @@ def test_rebuild_subcluster_caps_exemplars_and_marks_empty_inactive():
     assert len(json.loads(refreshed.exemplar_face_ids)) == 8
     assert refreshed.status == "active"
     assert refreshed.intra_mean >= 0
+    owner = session.get(Person, person.person_id)
+    assert owner.custom_threshold == 0.17
+    assert owner.dynamic_threshold == max(0.20, min(0.42, refreshed.intra_mean - 1.5 * refreshed.intra_std))
 
     session.query(SubclusterMember).delete()
     rebuild_subclusters(session, {sub.subcluster_id})
@@ -84,5 +91,25 @@ def test_rebuild_subcluster_caps_exemplars_and_marks_empty_inactive():
     assert refreshed.status == "inactive"
     assert refreshed.member_count == 0
     assert json.loads(refreshed.exemplar_face_ids) == []
+    session.close()
+    engine.dispose()
+
+
+def test_invalid_embedding_membership_keeps_cluster_active_and_count():
+    engine, factory = session_factory()
+    session = factory()
+    sub = Subcluster(status="active", exemplar_face_ids="[]")
+    session.add(sub)
+    session.flush()
+    face = Face(embedding_id=None)
+    session.add(face)
+    session.flush()
+    session.add(SubclusterMember(subcluster_id=sub.subcluster_id, face_id=face.face_id))
+    session.commit()
+
+    rebuild_subclusters(session, {sub.subcluster_id})
+    assert sub.member_count == 1
+    assert sub.status == "active"
+    assert json.loads(sub.exemplar_face_ids) == []
     session.close()
     engine.dispose()

@@ -9,7 +9,8 @@ import numpy as np
 from sqlalchemy.orm import Session
 
 from facevault.core.exemplars import cosine_distance
-from facevault.db.models import Body, Embedding, Face, Photo, StagingItem, Subcluster, SubclusterMember
+from facevault.core.threshold import compute_accept_threshold
+from facevault.db.models import Body, Embedding, Face, Person, Photo, StagingItem, Subcluster, SubclusterMember
 
 
 @dataclass(frozen=True)
@@ -93,20 +94,22 @@ def rebuild_subclusters(session: Session, subcluster_ids: set[int]) -> set[int]:
         exemplar_rows = rows[:8]
         subcluster.exemplar_face_ids = json.dumps([face_id for face_id, _ in exemplar_rows])
         if not rows:
-            subcluster.member_count = 0
             subcluster.exemplar_face_ids = "[]"
             subcluster.centroid_vector = None
             subcluster.intra_mean = 0.0
             subcluster.intra_std = 0.0
-            subcluster.status = "inactive"
-            rebuilt.add(subcluster_id)
-            continue
-        vectors = [vector for _, vector in exemplar_rows]
-        centroid = np.mean(np.stack(vectors), axis=0).astype(np.float32)
-        subcluster.centroid_vector = centroid.tobytes()
-        distances = [cosine_distance(a, b) for a, b in combinations(vectors, 2)]
-        subcluster.intra_mean = float(np.mean(distances)) if distances else 0.0
-        subcluster.intra_std = float(np.std(distances)) if distances else 0.0
-        subcluster.status = "active"
+        else:
+            vectors = [vector for _, vector in exemplar_rows]
+            centroid = np.mean(np.stack(vectors), axis=0).astype(np.float32)
+            subcluster.centroid_vector = centroid.tobytes()
+            distances = [cosine_distance(a, b) for a, b in combinations(vectors, 2)]
+            subcluster.intra_mean = float(np.mean(distances)) if distances else 0.0
+            subcluster.intra_std = float(np.std(distances)) if distances else 0.0
+        subcluster.status = "inactive" if subcluster.member_count == 0 else "active"
+        person = session.get(Person, subcluster.person_id) if subcluster.person_id else None
+        if person is not None:
+            person.dynamic_threshold = compute_accept_threshold(
+                subcluster.member_count, subcluster.intra_mean or 0.0, subcluster.intra_std or 0.0
+            )
         rebuilt.add(subcluster_id)
     return rebuilt
