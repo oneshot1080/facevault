@@ -109,3 +109,41 @@ def test_allocate_group_copies_canonical_photo_when_pending_group_is_resolved(tm
     assert session.get(Photo, photo.photo_id).file_path == str(tmp_path / "organized" / "Nhung" / "incoming.jpg")
     session.close()
     engine.dispose()
+
+
+def test_allocate_group_keeps_existing_canonical_path_when_later_person_has_lower_id(tmp_path):
+    from facevault.core.staging_allocation_service import StagingAllocationService
+
+    factory, engine = _session_factory()
+    session = factory()
+    source = tmp_path / "incoming.jpg"
+    source.write_bytes(b"image")
+    ha = Person(display_name="Ha", status="active")
+    nhung = Person(display_name="Nhung", status="active")
+    photo = Photo(file_path=str(source), file_hash="hash-reverse", status="active")
+    session.add_all([ha, nhung, photo])
+    session.flush()
+    _confirmed_face(session, photo, nhung)
+    pending_group = Subcluster(person_id=None, member_count=1, status="unidentified")
+    session.add(pending_group)
+    session.flush()
+    pending_face = Face(photo_id=photo.photo_id)
+    session.add(pending_face)
+    session.flush()
+    session.add(SubclusterMember(subcluster_id=pending_group.subcluster_id, face_id=pending_face.face_id))
+    session.commit()
+
+    planner = StagingAllocationService(session, tmp_path / "organized")
+    planner.allocate_photo(photo.photo_id)
+    canonical = tmp_path / "organized" / "Nhung" / "incoming.jpg"
+    pending_group.person_id = ha.person_id
+    pending_group.status = "active"
+    session.flush()
+
+    planner.allocate_group(pending_group.subcluster_id, ha.person_id)
+
+    assert canonical.is_file()
+    assert (tmp_path / "organized" / "Ha" / "incoming.jpg").is_file()
+    assert session.get(Photo, photo.photo_id).file_path == str(canonical)
+    session.close()
+    engine.dispose()

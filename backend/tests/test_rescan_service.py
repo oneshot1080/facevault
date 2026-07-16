@@ -55,6 +55,38 @@ def test_remove_existing_photo_deletes_only_target_graph():
     engine.dispose()
 
 
+def test_remove_existing_photo_preserves_typed_unresolved_link_without_payload_ids():
+    engine, factory = session_factory()
+    session = factory()
+    photo = Photo(file_path="typed.jpg", file_hash="typed")
+    embedding = Embedding(vector=np.array([1, 0], dtype=np.float32).tobytes(), dim=2)
+    session.add_all([photo, embedding])
+    session.flush()
+    face = Face(photo_id=photo.photo_id, embedding_id=embedding.embedding_id)
+    subcluster = Subcluster(status="unidentified", exemplar_face_ids="[]")
+    session.add_all([face, subcluster])
+    session.flush()
+    session.add(SubclusterMember(subcluster_id=subcluster.subcluster_id, face_id=face.face_id))
+    item = StagingItem(
+        item_type="unidentified_group", payload_json=json.dumps({"note": "typed links only"}),
+        photo_id=photo.photo_id, representative_face_id=face.face_id, subcluster_id=subcluster.subcluster_id,
+    )
+    session.add(item)
+    session.commit()
+
+    remove_existing_photo(session, "typed.jpg", "typed")
+    session.commit()
+
+    preserved = session.get(StagingItem, item.staging_id)
+    assert preserved is not None
+    assert "scan_result_changed" in json.loads(preserved.tags_json)
+    assert preserved.photo_id is None
+    assert preserved.representative_face_id is None
+    assert preserved.subcluster_id is None
+    session.close()
+    engine.dispose()
+
+
 def test_remove_existing_photo_prefers_path_over_hash_fallback():
     engine, factory = session_factory()
     session = factory()

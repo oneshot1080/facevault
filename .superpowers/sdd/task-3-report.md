@@ -24,3 +24,9 @@ Pre-edit GitNexus upstream impact was LOW for `assign_face_to_subclusters`, `Ing
 ## Limitation handed to Task 4
 
 The rescan foundation retains an unresolved item with `scan_result_changed` when it cannot safely remap old face/subcluster evidence to the replacement scan. It does not implement the later resolver/bulk/dismiss routing or an automatic remap; those ownership points are in `grpc_server.py` and were explicitly deferred to Task 4.
+
+## Review follow-up
+
+- RED: reverse-ID canonical allocation and typed-link-only rescan regressions both failed: the photo path was moved from Nhung to Ha, and the typed-only unresolved case received no preservation tag.
+- GREEN: `backend/tests/test_staging_allocation_service.py` plus `backend/tests/test_rescan_service.py` passed with `8 passed in 0.54s` under `gpu_env`.
+- The planner now preserves an existing managed `Photo.file_path` as canonical and creates copies only for other identities. Rescan preservation now recognizes payload and typed references, then clears all dangling typed links.

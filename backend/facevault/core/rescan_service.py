@@ -60,7 +60,12 @@ def remove_existing_photo(session: Session, file_path: str, file_hash: str) -> R
     subcluster_ids = {member.subcluster_id for member in memberships}
 
     for item in session.query(StagingItem).filter(StagingItem.resolved_at.is_(None)).all():
-        if _payload_references(item.payload_json, face_ids, subcluster_ids):
+        typed_reference = (
+            item.photo_id == photo_id
+            or item.representative_face_id in face_ids
+            or item.subcluster_id in subcluster_ids
+        )
+        if typed_reference or _payload_references(item.payload_json, face_ids, subcluster_ids):
             # A force rescan must not erase a pending user decision.  The
             # replacement scan may later remap it; until then keep the case
             # open and make the changed evidence explicit.
@@ -70,6 +75,7 @@ def remove_existing_photo(session: Session, file_path: str, file_hash: str) -> R
             except (TypeError, ValueError, json.JSONDecodeError):
                 tags = []
             item.tags_json = json.dumps(sorted(set([*tags, "scan_result_changed"])))
+            item.photo_id = None
             item.representative_face_id = None
             item.subcluster_id = None
     if subcluster_ids:

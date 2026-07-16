@@ -188,12 +188,26 @@ class FileOrganizer:
             if recognized_people
             else [self.output_dir / "Unknown"]
         )
-        move_result = self.move_ingested_photo(session, photo, destinations[0], batch_id=batch_id)
+        source = Path(photo.file_path)
+        try:
+            managed_primary = source.is_file() and source.resolve().is_relative_to(self.output_dir.resolve())
+        except OSError:
+            managed_primary = False
+        move_result = (
+            MoveResult(True, source, source)
+            if managed_primary
+            else self.move_ingested_photo(session, photo, destinations[0], batch_id=batch_id)
+        )
         if not move_result.moved or move_result.destination is None:
             return OrganizationResult(None, (), not recognized_people, staged_faces, move_result.error)
 
         copied_destinations: list[Path] = []
-        for person, destination_dir in zip(recognized_people[1:], destinations[1:]):
+        copy_targets = zip(recognized_people, destinations)
+        if not managed_primary:
+            copy_targets = zip(recognized_people[1:], destinations[1:])
+        for person, destination_dir in copy_targets:
+            if destination_dir.resolve() == move_result.destination.parent.resolve():
+                continue
             copied_path = self._copy_file(move_result.destination, destination_dir)
             if copied_path is None:
                 return OrganizationResult(
@@ -229,7 +243,7 @@ class FileOrganizer:
                 "file_path": str(move_result.destination),
                 "person_id": primary_person.person_id if primary_person else None,
                 "person_name": primary_person.display_name if primary_person else "Unknown",
-                "action": "moved",
+                "action": "preserved" if managed_primary else "moved",
                 "staged_faces": staged_faces,
             }),
             trigger_reason=json.dumps({"reason": "scan_organization"}),
