@@ -179,16 +179,22 @@ namespace FaceVault.Views
             _items.Clear();
             _page = 0;
             _persons = (await _grpcService.GetPersonsAsync()).Items.ToList();
-            var tag = SystemTagFilter.SelectedItem?.ToString();
-            var tags = string.IsNullOrWhiteSpace(tag) ? Array.Empty<string>() : new[] { tag };
+            var tags = SystemTagFilter.SelectedItems.Cast<object>().Select(item => item.ToString() ?? "").Where(tag => tag.Length > 0).ToArray();
             await foreach (var item in _grpcService.GetStagingItemsAsync("all", tags, TagModeToggle.IsOn ? "any" : "all", SourceStateFilter.SelectedItem?.ToString() ?? "", _page * 50)) _items.Add(new StagingCard(item));
         }
         private async void LoadMoreButton_Click(object sender, RoutedEventArgs e)
         {
             _page++;
-            var tag = SystemTagFilter.SelectedItem?.ToString();
-            var tags = string.IsNullOrWhiteSpace(tag) ? Array.Empty<string>() : new[] { tag };
+            var tags = SystemTagFilter.SelectedItems.Cast<object>().Select(item => item.ToString() ?? "").Where(tag => tag.Length > 0).ToArray();
             await foreach (var item in _grpcService.GetStagingItemsAsync("all", tags, TagModeToggle.IsOn ? "any" : "all", SourceStateFilter.SelectedItem?.ToString() ?? "", _page * 50)) _items.Add(new StagingCard(item));
+        }
+        private async void TagFilterChanged(object sender, Microsoft.UI.Xaml.Controls.SelectionChangedEventArgs args)
+        {
+            if (IsLoaded) await LoadItemsAsync();
+        }
+        private async void ToggleFilterChanged(object sender, RoutedEventArgs args)
+        {
+            if (IsLoaded) await LoadItemsAsync();
         }
         private async void ActionButton_Click(object sender, RoutedEventArgs e)
         {

@@ -18,9 +18,9 @@
             <TextBlock Text="Review each suggestion with its image, reason, and safe next action." Foreground="{ThemeResource TextSecondaryBrush}" />
             <TextBlock Text="System tags and source state" Foreground="{ThemeResource TextSecondaryBrush}" />
             <StackPanel Orientation="Horizontal" Spacing="8">
-                <ComboBox x:Name="SourceStateFilter" PlaceholderText="Source state" Width="180" />
-                <ComboBox x:Name="SystemTagFilter" PlaceholderText="System tag" Width="180" />
-                <ToggleSwitch x:Name="TagModeToggle" Header="Match any tag" OffContent="AND" OnContent="OR" />
+                <ListView x:Name="SystemTagFilter" Width="220" Height="72" SelectionMode="Multiple" SelectionChanged="TagFilterChanged" />
+                <ToggleSwitch x:Name="TagModeToggle" Header="Match any tag" OffContent="AND" OnContent="OR" Toggled="ToggleFilterChanged" />
+                <ComboBox x:Name="SourceStateFilter" PlaceholderText="Source state" Width="180" SelectionChanged="TagFilterChanged" />
                 <Button Content="Load more" Click="LoadMoreButton_Click" />
             </StackPanel>
         </StackPanel>
