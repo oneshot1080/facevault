@@ -31,7 +31,7 @@ class BackendInstanceLock:
 
             api = WindowsMutexApi()
 
-        handle = api.CreateMutex(None, False, name)
+        handle = api.CreateMutex(None, True, name)
         already_exists = api.GetLastError() == api.ERROR_ALREADY_EXISTS
         return cls(acquired=not already_exists, _api=api, _handle=handle)
 

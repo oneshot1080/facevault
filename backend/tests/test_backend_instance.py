@@ -6,10 +6,12 @@ class FakeApi:
 
     def __init__(self):
         self.last_error = 0
+        self.initial_owners = []
         self.released = []
         self.closed = []
 
-    def CreateMutex(self, _security, _initial_owner, _name):
+    def CreateMutex(self, _security, initial_owner, _name):
+        self.initial_owners.append(initial_owner)
         return "mutex-handle"
 
     def GetLastError(self):
@@ -28,6 +30,7 @@ def test_first_mutex_acquisition_owns_and_releases_handle():
     lock = BackendInstanceLock.acquire(api=api)
 
     assert lock.acquired is True
+    assert api.initial_owners == [True]
     lock.close()
     assert api.released == ["mutex-handle"]
     assert api.closed == ["mutex-handle"]
