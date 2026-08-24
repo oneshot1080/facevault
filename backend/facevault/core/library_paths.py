@@ -38,7 +38,30 @@ def is_forbidden_path(path: str | PathLike[str], output_dir: str | PathLike[str]
     """Whether *path* is inside the hard DoNot_Scan boundary."""
     forbidden = Path(os.path.abspath(output_dir)) / "DoNot_Scan"
     candidate = Path(os.path.abspath(path))
-    return candidate.is_relative_to(forbidden) or candidate.resolve(strict=False).is_relative_to(forbidden)
+    if candidate.is_relative_to(forbidden):
+        return True
+    current = Path(candidate.anchor)
+    seen = set()
+    for part in candidate.parts[1:]:
+        current /= part
+        while True:
+            try:
+                target = current.readlink()
+            except OSError:
+                break
+            key = os.path.normcase(os.path.abspath(current))
+            if key in seen:
+                return True
+            seen.add(key)
+            target_text = os.fspath(target)
+            if target_text.startswith("\\\\?\\UNC\\"):
+                target = Path("\\\\" + target_text[8:])
+            elif target_text.startswith("\\\\?\\"):
+                target = Path(target_text[4:])
+            current = Path(os.path.abspath(target if target.is_absolute() else current.parent / target))
+            if current.is_relative_to(forbidden):
+                return True
+    return False
 
 
 def managed_scan_exclusions(session: Session, output_dir: str | PathLike[str]) -> set[Path]:

@@ -34,6 +34,10 @@ def backfill_photo_locations(session: Session, output_dir: Path) -> LocationMigr
             return
         key = _path_key(path)
         previous = directories.get(key)
+        if previous is not None:
+            ambiguous = True
+            if previous[1] is not None and (person_id is None or previous[1] <= person_id):
+                path, person_id, category = previous[:3]
         directories[key] = (path, person_id, category, ambiguous or bool(previous and previous[3]))
 
     for person in people:
@@ -95,7 +99,7 @@ def backfill_photo_locations(session: Session, output_dir: Path) -> LocationMigr
         except OSError:
             continue
         for path in immediate:
-            if not path.is_file() or is_forbidden_path(path, output_dir):
+            if is_forbidden_path(path, output_dir) or not path.is_file():
                 continue
             key = _path_key(path)
             if key in blocked:
@@ -112,24 +116,36 @@ def backfill_photo_locations(session: Session, output_dir: Path) -> LocationMigr
                 _data_error(session, photo.photo_id, "ambiguous_person_directory", path=str(path))
 
     existing_by_path = {_path_key(row.path): row for row in session.query(PhotoLocation)}
-    existing_people = {(row.photo_id, row.person_id) for row in existing_by_path.values() if row.person_id is not None}
+    existing_people = {
+        (row.photo_id, row.person_id): row
+        for row in existing_by_path.values()
+        if row.person_id is not None
+    }
     for photo in photos:
-        entries = list(candidates[photo.photo_id].items())
+        entries = []
+        for key, candidate in candidates[photo.photo_id].items():
+            path, person_id, _category = candidate
+            existing = existing_by_path.get(key)
+            if existing is not None and existing.photo_id != photo.photo_id:
+                counts["conflicts"] += 1
+                _data_error(session, photo.photo_id, "path_conflict", path=str(path))
+                continue
+            person_row = existing_people.get((photo.photo_id, person_id)) if person_id is not None else None
+            if person_row is not None and _path_key(person_row.path) != key:
+                counts["skipped"] += 1
+                continue
+            entries.append((key, candidate))
         if not entries:
             continue
         entries.sort(key=lambda item: _priority(item, original_keys.get(photo.photo_id)))
         canonical_key, canonical = entries[0]
         photo.file_path = str(canonical[0])
+        for row in existing_by_path.values():
+            if row.photo_id == photo.photo_id:
+                row.role = "canonical" if _path_key(row.path) == canonical_key else "person_copy"
         for key, (path, person_id, _category) in entries:
             existing = existing_by_path.get(key)
             if existing is not None:
-                if existing.photo_id != photo.photo_id:
-                    counts["conflicts"] += 1
-                    _data_error(session, photo.photo_id, "path_conflict", path=str(path))
-                else:
-                    counts["skipped"] += 1
-                continue
-            if person_id is not None and (photo.photo_id, person_id) in existing_people:
                 counts["skipped"] += 1
                 continue
             row = PhotoLocation(
@@ -142,7 +158,7 @@ def backfill_photo_locations(session: Session, output_dir: Path) -> LocationMigr
             session.add(row)
             existing_by_path[key] = row
             if person_id is not None:
-                existing_people.add((photo.photo_id, person_id))
+                existing_people[(photo.photo_id, person_id)] = row
             counts["created"] += 1
     session.flush()
     return LocationMigrationSummary(**counts)

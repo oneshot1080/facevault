@@ -114,6 +114,37 @@ def test_backfill_never_operates_beneath_do_not_scan(session, tmp_path, monkeypa
     assert session.query(PhotoLocation).count() == 0
 
 
+def test_backfill_rejects_file_symlink_before_following_it(session, tmp_path, monkeypatch):
+    output = tmp_path / "library"
+    secret = output / "DoNot_Scan" / "secret.jpg"
+    link = output / "Alice" / "link.jpg"
+    write_bytes(secret, b"secret")
+    link.parent.mkdir(parents=True)
+    try:
+        link.symlink_to(secret)
+    except OSError:
+        pytest.skip("file symlinks are unavailable")
+    add_people(session, "Alice")
+    add_photo(session, output / "missing.jpg", hashlib.sha256(b"secret").hexdigest())
+    original_is_file = Path.is_file
+    original_stat = Path.stat
+
+    def checked_is_file(path):
+        if path == link:
+            pytest.fail("is_file followed a symlink into DoNot_Scan")
+        return original_is_file(path)
+
+    def checked_stat(path, *args, **kwargs):
+        if path == secret:
+            pytest.fail("stat followed a symlink into DoNot_Scan")
+        return original_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "is_file", checked_is_file)
+    monkeypatch.setattr(Path, "stat", checked_stat)
+
+    assert backfill_photo_locations(session, output).created == 0
+
+
 def test_backfill_is_bounded_deterministic_and_idempotent(session, tmp_path):
     output = tmp_path / "library"
     higher = Person(person_id=20, display_name="Higher", status="active")
@@ -155,6 +186,63 @@ def test_backfill_records_hash_conflicts_and_ambiguous_legacy_folders(session, t
     assert summary.conflicts == 1
     assert cases == {"ambiguous_person_directory", "hash_conflict"}
     assert session.query(PhotoLocation).count() == 0
+
+
+def test_backfill_directory_collision_keeps_lowest_person_id(session, tmp_path):
+    output = tmp_path / "library"
+    person_one = Person(person_id=1, display_name="Person_7", status="active")
+    person_seven = Person(person_id=7, display_name="Seven", status="active")
+    session.add_all([person_one, person_seven])
+    candidate = output / "Person_7" / "a.jpg"
+    write_bytes(candidate, b"collision")
+    photo = add_photo(session, output / "missing.jpg", sha256_file(candidate))
+
+    backfill_photo_locations(session, output)
+
+    location = session.query(PhotoLocation).filter_by(photo_id=photo.photo_id).one()
+    events = session.query(EventLog).filter_by(event_type="data_error", target_id=photo.photo_id).all()
+    assert location.person_id == person_one.person_id
+    assert {json.loads(event.trigger_reason)["case"] for event in events} >= {
+        "missing",
+        "ambiguous_person_directory",
+    }
+
+
+def test_backfill_filters_path_conflicts_before_canonical_and_reconciles_role(session, tmp_path):
+    output = tmp_path / "library"
+    conflict = output / "Alice" / "a.jpg"
+    available = output / "Unknown" / "a.jpg"
+    other_path = tmp_path / "other.jpg"
+    write_bytes(conflict, b"target")
+    write_bytes(available, b"target")
+    write_bytes(other_path, b"other")
+    alice = add_people(session, "Alice")[0]
+    target = add_photo(session, output / "missing.jpg", sha256_file(available))
+    other = add_photo(session, other_path, sha256_file(other_path))
+    session.add_all([
+        PhotoLocation(
+            photo_id=other.photo_id,
+            path=str(conflict),
+            role="canonical",
+            person_id=alice.person_id,
+            content_hash=other.file_hash,
+        ),
+        PhotoLocation(
+            photo_id=target.photo_id,
+            path=str(available),
+            role="person_copy",
+            content_hash=target.file_hash,
+        ),
+    ])
+    session.flush()
+
+    summary = backfill_photo_locations(session, output)
+
+    available_row = session.query(PhotoLocation).filter_by(path=str(available)).one()
+    assert Path(target.file_path) == available
+    assert available_row.role == "canonical"
+    assert summary.conflicts == 1
+    assert session.query(PhotoLocation).filter_by(path=str(conflict), photo_id=other.photo_id).count() == 1
 
 
 def test_startup_backfills_after_schema_migration_before_staging_normalization(tmp_path, monkeypatch):

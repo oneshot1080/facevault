@@ -182,7 +182,7 @@ def find_managed_hash(output_dir: Path, preview_dir: Path, file_hash: str) -> Pa
         root = Path(root)
         directories[:] = sorted(
             name for name in directories
-            if name.casefold() != "donot_scan" and not is_forbidden_path(root / name, output_dir)
+            if not is_forbidden_path(root / name, output_dir)
         )
         for name in sorted(files):
             candidate = root / name

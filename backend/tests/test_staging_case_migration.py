@@ -117,6 +117,18 @@ def test_find_managed_hash_never_operates_beneath_do_not_scan(tmp_path, monkeypa
     assert find_managed_hash(output, tmp_path / "previews", hashlib.sha256(b"secret").hexdigest()) is None
 
 
+def test_find_managed_hash_keeps_nested_directory_named_do_not_scan(tmp_path):
+    candidate = tmp_path / "library" / "Archive" / "DoNot_Scan" / "photo.jpg"
+    candidate.parent.mkdir(parents=True)
+    candidate.write_bytes(b"allowed nested candidate")
+
+    assert find_managed_hash(
+        tmp_path / "library",
+        tmp_path / "previews",
+        hashlib.sha256(candidate.read_bytes()).hexdigest(),
+    ) == candidate
+
+
 def test_startup_normalizes_unresolved_legacy_staging_items(tmp_path):
     db_path = tmp_path / "facevault.sqlite"
     output_dir = tmp_path / "managed-output"
