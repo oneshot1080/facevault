@@ -79,6 +79,8 @@ def init_db(db_path: Path | None = None) -> None:
             config.output_dir / ".facevault-allocation-journal.json",
             committed_operation_ids,
         )
+        from facevault.core.location_migration import backfill_photo_locations
+        backfill_photo_locations(normalization_session, config.output_dir)
         normalize_unresolved_staging_cases(
             normalization_session,
             config.output_dir,

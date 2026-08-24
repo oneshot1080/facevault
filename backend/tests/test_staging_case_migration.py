@@ -1,5 +1,7 @@
 import hashlib
 import json
+import os
+from pathlib import Path
 
 import pytest
 from sqlalchemy import create_engine
@@ -8,6 +10,7 @@ from sqlalchemy.orm import sessionmaker
 from facevault.db.database import get_session, init_db
 from facevault.db.models import AppConfig, Base, Face, Photo, PhotoIdentityAssignment, StagingItem, Subcluster
 from facevault.core.staging_case_migration import normalize_unresolved_staging_cases
+from facevault.core.staging_media_service import find_managed_hash
 
 
 @pytest.fixture
@@ -77,6 +80,41 @@ def test_normalize_maps_candidate_subcluster_id_for_uncertain_face(session, tmp_
     normalize_unresolved_staging_cases(session, tmp_path, tmp_path / "previews")
 
     assert item.subcluster_id == subcluster.subcluster_id
+
+
+def test_find_managed_hash_never_operates_beneath_do_not_scan(tmp_path, monkeypatch):
+    output = tmp_path / "library"
+    forbidden = output / "DoNot_Scan"
+    secret = forbidden / "nested" / "secret.jpg"
+    secret.parent.mkdir(parents=True)
+    secret.write_bytes(b"secret")
+    forbidden_text = os.path.normcase(os.path.abspath(forbidden))
+
+    def check(path, operation):
+        if isinstance(path, (str, os.PathLike)):
+            candidate = os.path.normcase(os.path.abspath(path))
+            if candidate == forbidden_text or candidate.startswith(forbidden_text + os.sep):
+                pytest.fail(f"{operation} touched DoNot_Scan: {candidate}")
+
+    original_scandir, original_stat, original_open = os.scandir, Path.stat, Path.open
+
+    def checked_scandir(path):
+        check(path, "scandir")
+        return original_scandir(path)
+
+    def checked_stat(path, *args, **kwargs):
+        check(path, "stat")
+        return original_stat(path, *args, **kwargs)
+
+    def checked_open(path, *args, **kwargs):
+        check(path, "open")
+        return original_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "scandir", checked_scandir)
+    monkeypatch.setattr(Path, "stat", checked_stat)
+    monkeypatch.setattr(Path, "open", checked_open)
+
+    assert find_managed_hash(output, tmp_path / "previews", hashlib.sha256(b"secret").hexdigest()) is None
 
 
 def test_startup_normalizes_unresolved_legacy_staging_items(tmp_path):

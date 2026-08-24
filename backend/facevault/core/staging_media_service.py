@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import hashlib
+import os
 import json
 from pathlib import Path
 
@@ -11,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from facevault.config import Config
 from facevault.core.event_log_repo import EventLogRepository
+from facevault.core.library_paths import is_forbidden_path
 from facevault.db.models import Face, Photo, StagingItem
 
 
@@ -176,15 +178,23 @@ def find_managed_hash(output_dir: Path, preview_dir: Path, file_hash: str) -> Pa
     preview_dir = Path(preview_dir).resolve()
     if not output_dir.is_dir():
         return None
-    for candidate in sorted(path for path in output_dir.rglob("*") if path.is_file()):
-        try:
-            resolved = candidate.resolve()
-            if not resolved.is_relative_to(output_dir) or resolved.is_relative_to(preview_dir):
+    for root, directories, files in os.walk(output_dir):
+        root = Path(root)
+        directories[:] = sorted(
+            name for name in directories
+            if name.casefold() != "donot_scan" and not is_forbidden_path(root / name, output_dir)
+        )
+        for name in sorted(files):
+            candidate = root / name
+            try:
+                resolved = candidate.resolve()
+                if (is_forbidden_path(resolved, output_dir) or not resolved.is_relative_to(output_dir)
+                        or resolved.is_relative_to(preview_dir)):
+                    continue
+                if _sha256(resolved) == file_hash:
+                    return resolved
+            except OSError:
                 continue
-            if _sha256(resolved) == file_hash:
-                return resolved
-        except OSError:
-            continue
     return None
 
 
