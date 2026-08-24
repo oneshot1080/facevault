@@ -11,6 +11,7 @@ from typing import Optional
 
 from sqlalchemy.orm import Session
 
+from facevault.core.library_paths import validate_person_directory_name
 from facevault.db.models import EventLog, Face, Person, Photo, Subcluster, SubclusterMember
 try:  # Legacy undo support; current schema has no OperationHistory table.
     from facevault.db.models import OperationHistory
@@ -297,7 +298,7 @@ class FileOrganizer:
             return None
 
     def _person_directory(self, person: Person) -> Path:
-        directory = self.output_dir / person.display_name
+        directory = self.output_dir / validate_person_directory_name(person.display_name)
         self._ensure_person_marker(directory, person.person_id)
         return directory
 

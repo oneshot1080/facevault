@@ -105,3 +105,18 @@ def test_person_directory_uses_display_name_without_person_id_directory(tmp_path
     assert directory == tmp_path / "Alice"
     assert directory.is_dir()
     assert not (tmp_path / "Person_42").exists()
+
+
+@pytest.mark.parametrize(("name", "message"), [
+    ("DoNot_Scan", "reserved"),
+    ("..\\outside", "invalid"),
+])
+def test_person_directory_rejects_invalid_persisted_name_before_writing(tmp_path, name, message):
+    organizer = FileOrganizer(tmp_path)
+    person = Person(person_id=42, display_name=name, status="active")
+
+    with pytest.raises(ValueError, match=message):
+        organizer._person_directory(person)
+
+    assert not any(tmp_path.iterdir())
+    assert not (tmp_path.parent / "outside").exists()

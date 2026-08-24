@@ -1,6 +1,7 @@
 """Shared policy for managed library paths."""
 from __future__ import annotations
 
+import os
 import re
 from os import PathLike
 from pathlib import Path
@@ -35,9 +36,11 @@ def validate_person_directory_name(name: str | None, existing_names=()) -> str:
 
 def is_forbidden_path(path: str | PathLike[str], output_dir: str | PathLike[str]) -> bool:
     """Whether *path* is inside the hard DoNot_Scan boundary."""
-    forbidden = normalized_path(output_dir) / "DoNot_Scan"
-    candidate = normalized_path(path)
-    return candidate == forbidden or candidate.is_relative_to(forbidden)
+    forbidden = Path(os.path.abspath(output_dir)) / "DoNot_Scan"
+    candidate = Path(os.path.abspath(path))
+    return candidate.is_relative_to(forbidden) or candidate.resolve(strict=False).is_relative_to(
+        forbidden.resolve(strict=False)
+    )
 
 
 def managed_scan_exclusions(session: Session, output_dir: str | PathLike[str]) -> set[Path]:

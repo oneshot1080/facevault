@@ -16,6 +16,20 @@ def test_do_not_scan_is_forbidden_at_every_depth(tmp_path):
     assert not is_forbidden_path(output / "Nhung" / "a.jpg", output)
 
 
+def test_do_not_scan_symlink_boundary_remains_forbidden(tmp_path):
+    output = tmp_path / "library"
+    output.mkdir()
+    redirected = tmp_path / "redirected"
+    redirected.mkdir()
+    boundary = output / "DoNot_Scan"
+    try:
+        boundary.symlink_to(redirected, target_is_directory=True)
+    except OSError:
+        pytest.skip("directory symlinks are unavailable")
+
+    assert is_forbidden_path(boundary / "nested" / "a.jpg", output)
+
+
 def test_person_name_rejects_system_and_casefold_collisions():
     with pytest.raises(ValueError, match="reserved"):
         validate_person_directory_name("Unknown")
