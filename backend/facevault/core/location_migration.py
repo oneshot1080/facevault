@@ -138,6 +138,17 @@ def backfill_photo_locations(session: Session, output_dir: Path) -> LocationMigr
         if not entries:
             continue
         entries.sort(key=lambda item: _priority(item, original_keys.get(photo.photo_id)))
+        unique_entries = []
+        new_people = set()
+        for entry in entries:
+            person_id = entry[1][1]
+            if person_id is not None and person_id in new_people:
+                counts["skipped"] += 1
+                continue
+            if person_id is not None:
+                new_people.add(person_id)
+            unique_entries.append(entry)
+        entries = unique_entries
         canonical_key, canonical = entries[0]
         photo.file_path = str(canonical[0])
         for row in existing_by_path.values():

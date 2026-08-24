@@ -41,26 +41,28 @@ def is_forbidden_path(path: str | PathLike[str], output_dir: str | PathLike[str]
     if candidate.is_relative_to(forbidden):
         return True
     current = Path(candidate.anchor)
+    pending = list(candidate.parts[1:])
     seen = set()
-    for part in candidate.parts[1:]:
-        current /= part
-        while True:
-            try:
-                target = current.readlink()
-            except OSError:
-                break
-            key = os.path.normcase(os.path.abspath(current))
-            if key in seen:
-                return True
-            seen.add(key)
-            target_text = os.fspath(target)
-            if target_text.startswith("\\\\?\\UNC\\"):
-                target = Path("\\\\" + target_text[8:])
-            elif target_text.startswith("\\\\?\\"):
-                target = Path(target_text[4:])
-            current = Path(os.path.abspath(target if target.is_absolute() else current.parent / target))
-            if current.is_relative_to(forbidden):
-                return True
+    while pending:
+        current /= pending.pop(0)
+        if current.is_relative_to(forbidden):
+            return True
+        try:
+            target = current.readlink()
+        except OSError:
+            continue
+        key = os.path.normcase(os.path.abspath(current))
+        if key in seen:
+            return True
+        seen.add(key)
+        target_text = os.fspath(target)
+        if target_text.startswith("\\\\?\\UNC\\"):
+            target = Path("\\\\" + target_text[8:])
+        elif target_text.startswith("\\\\?\\"):
+            target = Path(target_text[4:])
+        target = Path(os.path.abspath(target if target.is_absolute() else current.parent / target))
+        current = Path(target.anchor)
+        pending = list(target.parts[1:]) + pending
     return False
 
 

@@ -145,6 +145,38 @@ def test_backfill_rejects_file_symlink_before_following_it(session, tmp_path, mo
     assert backfill_photo_locations(session, output).created == 0
 
 
+def test_backfill_rejects_chained_parent_symlink_before_following_it(session, tmp_path, monkeypatch):
+    output = tmp_path / "library"
+    secret = output / "DoNot_Scan" / "secret.jpg"
+    alias = output / "Alias"
+    link = output / "Alice" / "link.jpg"
+    write_bytes(secret, b"secret")
+    link.parent.mkdir(parents=True)
+    try:
+        alias.symlink_to(output, target_is_directory=True)
+        link.symlink_to(alias / "DoNot_Scan" / "secret.jpg")
+    except OSError:
+        pytest.skip("symlinks are unavailable")
+    add_people(session, "Alice")
+    add_photo(session, output / "missing.jpg", hashlib.sha256(b"secret").hexdigest())
+    original_is_file, original_stat = Path.is_file, Path.stat
+
+    def checked_is_file(path):
+        if path == link:
+            pytest.fail("is_file followed a chained symlink into DoNot_Scan")
+        return original_is_file(path)
+
+    def checked_stat(path, *args, **kwargs):
+        if path == secret:
+            pytest.fail("stat followed a chained symlink into DoNot_Scan")
+        return original_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "is_file", checked_is_file)
+    monkeypatch.setattr(Path, "stat", checked_stat)
+
+    assert backfill_photo_locations(session, output).created == 0
+
+
 def test_backfill_is_bounded_deterministic_and_idempotent(session, tmp_path):
     output = tmp_path / "library"
     higher = Person(person_id=20, display_name="Higher", status="active")
@@ -206,6 +238,26 @@ def test_backfill_directory_collision_keeps_lowest_person_id(session, tmp_path):
         "missing",
         "ambiguous_person_directory",
     }
+
+
+def test_backfill_same_person_duplicates_keep_existing_projection(session, tmp_path):
+    output = tmp_path / "library"
+    first = output / "Alice" / "a.jpg"
+    projected = output / "Alice" / "b.jpg"
+    write_bytes(first, b"duplicate")
+    write_bytes(projected, b"duplicate")
+    person = add_people(session, "Alice")[0]
+    photo = add_photo(session, projected, sha256_file(projected))
+
+    summary = backfill_photo_locations(session, output)
+
+    location = session.query(PhotoLocation).filter_by(photo_id=photo.photo_id).one()
+    assert Path(photo.file_path) == projected
+    assert Path(location.path) == projected
+    assert location.person_id == person.person_id
+    assert location.role == "canonical"
+    assert summary.created == 1
+    assert summary.skipped == 1
 
 
 def test_backfill_filters_path_conflicts_before_canonical_and_reconciles_role(session, tmp_path):
