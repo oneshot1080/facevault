@@ -97,24 +97,11 @@ def test_content_hash_same_bytes_different_names(tmp_path):
     assert sha256_file(first) == sha256_file(second)
 
 
-def test_person_directory_is_stable_and_legacy_requires_owner_marker(tmp_path):
+def test_person_directory_uses_display_name_without_person_id_directory(tmp_path):
     organizer = FileOrganizer(tmp_path)
     person = Person(person_id=42, display_name="Alice", status="active")
-    legacy = tmp_path / "Alice"
-    legacy.mkdir()
-    stable = organizer._person_directory(person)
-    assert stable == tmp_path / "Person_42"
-    assert (stable / ".facevault-person-id").read_text(encoding="utf-8") == "42"
-    (stable / ".facevault-person-id").unlink()
-    stable.rmdir()
-    (legacy / ".facevault-person-id").write_text("42", encoding="utf-8")
-    assert organizer._person_directory(person) == legacy
+    directory = organizer._person_directory(person)
 
-
-def test_person_directory_does_not_reuse_legacy_folder_owned_by_other_person(tmp_path):
-    organizer = FileOrganizer(tmp_path)
-    legacy = tmp_path / "Alice"
-    legacy.mkdir()
-    (legacy / ".facevault-person-id").write_text("7", encoding="utf-8")
-    person = Person(person_id=42, display_name="Alice", status="active")
-    assert organizer._person_directory(person) == tmp_path / "Person_42"
+    assert directory == tmp_path / "Alice"
+    assert directory.is_dir()
+    assert not (tmp_path / "Person_42").exists()

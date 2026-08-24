@@ -1,5 +1,22 @@
 import pytest
 from facevault.db import database
+from facevault import config
+from facevault.db.models import AppConfig
+
+
+@pytest.fixture(autouse=True)
+def isolate_output_dir(tmp_path, monkeypatch):
+    monkeypatch.setitem(config.DEFAULTS, "output_dir", str(tmp_path / "library"))
+
+
+@pytest.fixture
+def session(tmp_path):
+    database.init_db(tmp_path / "test.db")
+    value = database.get_session()
+    value.add(AppConfig(key="output_dir", value=str(tmp_path / "library")))
+    value.commit()
+    yield value
+    value.close()
 
 @pytest.fixture(autouse=True)
 def cleanup_database_engines():

@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import json
 import logging
-import re
 import shutil
 import os
 from dataclasses import dataclass
@@ -298,28 +297,9 @@ class FileOrganizer:
             return None
 
     def _person_directory(self, person: Person) -> Path:
-        stable = self.output_dir / f"Person_{person.person_id}"
-        # Existing installations may already have display-name folders. Reuse
-        # one only when the stable directory has not been created yet; never
-        # move existing files as a side effect of a rename.
-        if not stable.exists():
-            name = re.sub(r'[<>:"/\\|?*]', "_", person.display_name or "").strip(" .")
-            legacy = self.output_dir / name if name else None
-            marker = legacy / ".facevault-person-id" if legacy is not None else None
-            if (
-                legacy is not None
-                and legacy.exists()
-                and legacy.is_dir()
-                and marker is not None
-                and marker.is_file()
-            ):
-                try:
-                    if marker.read_text(encoding="utf-8").strip() == str(person.person_id):
-                        return legacy
-                except OSError:
-                    pass
-        self._ensure_person_marker(stable, person.person_id)
-        return stable
+        directory = self.output_dir / person.display_name
+        self._ensure_person_marker(directory, person.person_id)
+        return directory
 
     @staticmethod
     def _ensure_person_marker(directory: Path, person_id: int) -> None:
