@@ -77,26 +77,30 @@ class FilesystemOperationJournal:
             content_hash=content_hash,
         )
 
-    def update(self, operation_id: str, copied_destinations=(), primary_destination: Path | None = None) -> None:
+    def update(self, operation_id: str, copied_destinations=(), primary_destination: Path | None = None,
+               *, desired_destinations=None) -> None:
         for operation in self.operations:
             if operation.operation_id == operation_id:
                 operation.copied_destinations = [Path(path) for path in copied_destinations]
                 if primary_destination is not None:
                     operation.primary_destination = Path(primary_destination)
+                if desired_destinations is not None:
+                    operation.desired_destinations = [Path(path) for path in desired_destinations]
                 self._persist()
                 return
 
     def mark_complete(self, operation_ids=None) -> None:
         self.complete(operation_ids)
 
-    def complete(self, operation_ids=None) -> None:
+    def complete(self, operation_ids=None, *, persist: bool = True) -> None:
         """Remove committed obsolete copies, then retire completed intents."""
         wanted = set(operation_ids or (operation.operation_id for operation in self.operations))
         self.operations = [
             operation for operation in self.operations
             if operation.operation_id not in wanted or not self._remove_obsolete(operation)
         ]
-        self._persist()
+        if persist:
+            self._persist()
 
     def _remove_obsolete(self, operation: FilesystemOperation) -> bool:
         if not operation.obsolete_locations:
@@ -108,7 +112,7 @@ class FilesystemOperationJournal:
                 for path in (*operation.desired_destinations, *operation.obsolete_locations)
             ):
                 return False
-            if not operation.content_hash or not any(
+            if not operation.content_hash or not operation.desired_destinations or not all(
                 path.is_file() and sha256_file(path) == operation.content_hash
                 for path in operation.desired_destinations
             ):
@@ -123,30 +127,52 @@ class FilesystemOperationJournal:
         except OSError:
             return False
 
-    def rollback(self) -> None:
+    def rollback(self, *, persist: bool = True) -> None:
         unresolved = []
         for operation in reversed(self.operations):
+            if self._has_forbidden_path(operation):
+                unresolved.append(operation)
+                continue
             failed_copy = False
             for copied in reversed(operation.copied_destinations):
                 try:
                     if copied.is_file():
-                        copied.unlink()
+                        if not operation.content_hash or sha256_file(copied) != operation.content_hash:
+                            failed_copy = True
+                        else:
+                            copied.unlink()
                 except OSError:
                     failed_copy = True
             source = operation.source
             destination = operation.primary_destination
-            if failed_copy:
-                unresolved.append(operation)
             if source is None or destination is None or source.exists() or not destination.exists():
+                if failed_copy:
+                    unresolved.append(operation)
                 continue
             try:
-                source.parent.mkdir(parents=True, exist_ok=True)
-                shutil.move(str(destination), str(source))
+                if operation.content_hash and sha256_file(destination) != operation.content_hash:
+                    failed_copy = True
+                else:
+                    source.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.move(str(destination), str(source))
             except OSError:
                 # Leave the journal operation unresolved for a later repair.
+                failed_copy = True
+            if failed_copy:
                 unresolved.append(operation)
         self.operations = list(reversed(unresolved))
-        self._persist()
+        if persist:
+            self._persist()
+
+    def _has_forbidden_path(self, operation: FilesystemOperation) -> bool:
+        if self.journal_path is None:
+            return False
+        return any(is_forbidden_path(path, self.journal_path.parent) for path in (
+            *(path for path in (operation.source, operation.primary_destination) if path is not None),
+            *operation.copied_destinations,
+            *operation.obsolete_locations,
+            *operation.desired_destinations,
+        ))
 
     @classmethod
     def reconcile_file(cls, journal_path: Path, committed_ids=()) -> None:
@@ -171,11 +197,14 @@ class FilesystemOperationJournal:
                     content_hash=entry.get("content_hash"),
                 )
                 (committed if operation.operation_id in committed_ids else pending).append(operation)
+            all_operations = committed + pending
+            if any(journal._has_forbidden_path(operation) for operation in all_operations):
+                return
             journal.operations = committed
-            journal.complete()
+            journal.complete(persist=False)
             committed_unresolved = journal.operations
             journal.operations = pending
-            journal.rollback()
+            journal.rollback(persist=False)
             journal.operations = committed_unresolved + journal.operations
             journal._persist()
         except (OSError, ValueError, TypeError, KeyError):

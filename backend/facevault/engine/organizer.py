@@ -173,20 +173,24 @@ class FileOrganizer:
 
         ordered_locations = (canonical_location, *(location for location in locations if location is not canonical_location))
         planned: list[tuple[object, Path]] = []
-        for location in ordered_locations:
-            row = next((row for row in existing_rows if row.person_id == location.person_id), None)
-            existing = Path(row.path) if row is not None else None
-            planned.append((location, self._destination_path(source.name, location.directory, physical_hash, existing)))
+        try:
+            for location in ordered_locations:
+                row = next((row for row in existing_rows if row.person_id == location.person_id), None)
+                existing = Path(row.path) if row is not None else None
+                planned.append((location, self._destination_path(
+                    source.name, location.directory, physical_hash, existing
+                )))
+        except ValueError as exc:
+            return OrganizationResult(None, (), False, 0, str(exc))
         desired_paths = [path for _location, path in planned]
         desired_keys = {self._path_key(path) for path in desired_paths}
         obsolete = [Path(row.path) for row in existing_rows if self._path_key(row.path) not in desired_keys]
         if self._path_key(source) not in desired_keys and self._same_hash(desired_paths[0], physical_hash):
             obsolete.append(source)
-        intended_copies = [path for path in desired_paths[1:] if not self._same_hash(path, physical_hash)]
         journal_operation = journal.prepare(
             source,
             desired_paths[0],
-            intended_copies,
+            (),
             obsolete_locations=obsolete,
             desired_destinations=desired_paths,
             content_hash=physical_hash,
@@ -203,7 +207,7 @@ class FileOrganizer:
             primary = move_result.destination
             desired_paths[0] = primary
             if journal_operation is not None:
-                journal.update(operation_id, intended_copies, primary)
+                journal.update(operation_id, (), primary, desired_destinations=desired_paths)
 
         copied_destinations: list[Path] = []
         created_copies: list[Path] = []
@@ -211,7 +215,27 @@ class FileOrganizer:
             if self._same_hash(planned_path, physical_hash):
                 copied_path = planned_path
             else:
-                copied_path = self._copy_file(primary, location.directory)
+                try:
+                    copy_destination = self._destination_path(
+                        primary.name, location.directory, physical_hash
+                    )
+                except ValueError as exc:
+                    return OrganizationResult(primary, tuple(copied_destinations), False, 0,
+                                              str(exc), operation_id)
+                if self._same_hash(copy_destination, physical_hash):
+                    copied_path = copy_destination
+                    desired_paths[index] = copied_path
+                    copied_destinations.append(copied_path)
+                    continue
+                desired_paths[index] = copy_destination
+                if journal_operation is not None:
+                    journal.update(
+                        operation_id,
+                        (*created_copies, copy_destination),
+                        primary,
+                        desired_destinations=desired_paths,
+                    )
+                copied_path = self._copy_file(primary, location.directory, copy_destination)
                 if copied_path is None:
                     return OrganizationResult(primary, tuple(copied_destinations), False, 0,
                                               self._last_move_error, operation_id)
@@ -242,7 +266,9 @@ class FileOrganizer:
             batch_id=batch_id,
         ))
         if journal_operation is not None:
-            journal.update(operation_id, created_copies, primary)
+            journal.update(
+                operation_id, created_copies, primary, desired_destinations=desired_paths
+            )
         return OrganizationResult(
             primary,
             tuple(copied_destinations),
@@ -252,17 +278,28 @@ class FileOrganizer:
             operation_id,
         )
 
-    def _copy_file(self, source: Path, destination_dir: Path) -> Optional[Path]:
+    def _copy_file(self, source: Path, destination_dir: Path,
+                   exact_destination: Path | None = None) -> Optional[Path]:
         """Copy *source* into *destination_dir*, resolving name collisions."""
         self._last_move_error = None
         try:
+            self._ensure_allowed(source)
+            self._ensure_allowed(destination_dir)
             destination_dir.mkdir(parents=True, exist_ok=True)
-            destination = destination_dir / source.name
+            destination = exact_destination or destination_dir / source.name
+            self._ensure_allowed(destination)
+            if exact_destination is not None:
+                if destination.exists():
+                    self._last_move_error = "destination_exists"
+                    return None
+                shutil.copy2(source, destination)
+                return destination
             counter = 1
             while destination.exists():
                 if self._same_hash(destination, sha256_file(source)):
                     return destination
                 destination = destination_dir / f"{source.stem}_{counter}{source.suffix}"
+                self._ensure_allowed(destination)
                 counter += 1
             shutil.copy2(source, destination)
             return destination
@@ -279,22 +316,29 @@ class FileOrganizer:
     def _path_parent_is(cls, path: Path, directory: Path) -> bool:
         return cls._path_key(path.parent) == cls._path_key(directory)
 
-    @staticmethod
-    def _same_hash(path: Path, content_hash: str) -> bool:
+    def _same_hash(self, path: Path, content_hash: str) -> bool:
+        self._ensure_allowed(path)
         try:
             return path.is_file() and sha256_file(path) == content_hash
         except OSError:
             return False
 
+    def _ensure_allowed(self, path: Path) -> None:
+        if is_forbidden_path(path, self.output_dir):
+            raise ValueError("forbidden_path")
+
     def _destination_path(self, filename: str, directory: Path, content_hash: str,
                           existing: Path | None = None) -> Path:
+        self._ensure_allowed(directory)
         if existing is not None and self._path_parent_is(existing, directory) and self._same_hash(existing, content_hash):
             return existing
         source_name = Path(filename)
         destination = directory / source_name.name
         counter = 1
+        self._ensure_allowed(destination)
         while destination.exists() and not self._same_hash(destination, content_hash):
             destination = directory / f"{source_name.stem}_{counter}{source_name.suffix}"
+            self._ensure_allowed(destination)
             counter += 1
         return destination
 
@@ -307,37 +351,48 @@ class FileOrganizer:
             row = next((row for row in rows if self._path_key(row.path) == self._path_key(path)), None)
             if row is None and location.person_id is not None:
                 row = next((row for row in rows if row.person_id == location.person_id and id(row) not in used), None)
-            old_path = Path(row.path) if row is not None else None
+            old = (
+                (Path(row.path), row.role, row.person_id, row.content_hash)
+                if row is not None else None
+            )
             if row is None:
                 row = PhotoLocation(photo_id=photo.photo_id)
                 session.add(row)
                 rows.append(row)
-            row.path, row.role, row.person_id, row.content_hash = str(path), role, location.person_id, photo.file_hash
-            used.add(id(row))
-            if old_path is None or self._path_key(old_path) != self._path_key(path):
-                if old_path is not None:
-                    self._add_location_event(session, "photo_location_removed", photo, old_path,
-                                             row.role, row.person_id, operation_id, batch_id, before=True)
+            changed = old is None or (
+                self._path_key(old[0]) != self._path_key(path)
+                or old[1:] != (role, location.person_id, photo.file_hash)
+            )
+            if changed:
+                if old is not None:
+                    self._add_location_event(
+                        session, "photo_location_removed", photo, old[0], old[1], old[2],
+                        operation_id, batch_id, before=True, content_hash=old[3]
+                    )
                 self._add_location_event(session, "photo_location_created", photo, path, role,
                                          location.person_id, operation_id, batch_id)
+            row.path, row.role, row.person_id, row.content_hash = str(path), role, location.person_id, photo.file_hash
+            used.add(id(row))
         for row in rows:
             if id(row) in used:
                 continue
             self._add_location_event(session, "photo_location_removed", photo, Path(row.path),
-                                     row.role, row.person_id, operation_id, batch_id, before=True)
+                                     row.role, row.person_id, operation_id, batch_id, before=True,
+                                     content_hash=row.content_hash)
             session.delete(row)
         photo.file_path = str(primary)
 
     @staticmethod
     def _add_location_event(session: Session, event_type: str, photo: Photo, path: Path,
                             role: str, person_id: int | None, operation_id: str | None,
-                            batch_id: str | None, before: bool = False) -> None:
+                            batch_id: str | None, before: bool = False,
+                            content_hash: str | None = None) -> None:
         payload = json.dumps({
             "photo_id": photo.photo_id,
             "path": str(path),
             "role": role,
             "person_id": person_id,
-            "content_hash": photo.file_hash,
+            "content_hash": photo.file_hash if content_hash is None else content_hash,
             "operation_id": operation_id,
             "batch_id": batch_id,
         })

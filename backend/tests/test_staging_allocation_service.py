@@ -578,13 +578,13 @@ def test_late_copy_failure_journal_removes_copy_created_before_failure(tmp_path,
     original_copy = planner.organizer._copy_file
     calls = 0
 
-    def fail_after_write(copy_source, destination_dir):
+    def fail_after_write(copy_source, destination_dir, exact_destination=None):
         nonlocal calls
         calls += 1
         if calls == 1:
-            return original_copy(copy_source, destination_dir)
+            return original_copy(copy_source, destination_dir, exact_destination)
         destination_dir.mkdir(parents=True, exist_ok=True)
-        (destination_dir / copy_source.name).write_bytes(copy_source.read_bytes())
+        (exact_destination or destination_dir / copy_source.name).write_bytes(copy_source.read_bytes())
         return None
 
     monkeypatch.setattr(planner.organizer, "_copy_file", fail_after_write)
@@ -594,5 +594,208 @@ def test_late_copy_failure_journal_removes_copy_created_before_failure(tmp_path,
 
     assert source.is_file()
     assert not list((tmp_path / "organized").rglob("*.jpg"))
+    session.close()
+    engine.dispose()
+
+
+def test_reconcile_keeps_forbidden_persisted_operations_unresolved(tmp_path):
+    from facevault.core.filesystem_operation import FilesystemOperationJournal
+
+    for field in ("source", "primary", "copy", "obsolete", "desired"):
+        library = tmp_path / field / "library"
+        source = tmp_path / field / "source.jpg"
+        source.parent.mkdir(parents=True, exist_ok=True)
+        source.write_bytes(b"source")
+        protected = library / "DoNot_Scan" / "copy.jpg"
+        protected.parent.mkdir(parents=True)
+        protected.write_bytes(b"protected")
+        values = {
+            "source": protected if field == "source" else source,
+            "primary": protected if field == "primary" else library / "Alice" / "source.jpg",
+            "copy": (protected,) if field == "copy" else (),
+            "obsolete": (protected,) if field == "obsolete" else (),
+            "desired": (protected,) if field == "desired" else (),
+        }
+        journal_path = library / ".facevault-allocation-journal.json"
+        journal = FilesystemOperationJournal(journal_path)
+        journal.record(
+            values["source"], values["primary"], values["copy"],
+            obsolete_locations=values["obsolete"], desired_destinations=values["desired"],
+            content_hash=sha256_file(protected),
+        )
+        original_intent = journal_path.read_text(encoding="utf-8")
+
+        FilesystemOperationJournal.reconcile_file(journal_path)
+
+        assert protected.read_bytes() == b"protected", field
+        assert journal_path.read_text(encoding="utf-8") == original_intent, field
+
+
+def test_failed_allocation_reconcile_removes_actual_collision_copy_only(tmp_path, monkeypatch):
+    from facevault.core.filesystem_operation import FilesystemOperationJournal
+    from facevault.core.staging_allocation_service import DesiredLocation
+    from facevault.engine.organizer import FileOrganizer
+
+    factory, engine = _session_factory()
+    session = factory()
+    source = tmp_path / "incoming.jpg"
+    photo = _photo(session, source, b"ours")
+    output = tmp_path / "library"
+    journal_path = output / ".journal.json"
+
+    class CollisionAfterPrepareJournal(FilesystemOperationJournal):
+        def prepare(self, source, primary_destination, copied_destinations=(), **kwargs):
+            operation = super().prepare(source, primary_destination, copied_destinations, **kwargs)
+            collision = Path(tuple(kwargs["desired_destinations"])[1])
+            collision.parent.mkdir(parents=True, exist_ok=True)
+            collision.write_bytes(b"someone else")
+            return operation
+
+    journal = CollisionAfterPrepareJournal(journal_path)
+    organizer = FileOrganizer(output)
+    original_copy = organizer._copy_file
+    calls = 0
+
+    def fail_second(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            persisted = json.loads(journal_path.read_text(encoding="utf-8"))[0]
+            assert persisted["copied_destinations"] == [str(output / "Bob" / "incoming_1.jpg")]
+        return original_copy(*args, **kwargs) if calls == 1 else None
+
+    monkeypatch.setattr(organizer, "_copy_file", fail_second)
+    result = organizer.organize_scanned_photo(
+        session,
+        photo,
+        journal=journal,
+        desired_locations=(
+            DesiredLocation("canonical", output / "Alice", 1),
+            DesiredLocation("person_copy", output / "Bob", 2),
+            DesiredLocation("person_copy", output / "Carol", 3),
+        ),
+    )
+    collision = output / "Bob" / "incoming.jpg"
+    actual_copy = output / "Bob" / "incoming_1.jpg"
+    assert actual_copy.read_bytes() == b"ours"
+
+    FilesystemOperationJournal.reconcile_file(journal_path)
+
+    assert collision.read_bytes() == b"someone else"
+    assert not actual_copy.exists()
+    assert source.read_bytes() == b"ours"
+    session.close()
+    engine.dispose()
+
+
+def test_reconcile_interruption_does_not_lose_pending_intent(tmp_path, monkeypatch):
+    from facevault.core.filesystem_operation import FilesystemOperationJournal
+
+    library = tmp_path / "library"
+    journal_path = library / ".journal.json"
+    journal = FilesystemOperationJournal(journal_path)
+    desired = library / "Alice" / "committed.jpg"
+    obsolete = library / "Bob" / "committed.jpg"
+    desired.parent.mkdir(parents=True)
+    obsolete.parent.mkdir(parents=True)
+    desired.write_bytes(b"committed")
+    obsolete.write_bytes(b"committed")
+    committed = journal.prepare(
+        obsolete,
+        desired,
+        obsolete_locations=(obsolete,),
+        desired_destinations=(desired,),
+        content_hash=sha256_file(desired),
+    )
+    pending_source = tmp_path / "pending.jpg"
+    pending_destination = library / "Alice" / "pending.jpg"
+    pending_destination.write_bytes(b"pending")
+    pending = journal.prepare(
+        pending_source,
+        pending_destination,
+        content_hash=sha256_file(pending_destination),
+    )
+
+    def interrupt(_self, *args, **kwargs):
+        raise OSError("injected interruption")
+
+    monkeypatch.setattr(FilesystemOperationJournal, "rollback", interrupt)
+    FilesystemOperationJournal.reconcile_file(journal_path, (committed.operation_id,))
+
+    persisted_ids = {entry["operation_id"] for entry in json.loads(journal_path.read_text(encoding="utf-8"))}
+    assert pending.operation_id in persisted_ids
+    assert pending_destination.is_file()
+
+
+def test_complete_requires_every_desired_copy_before_obsolete_cleanup(tmp_path):
+    from facevault.core.filesystem_operation import FilesystemOperationJournal
+
+    library = tmp_path / "library"
+    journal_path = library / ".journal.json"
+    canonical = library / "Alice" / "incoming.jpg"
+    missing_copy = library / "Bob" / "incoming.jpg"
+    obsolete = library / "Carol" / "incoming.jpg"
+    canonical.parent.mkdir(parents=True)
+    obsolete.parent.mkdir(parents=True)
+    canonical.write_bytes(b"ours")
+    obsolete.write_bytes(b"ours")
+    journal = FilesystemOperationJournal(journal_path)
+    operation = journal.prepare(
+        obsolete,
+        canonical,
+        obsolete_locations=(obsolete,),
+        desired_destinations=(canonical, missing_copy),
+        content_hash=sha256_file(canonical),
+    )
+
+    journal.complete((operation.operation_id,))
+
+    assert obsolete.is_file()
+    assert journal_path.is_file()
+
+    missing_copy.parent.mkdir(parents=True)
+    missing_copy.write_bytes(b"ours")
+    journal.complete((operation.operation_id,))
+    assert not obsolete.exists()
+    assert not journal_path.exists()
+
+
+def test_location_role_change_emits_truthful_removed_and_created_payloads(tmp_path):
+    from facevault.core.staging_allocation_service import StagingAllocationService
+
+    factory, engine = _session_factory()
+    session = factory()
+    photo = _photo(session, tmp_path / "incoming.jpg", b"role change")
+    alice = Person(display_name="Alice", status="active")
+    bob = Person(display_name="Bob", status="active")
+    session.add_all([alice, bob])
+    session.flush()
+    _confirmed_face(session, photo, alice)
+    _confirmed_face(session, photo, bob)
+    service = StagingAllocationService(session, tmp_path / "library")
+    first = service.allocate_photo(photo.photo_id)
+    session.commit()
+    service.complete_allocations((first,))
+    bob_row = session.query(PhotoLocation).filter_by(photo_id=photo.photo_id, person_id=bob.person_id).one()
+    bob_path = bob_row.path
+    bob_row.content_hash = "legacy-row-hash"
+    session.commit()
+    alice.status = "inactive"
+
+    second = service.allocate_photo(photo.photo_id)
+
+    events = session.query(EventLog).filter(
+        EventLog.event_type.in_(("photo_location_removed", "photo_location_created"))
+    ).order_by(EventLog.event_id).all()
+    removed = [json.loads(event.before_state) for event in events if event.before_state]
+    created = [json.loads(event.after_state) for event in events if event.after_state]
+    assert {
+        (state["path"], state["role"], state["person_id"], state["content_hash"], state["operation_id"])
+        for state in removed
+    } >= {(bob_path, "person_copy", bob.person_id, "legacy-row-hash", second.operation_id)}
+    assert {
+        (state["path"], state["role"], state["person_id"], state["content_hash"], state["operation_id"])
+        for state in created
+    } >= {(bob_path, "canonical", bob.person_id, photo.file_hash, second.operation_id)}
     session.close()
     engine.dispose()

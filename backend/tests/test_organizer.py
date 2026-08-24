@@ -170,3 +170,31 @@ def test_organizer_rejects_unjournaled_explicit_mutation(session, tmp_path):
     assert result.error == "journal_required"
     assert source.is_file()
     assert not output.exists()
+
+
+def test_organizer_rejects_filename_symlink_into_do_not_scan_before_access(session, tmp_path):
+    source = tmp_path / "incoming.jpg"
+    source.write_bytes(b"protected bytes")
+    photo = _photo(session, source, sha256_file(source))
+    output = tmp_path / "library"
+    protected = output / "DoNot_Scan" / "incoming.jpg"
+    protected.parent.mkdir(parents=True)
+    protected.write_bytes(b"protected bytes")
+    candidate = output / "Alice" / "incoming.jpg"
+    candidate.parent.mkdir(parents=True)
+    try:
+        candidate.symlink_to(protected)
+    except OSError as exc:
+        pytest.skip(f"symlinks unavailable: {exc}")
+
+    result = FileOrganizer(output).organize_scanned_photo(
+        session,
+        photo,
+        journal=FilesystemOperationJournal(output / ".journal.json"),
+        desired_locations=(DesiredLocation("canonical", output / "Alice", 42),),
+    )
+
+    assert result.error == "forbidden_path"
+    assert source.read_bytes() == b"protected bytes"
+    assert protected.read_bytes() == b"protected bytes"
+    assert session.query(EventLog).count() == 0
