@@ -17,6 +17,22 @@ class Photo(Base):
     import_batch_id = Column(Text)
     status = Column(Text) # 'active', 'corrupt', 'unreadable', 'deleted'
 
+
+class PhotoLocation(Base):
+    __tablename__ = 'photo_locations'
+    __table_args__ = (
+        Index('ux_photo_locations_path', 'path', unique=True),
+        Index('ix_photo_locations_photo', 'photo_id'),
+        Index('ux_photo_locations_person', 'photo_id', 'person_id', unique=True),
+    )
+    location_id = Column(Integer, primary_key=True)
+    photo_id = Column(Integer, ForeignKey('photos.photo_id'), nullable=False)
+    path = Column(Text, nullable=False)
+    role = Column(Text, nullable=False)
+    person_id = Column(Integer, ForeignKey('persons.person_id'), nullable=True)
+    content_hash = Column(Text, nullable=False)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
 class Embedding(Base):
     __tablename__ = 'embeddings'
     embedding_id = Column(Integer, primary_key=True)

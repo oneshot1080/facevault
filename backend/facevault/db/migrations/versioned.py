@@ -8,7 +8,7 @@ from pathlib import Path
 
 from sqlalchemy import Engine, inspect, text
 
-CURRENT_SCHEMA_VERSION = 2
+CURRENT_SCHEMA_VERSION = 3
 
 
 def backup_database(path: Path) -> Path:
@@ -135,3 +135,38 @@ def apply_migrations(engine: Engine) -> None:
             conn.execute(text(
                 "INSERT INTO schema_versions(version, applied_at) VALUES (2, :ts)"
             ), {"ts": datetime.utcnow()})
+
+        if 3 not in applied:
+            conn.execute(text(
+                "CREATE TABLE IF NOT EXISTS photo_locations ("
+                "location_id INTEGER PRIMARY KEY, photo_id INTEGER NOT NULL, path TEXT NOT NULL, "
+                "role TEXT NOT NULL, person_id INTEGER, content_hash TEXT NOT NULL, "
+                "created_at DATETIME NOT NULL, "
+                "FOREIGN KEY(photo_id) REFERENCES photos(photo_id), "
+                "FOREIGN KEY(person_id) REFERENCES persons(person_id))"
+            ))
+            conn.execute(text(
+                "CREATE UNIQUE INDEX IF NOT EXISTS ux_photo_locations_path "
+                "ON photo_locations(path)"
+            ))
+            conn.execute(text(
+                "CREATE INDEX IF NOT EXISTS ix_photo_locations_photo "
+                "ON photo_locations(photo_id)"
+            ))
+            conn.execute(text(
+                "CREATE UNIQUE INDEX IF NOT EXISTS ux_photo_locations_person "
+                "ON photo_locations(photo_id, person_id)"
+            ))
+            conn.execute(text(
+                "INSERT INTO schema_versions(version, applied_at) VALUES (3, :ts)"
+            ), {"ts": datetime.utcnow()})
+            conn.execute(text(
+                "INSERT INTO event_log(ts, event_type, actor, target_type, target_id, "
+                "before_state, after_state, trigger_reason) "
+                "VALUES (:ts, 'schema_migration', 'system', 'photo', 0, :before, :after, :reason)"
+            ), {
+                "ts": datetime.utcnow(),
+                "before": "{}",
+                "after": '{"schema_version": 3}',
+                "reason": '{"algorithm":"versioned_migration","version":3}',
+            })
