@@ -11,8 +11,9 @@ from typing import Optional
 
 from sqlalchemy.orm import Session
 
-from facevault.core.library_paths import validate_person_directory_name
-from facevault.db.models import EventLog, Face, Person, Photo, Subcluster, SubclusterMember
+from facevault.core.file_hash import sha256_file
+from facevault.core.library_paths import is_forbidden_path
+from facevault.db.models import EventLog, Photo, PhotoLocation
 try:  # Legacy undo support; current schema has no OperationHistory table.
     from facevault.db.models import OperationHistory
 except ImportError:  # pragma: no cover - retained only for old databases
@@ -139,143 +140,114 @@ class FileOrganizer:
         batch_id: str | None = None,
         additional_person_ids: tuple[int, ...] = (),
         journal=None,
+        desired_locations=(),
     ) -> OrganizationResult:
-        """Move one scanned file to its canonical identity folder and copy it
-        for any additional confirmed identities.
-
-        A confirmed identity is an active person linked to an active
-        subcluster containing a face from this photo.  Files without such an
-        identity always go to ``Unknown``; unidentified faces remain in
-        Staging through their assignment group.
-        """
-        face_ids = [face_id for (face_id,) in session.query(Face.face_id).filter_by(photo_id=photo.photo_id)]
-        recognized_people = []
-        staged_faces = 0
-        if face_ids:
-            recognized_people = (
-                session.query(Person)
-                .join(Subcluster, Subcluster.person_id == Person.person_id)
-                .join(SubclusterMember, SubclusterMember.subcluster_id == Subcluster.subcluster_id)
-                .filter(
-                    SubclusterMember.face_id.in_(face_ids),
-                    Person.status == "active",
-                    Subcluster.status == "active",
-                )
-                .order_by(Person.person_id)
-                .distinct()
-                .all()
-            )
-            staged_faces = (
-                session.query(Face.face_id)
-                .join(SubclusterMember, SubclusterMember.face_id == Face.face_id)
-                .join(Subcluster, Subcluster.subcluster_id == SubclusterMember.subcluster_id)
-                .filter(Face.face_id.in_(face_ids), Subcluster.status == "unidentified")
-                .distinct()
-                .count()
-            )
-
-        # Review-only evidence (for example body-hint assignments) may add a
-        # copy destination.  It never changes face recognition memberships.
-        recognized_ids = {person.person_id for person in recognized_people}
-        additional_people = (
-            session.query(Person)
-            .filter(Person.person_id.in_(additional_person_ids), Person.status == "active")
-            .order_by(Person.person_id)
-            .all()
-            if additional_person_ids else []
-        )
-        recognized_people.extend(person for person in additional_people if person.person_id not in recognized_ids)
-
-        destinations = (
-            [self._person_directory(person) for person in recognized_people]
-            if recognized_people
-            else [self.output_dir / "Unknown"]
-        )
+        """Execute explicit locations without deciding identity destinations."""
+        locations = tuple(desired_locations)
+        if not locations:
+            return OrganizationResult(None, (), False, 0, "desired_locations_required")
+        if journal is None:
+            return OrganizationResult(None, (), False, 0, "journal_required")
         source = Path(photo.file_path)
-        journal_operation = None
-        if journal is not None:
-            # Persist intent before the first move; a crash during the move is
-            # therefore recoverable on the next startup.
-            journal_operation = journal.prepare(source, destinations[0] / source.name)
+        existing_rows = session.query(PhotoLocation).filter_by(photo_id=photo.photo_id).all()
+        if any(is_forbidden_path(path, self.output_dir) for path in (
+            source,
+            *(location.directory for location in locations),
+            *(Path(row.path) for row in existing_rows),
+        )):
+            return OrganizationResult(None, (), False, 0, "forbidden_path")
+        if not source.is_file():
+            return OrganizationResult(None, (), False, 0, "source_missing")
         try:
-            managed_primary = source.is_file() and bool(recognized_people) and any(
-                source.parent.resolve() == destination.resolve() for destination in destinations
-            )
-        except OSError:
-            managed_primary = False
-        move_result = (
-            MoveResult(True, source, source)
-            if managed_primary
-            else self.move_ingested_photo(session, photo, destinations[0], batch_id=batch_id)
-        )
-        if not move_result.moved or move_result.destination is None:
-            return OrganizationResult(None, (), not recognized_people, staged_faces, move_result.error,
-                                      journal_operation.operation_id if journal_operation else None)
-        if journal_operation is not None:
-            journal.update(journal_operation.operation_id, (), move_result.destination)
+            physical_hash = sha256_file(source)
+        except OSError as exc:
+            return OrganizationResult(None, (), False, 0, str(exc))
+
+        canonical_location = next((location for location in locations if location.role == "canonical"), locations[0])
+        for location in locations:
+            row = next((row for row in existing_rows if row.person_id == location.person_id), None)
+            candidate = Path(row.path) if row is not None else source
+            if self._path_parent_is(candidate, location.directory) and self._same_hash(candidate, physical_hash):
+                canonical_location = location
+                break
+
+        ordered_locations = (canonical_location, *(location for location in locations if location is not canonical_location))
+        planned: list[tuple[object, Path]] = []
+        for location in ordered_locations:
+            row = next((row for row in existing_rows if row.person_id == location.person_id), None)
+            existing = Path(row.path) if row is not None else None
+            planned.append((location, self._destination_path(source.name, location.directory, physical_hash, existing)))
+        desired_paths = [path for _location, path in planned]
+        desired_keys = {self._path_key(path) for path in desired_paths}
+        obsolete = [Path(row.path) for row in existing_rows if self._path_key(row.path) not in desired_keys]
+        if self._path_key(source) not in desired_keys and self._same_hash(desired_paths[0], physical_hash):
+            obsolete.append(source)
+        intended_copies = [path for path in desired_paths[1:] if not self._same_hash(path, physical_hash)]
+        journal_operation = journal.prepare(
+            source,
+            desired_paths[0],
+            intended_copies,
+            obsolete_locations=obsolete,
+            desired_destinations=desired_paths,
+            content_hash=physical_hash,
+        ) if journal is not None else None
+        operation_id = journal_operation.operation_id if journal_operation else None
+
+        if self._same_hash(desired_paths[0], physical_hash):
+            primary = desired_paths[0]
+            photo.file_path = str(primary)
+        else:
+            move_result = self.move_ingested_photo(session, photo, canonical_location.directory, batch_id=batch_id)
+            if not move_result.moved or move_result.destination is None:
+                return OrganizationResult(None, (), False, 0, move_result.error, operation_id)
+            primary = move_result.destination
+            desired_paths[0] = primary
+            if journal_operation is not None:
+                journal.update(operation_id, intended_copies, primary)
 
         copied_destinations: list[Path] = []
-        copy_targets = zip(recognized_people, destinations)
-        if not managed_primary:
-            copy_targets = zip(recognized_people[1:], destinations[1:])
-        for person, destination_dir in copy_targets:
-            if destination_dir.resolve() == move_result.destination.parent.resolve():
-                continue
-            copied_path = self._copy_file(move_result.destination, destination_dir)
-            if copied_path is None:
-                operation_id = journal_operation.operation_id if journal_operation else None
-                if journal_operation is not None:
-                    journal.update(operation_id, copied_destinations, move_result.destination)
-                return OrganizationResult(
-                    move_result.destination,
-                    tuple(copied_destinations),
-                    False,
-                    staged_faces,
-                    self._last_move_error,
-                    operation_id,
-                )
+        created_copies: list[Path] = []
+        for index, (location, planned_path) in enumerate(planned[1:], start=1):
+            if self._same_hash(planned_path, physical_hash):
+                copied_path = planned_path
+            else:
+                copied_path = self._copy_file(primary, location.directory)
+                if copied_path is None:
+                    return OrganizationResult(primary, tuple(copied_destinations), False, 0,
+                                              self._last_move_error, operation_id)
+                created_copies.append(copied_path)
+            desired_paths[index] = copied_path
             copied_destinations.append(copied_path)
-            session.add(EventLog(
-                event_type="photo_organized",
-                actor="system",
-                target_type="photo",
-                target_id=photo.photo_id,
-                after_state=json.dumps({
-                    "file_path": str(copied_path),
-                    "person_id": person.person_id,
-                    "person_name": person.display_name,
-                    "action": "copied",
-                    "operation_id": journal_operation.operation_id if journal_operation else None,
-                }),
-                trigger_reason=json.dumps({"reason": "scan_organization"}),
-                batch_id=batch_id,
-            ))
 
-        primary_person = recognized_people[0] if recognized_people else None
+        self._reconcile_location_rows(
+            session,
+            photo,
+            tuple((location, desired_paths[index]) for index, (location, _path) in enumerate(planned)),
+            primary,
+            operation_id,
+            batch_id,
+        )
         session.add(EventLog(
             event_type="photo_organized",
             actor="system",
             target_type="photo",
             target_id=photo.photo_id,
             after_state=json.dumps({
-                "file_path": str(move_result.destination),
-                "person_id": primary_person.person_id if primary_person else None,
-                "person_name": primary_person.display_name if primary_person else "Unknown",
-                "action": "preserved" if managed_primary else "moved",
-                "staged_faces": staged_faces,
-                "operation_id": journal_operation.operation_id if journal_operation else None,
+                "file_path": str(primary),
+                "person_id": canonical_location.person_id,
+                "action": "allocated",
+                "operation_id": operation_id,
             }),
             trigger_reason=json.dumps({"reason": "scan_organization"}),
             batch_id=batch_id,
         ))
-        operation_id = journal_operation.operation_id if journal_operation else None
         if journal_operation is not None:
-            journal.update(operation_id, copied_destinations, move_result.destination)
+            journal.update(operation_id, created_copies, primary)
         return OrganizationResult(
-            move_result.destination,
+            primary,
             tuple(copied_destinations),
-            not recognized_people,
-            staged_faces,
+            canonical_location.person_id is None,
+            0,
             None,
             operation_id,
         )
@@ -288,6 +260,8 @@ class FileOrganizer:
             destination = destination_dir / source.name
             counter = 1
             while destination.exists():
+                if self._same_hash(destination, sha256_file(source)):
+                    return destination
                 destination = destination_dir / f"{source.stem}_{counter}{source.suffix}"
                 counter += 1
             shutil.copy2(source, destination)
@@ -297,29 +271,86 @@ class FileOrganizer:
             logger.error("Failed to copy %s to %s: %s", source, destination_dir, exc)
             return None
 
-    def _person_directory(self, person: Person) -> Path:
-        directory = self.output_dir / validate_person_directory_name(person.display_name)
-        self._ensure_person_marker(directory, person.person_id)
-        return directory
+    @staticmethod
+    def _path_key(path: str | Path) -> str:
+        return os.path.normcase(os.path.abspath(path))
+
+    @classmethod
+    def _path_parent_is(cls, path: Path, directory: Path) -> bool:
+        return cls._path_key(path.parent) == cls._path_key(directory)
 
     @staticmethod
-    def _ensure_person_marker(directory: Path, person_id: int) -> None:
-        """Create an ownership marker atomically for a stable allocation dir."""
+    def _same_hash(path: Path, content_hash: str) -> bool:
         try:
-            directory.mkdir(parents=True, exist_ok=True)
-            marker = directory / ".facevault-person-id"
-            if marker.exists():
-                if marker.read_text(encoding="utf-8").strip() != str(person_id):
-                    raise ValueError("person directory ownership marker mismatch")
-                return
-            temporary = directory / f".facevault-person-id.{os.getpid()}.tmp"
-            temporary.write_text(str(person_id), encoding="utf-8")
-            os.replace(temporary, marker)
-        except ValueError:
-            raise
+            return path.is_file() and sha256_file(path) == content_hash
         except OSError:
-            logger.exception("Unable to establish ownership marker for %s", directory)
-            raise RuntimeError(f"Unable to establish ownership marker for {directory}")
+            return False
+
+    def _destination_path(self, filename: str, directory: Path, content_hash: str,
+                          existing: Path | None = None) -> Path:
+        if existing is not None and self._path_parent_is(existing, directory) and self._same_hash(existing, content_hash):
+            return existing
+        source_name = Path(filename)
+        destination = directory / source_name.name
+        counter = 1
+        while destination.exists() and not self._same_hash(destination, content_hash):
+            destination = directory / f"{source_name.stem}_{counter}{source_name.suffix}"
+            counter += 1
+        return destination
+
+    def _reconcile_location_rows(self, session: Session, photo: Photo, planned, primary: Path,
+                                 operation_id: str | None, batch_id: str | None) -> None:
+        rows = session.query(PhotoLocation).filter_by(photo_id=photo.photo_id).all()
+        used = set()
+        for location, path in planned:
+            role = "canonical" if self._path_key(path) == self._path_key(primary) else "person_copy"
+            row = next((row for row in rows if self._path_key(row.path) == self._path_key(path)), None)
+            if row is None and location.person_id is not None:
+                row = next((row for row in rows if row.person_id == location.person_id and id(row) not in used), None)
+            old_path = Path(row.path) if row is not None else None
+            if row is None:
+                row = PhotoLocation(photo_id=photo.photo_id)
+                session.add(row)
+                rows.append(row)
+            row.path, row.role, row.person_id, row.content_hash = str(path), role, location.person_id, photo.file_hash
+            used.add(id(row))
+            if old_path is None or self._path_key(old_path) != self._path_key(path):
+                if old_path is not None:
+                    self._add_location_event(session, "photo_location_removed", photo, old_path,
+                                             row.role, row.person_id, operation_id, batch_id, before=True)
+                self._add_location_event(session, "photo_location_created", photo, path, role,
+                                         location.person_id, operation_id, batch_id)
+        for row in rows:
+            if id(row) in used:
+                continue
+            self._add_location_event(session, "photo_location_removed", photo, Path(row.path),
+                                     row.role, row.person_id, operation_id, batch_id, before=True)
+            session.delete(row)
+        photo.file_path = str(primary)
+
+    @staticmethod
+    def _add_location_event(session: Session, event_type: str, photo: Photo, path: Path,
+                            role: str, person_id: int | None, operation_id: str | None,
+                            batch_id: str | None, before: bool = False) -> None:
+        payload = json.dumps({
+            "photo_id": photo.photo_id,
+            "path": str(path),
+            "role": role,
+            "person_id": person_id,
+            "content_hash": photo.file_hash,
+            "operation_id": operation_id,
+            "batch_id": batch_id,
+        })
+        session.add(EventLog(
+            event_type=event_type,
+            actor="system",
+            target_type="photo",
+            target_id=photo.photo_id,
+            before_state=payload if before else None,
+            after_state=None if before else payload,
+            trigger_reason=json.dumps({"reason": "location_reconciliation"}),
+            batch_id=batch_id,
+        ))
 
     def restore_organization(self, source: Path, result: OrganizationResult) -> None:
         """Best-effort filesystem rollback when the caller cannot commit."""

@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -6,13 +7,17 @@ from sqlalchemy.orm import sessionmaker
 from facevault.db.models import (
     Base,
     Embedding,
+    EventLog,
     Face,
     Person,
     Photo,
+    PhotoIdentityAssignment,
+    PhotoLocation,
     StagingItem,
     Subcluster,
     SubclusterMember,
 )
+from facevault.core.file_hash import sha256_file
 
 
 def _session_factory():
@@ -35,6 +40,286 @@ def _confirmed_face(session, photo, person):
     return face, subcluster
 
 
+def _photo(session, path, content=b"image"):
+    path.write_bytes(content)
+    photo = Photo(file_path=str(path), file_hash=sha256_file(path), status="active")
+    session.add(photo)
+    session.flush()
+    return photo
+
+
+def test_desired_locations_use_display_names_and_union_all_confirmed_evidence(tmp_path):
+    from facevault.core.staging_allocation_service import StagingAllocationService
+
+    factory, engine = _session_factory()
+    session = factory()
+    source = tmp_path / "incoming.jpg"
+    photo = _photo(session, source)
+    nhung = Person(display_name="Nhung", status="active")
+    ha = Person(display_name="Ha", status="active")
+    lan = Person(display_name="Lan", status="active")
+    session.add_all([nhung, ha, lan])
+    session.flush()
+    _confirmed_face(session, photo, ha)
+    session.add(PhotoIdentityAssignment(
+        photo_id=photo.photo_id,
+        person_id=lan.person_id,
+        evidence_type="body_hint",
+        assignment_method="manual",
+    ))
+
+    locations = StagingAllocationService(session, tmp_path / "library").desired_locations(
+        photo.photo_id, (nhung.person_id,)
+    )
+
+    assert [(location.role, location.directory.name, location.person_id) for location in locations] == [
+        ("canonical", "Nhung", nhung.person_id),
+        ("person_copy", "Ha", ha.person_id),
+        ("person_copy", "Lan", lan.person_id),
+    ]
+    assert not (tmp_path / "library" / f"Person_{nhung.person_id}").exists()
+    session.close()
+    engine.dispose()
+
+
+def test_desired_locations_distinguish_no_face_from_unknown(tmp_path):
+    from facevault.core.staging_allocation_service import StagingAllocationService
+
+    factory, engine = _session_factory()
+    session = factory()
+    no_face = _photo(session, tmp_path / "no-face.jpg", b"no face")
+    unknown = _photo(session, tmp_path / "unknown.jpg", b"unknown")
+    session.add(Face(photo_id=unknown.photo_id))
+    session.flush()
+    service = StagingAllocationService(session, tmp_path / "library")
+
+    assert service.desired_locations(no_face.photo_id)[0].directory.name == "No_Face"
+    assert service.desired_locations(unknown.photo_id)[0].directory.name == "Unknown"
+    session.close()
+    engine.dispose()
+
+
+def test_allocate_photo_creates_full_person_copies_rows_and_location_events(tmp_path):
+    from facevault.core.staging_allocation_service import StagingAllocationService
+
+    factory, engine = _session_factory()
+    session = factory()
+    photo = _photo(session, tmp_path / "incoming.jpg", b"two people")
+    photo.import_batch_id = "batch-4"
+    nhung = Person(display_name="Nhung", status="active")
+    ha = Person(display_name="Ha", status="active")
+    session.add_all([nhung, ha])
+    session.flush()
+    _confirmed_face(session, photo, nhung)
+    _confirmed_face(session, photo, ha)
+
+    result = StagingAllocationService(session, tmp_path / "library").allocate_photo(photo.photo_id)
+
+    assert Path(result.primary_destination).read_bytes() == b"two people"
+    assert len(result.copied_destinations) == 1
+    assert result.copied_destinations[0].read_bytes() == b"two people"
+    rows = session.query(PhotoLocation).filter_by(photo_id=photo.photo_id).order_by(PhotoLocation.role).all()
+    assert {(Path(row.path).parent.name, row.role, row.person_id) for row in rows} == {
+        ("Nhung", "canonical", nhung.person_id),
+        ("Ha", "person_copy", ha.person_id),
+    }
+    events = session.query(EventLog).filter_by(event_type="photo_location_created").all()
+    assert len(events) == 2
+    for event in events:
+        state = json.loads(event.after_state)
+        assert set(state) >= {"photo_id", "path", "role", "person_id", "content_hash", "operation_id", "batch_id"}
+        assert state["content_hash"] == photo.file_hash
+        assert state["batch_id"] == "batch-4"
+    session.close()
+    engine.dispose()
+
+
+def test_allocate_photo_reuses_same_hash_destinations_without_suffixes(tmp_path):
+    from facevault.core.staging_allocation_service import StagingAllocationService
+
+    factory, engine = _session_factory()
+    session = factory()
+    photo = _photo(session, tmp_path / "incoming.jpg", b"retry")
+    nhung = Person(display_name="Nhung", status="active")
+    ha = Person(display_name="Ha", status="active")
+    session.add_all([nhung, ha])
+    session.flush()
+    _confirmed_face(session, photo, nhung)
+    _confirmed_face(session, photo, ha)
+    service = StagingAllocationService(session, tmp_path / "library")
+
+    first = service.allocate_photo(photo.photo_id)
+    second = service.allocate_photo(photo.photo_id)
+
+    assert second.primary_destination == first.primary_destination
+    assert second.copied_destinations == first.copied_destinations
+    assert not list((tmp_path / "library").rglob("incoming_1.jpg"))
+    assert session.query(PhotoLocation).filter_by(photo_id=photo.photo_id).count() == 2
+    session.close()
+    engine.dispose()
+
+
+def test_allocate_photo_never_overwrites_different_hash_destination(tmp_path):
+    from facevault.core.staging_allocation_service import StagingAllocationService
+
+    factory, engine = _session_factory()
+    session = factory()
+    photo = _photo(session, tmp_path / "incoming.jpg", b"ours")
+    person = Person(display_name="Nhung", status="active")
+    session.add(person)
+    session.flush()
+    _confirmed_face(session, photo, person)
+    occupied = tmp_path / "library" / "Nhung" / "incoming.jpg"
+    occupied.parent.mkdir(parents=True)
+    occupied.write_bytes(b"someone else")
+
+    result = StagingAllocationService(session, tmp_path / "library").allocate_photo(photo.photo_id)
+
+    assert occupied.read_bytes() == b"someone else"
+    assert result.primary_destination == occupied.with_name("incoming_1.jpg")
+    assert result.primary_destination.read_bytes() == b"ours"
+    assert session.query(PhotoLocation).filter_by(path=str(result.primary_destination)).one().content_hash == photo.file_hash
+    session.close()
+    engine.dispose()
+
+
+def test_allocate_photo_rejects_do_not_scan_before_filesystem_or_database_mutation(tmp_path):
+    from facevault.core.staging_allocation_service import StagingAllocationService
+
+    factory, engine = _session_factory()
+    session = factory()
+    forbidden = tmp_path / "library" / "DoNot_Scan" / "secret.jpg"
+    forbidden.parent.mkdir(parents=True)
+    photo = _photo(session, forbidden, b"secret")
+
+    result = StagingAllocationService(session, tmp_path / "library").allocate_photo(photo.photo_id)
+
+    assert result.error == "forbidden_path"
+    assert forbidden.read_bytes() == b"secret"
+    assert session.query(PhotoLocation).count() == 0
+    assert session.query(EventLog).filter(EventLog.event_type.like("photo_location_%")).count() == 0
+    session.close()
+    engine.dispose()
+
+
+def test_complete_allocations_removes_obsolete_copy_only_after_commit(tmp_path):
+    from facevault.core.staging_allocation_service import StagingAllocationService
+
+    factory, engine = _session_factory()
+    session = factory()
+    photo = _photo(session, tmp_path / "incoming.jpg", b"obsolete")
+    nhung = Person(display_name="Nhung", status="active")
+    ha = Person(display_name="Ha", status="active")
+    session.add_all([nhung, ha])
+    session.flush()
+    _confirmed_face(session, photo, nhung)
+    _confirmed_face(session, photo, ha)
+    service = StagingAllocationService(session, tmp_path / "library")
+    first = service.allocate_photo(photo.photo_id)
+    session.commit()
+    service.complete_allocations([first])
+    obsolete = tmp_path / "library" / "Ha" / "incoming.jpg"
+
+    ha.status = "inactive"
+    second = service.allocate_photo(photo.photo_id)
+
+    assert obsolete.is_file()
+    assert session.query(PhotoLocation).filter_by(photo_id=photo.photo_id).count() == 1
+    session.commit()
+    service.complete_allocations([second])
+    assert not obsolete.exists()
+    session.close()
+    engine.dispose()
+
+
+def test_rollback_allocations_preserves_old_locations_and_database_projection(tmp_path):
+    from facevault.core.staging_allocation_service import StagingAllocationService
+
+    factory, engine = _session_factory()
+    session = factory()
+    photo = _photo(session, tmp_path / "incoming.jpg", b"rollback projection")
+    nhung = Person(display_name="Nhung", status="active")
+    ha = Person(display_name="Ha", status="active")
+    session.add_all([nhung, ha])
+    session.flush()
+    _confirmed_face(session, photo, nhung)
+    _confirmed_face(session, photo, ha)
+    service = StagingAllocationService(session, tmp_path / "library")
+    first = service.allocate_photo(photo.photo_id)
+    session.commit()
+    service.complete_allocations([first])
+    original = Path(photo.file_path)
+    old_copy = tmp_path / "library" / "Ha" / "incoming.jpg"
+
+    nhung.status = "inactive"
+    second = service.allocate_photo(photo.photo_id)
+    service.rollback_allocations([second])
+    session.rollback()
+
+    assert original.is_file()
+    assert old_copy.is_file()
+    assert Path(session.get(Photo, photo.photo_id).file_path) == original
+    assert session.query(PhotoLocation).filter_by(photo_id=photo.photo_id).count() == 2
+    session.close()
+    engine.dispose()
+
+
+def test_committed_journal_reconciliation_finishes_obsolete_cleanup(tmp_path):
+    from facevault.core.filesystem_operation import FilesystemOperationJournal
+
+    desired = tmp_path / "library" / "Nhung" / "a.jpg"
+    obsolete = tmp_path / "library" / "Ha" / "a.jpg"
+    desired.parent.mkdir(parents=True)
+    obsolete.parent.mkdir(parents=True)
+    desired.write_bytes(b"same")
+    obsolete.write_bytes(b"same")
+    journal_path = tmp_path / "library" / ".facevault-allocation-journal.json"
+    journal = FilesystemOperationJournal(journal_path)
+    operation = journal.prepare(
+        obsolete,
+        desired,
+        obsolete_locations=(obsolete,),
+        desired_destinations=(desired,),
+        content_hash=sha256_file(desired),
+    )
+
+    FilesystemOperationJournal.reconcile_file(journal_path, (operation.operation_id,))
+
+    assert desired.is_file()
+    assert not obsolete.exists()
+    assert not journal_path.exists()
+
+
+def test_complete_journal_never_deletes_last_or_different_hash_copy(tmp_path):
+    from facevault.core.filesystem_operation import FilesystemOperationJournal
+
+    journal_path = tmp_path / "library" / ".facevault-allocation-journal.json"
+    last = tmp_path / "library" / "Ha" / "last.jpg"
+    missing = tmp_path / "library" / "Nhung" / "last.jpg"
+    last.parent.mkdir(parents=True)
+    last.write_bytes(b"ours")
+    journal = FilesystemOperationJournal(journal_path)
+    operation = journal.prepare(
+        last,
+        missing,
+        obsolete_locations=(last,),
+        desired_destinations=(missing,),
+        content_hash=sha256_file(last),
+    )
+
+    journal.complete((operation.operation_id,))
+
+    assert last.is_file()
+    assert journal_path.is_file()
+
+    missing.parent.mkdir(parents=True)
+    missing.write_bytes(b"ours")
+    last.write_bytes(b"someone else")
+    journal.complete((operation.operation_id,))
+    assert last.read_bytes() == b"someone else"
+    assert not journal_path.exists()
+
+
 def test_allocate_photo_moves_to_confirmed_person_while_pending_group_stays_open(tmp_path):
     from facevault.core.staging_allocation_service import StagingAllocationService
 
@@ -43,7 +328,7 @@ def test_allocate_photo_moves_to_confirmed_person_while_pending_group_stays_open
     source = tmp_path / "incoming.jpg"
     source.write_bytes(b"image")
     nhung = Person(display_name="Nhung", status="active")
-    photo = Photo(file_path=str(source), file_hash="hash-nhung", status="active")
+    photo = Photo(file_path=str(source), file_hash=sha256_file(source), status="active")
     session.add_all([nhung, photo])
     session.flush()
     _confirmed_face(session, photo, nhung)
@@ -82,7 +367,7 @@ def test_allocate_group_copies_canonical_photo_when_pending_group_is_resolved(tm
     source.write_bytes(b"image")
     nhung = Person(display_name="Nhung", status="active")
     ha = Person(display_name="Ha", status="active")
-    photo = Photo(file_path=str(source), file_hash="hash-copy", status="active")
+    photo = Photo(file_path=str(source), file_hash=sha256_file(source), status="active")
     session.add_all([nhung, ha, photo])
     session.flush()
     _confirmed_face(session, photo, nhung)
@@ -120,7 +405,7 @@ def test_allocate_group_keeps_existing_canonical_path_when_later_person_has_lowe
     source.write_bytes(b"image")
     ha = Person(display_name="Ha", status="active")
     nhung = Person(display_name="Nhung", status="active")
-    photo = Photo(file_path=str(source), file_hash="hash-reverse", status="active")
+    photo = Photo(file_path=str(source), file_hash=sha256_file(source), status="active")
     session.add_all([ha, nhung, photo])
     session.flush()
     _confirmed_face(session, photo, nhung)
@@ -157,7 +442,7 @@ def test_allocate_group_promotes_unknown_canonical_to_confirmed_person(tmp_path)
     source = tmp_path / "incoming.jpg"
     source.write_bytes(b"image")
     ha = Person(display_name="Ha", status="active")
-    photo = Photo(file_path=str(source), file_hash="hash-unknown", status="active")
+    photo = Photo(file_path=str(source), file_hash=sha256_file(source), status="active")
     session.add_all([ha, photo])
     session.flush()
     pending_group = Subcluster(person_id=None, member_count=1, status="unidentified")
@@ -196,7 +481,7 @@ def test_rollback_allocations_restores_move_and_removes_copies(tmp_path):
     source.write_bytes(b"image")
     nhung = Person(display_name="Nhung", status="active")
     ha = Person(display_name="Ha", status="active")
-    photo = Photo(file_path=str(source), file_hash="hash-rollback", status="active")
+    photo = Photo(file_path=str(source), file_hash=sha256_file(source), status="active")
     session.add_all([nhung, ha, photo]); session.flush()
     _confirmed_face(session, photo, nhung)
     session.commit()
@@ -264,7 +549,7 @@ def test_copy_failure_rolls_back_canonical_and_keeps_operation_journal(tmp_path,
     factory, engine = _session_factory(); session = factory()
     source = tmp_path / "copy-fail.jpg"; source.write_bytes(b"image")
     nhung, ha = Person(display_name="Nhung", status="active"), Person(display_name="Ha", status="active")
-    photo = Photo(file_path=str(source), file_hash="copy-failure", status="active")
+    photo = Photo(file_path=str(source), file_hash=sha256_file(source), status="active")
     session.add_all([nhung, ha, photo]); session.flush(); _confirmed_face(session, photo, nhung); _confirmed_face(session, photo, ha); session.commit()
     planner = StagingAllocationService(session, tmp_path / "organized")
     monkeypatch.setattr(planner.organizer, "_copy_file", lambda *_args: None)
@@ -273,3 +558,41 @@ def test_copy_failure_rolls_back_canonical_and_keeps_operation_journal(tmp_path,
     planner.rollback_allocations([result])
     assert source.is_file()
     session.close(); engine.dispose()
+
+
+def test_late_copy_failure_journal_removes_copy_created_before_failure(tmp_path, monkeypatch):
+    from facevault.core.staging_allocation_service import StagingAllocationService
+
+    factory, engine = _session_factory()
+    session = factory()
+    source = tmp_path / "late-copy-fail.jpg"
+    source.write_bytes(b"image")
+    people = [Person(display_name=name, status="active") for name in ("Nhung", "Ha", "Lan")]
+    photo = Photo(file_path=str(source), file_hash=sha256_file(source), status="active")
+    session.add_all([*people, photo])
+    session.flush()
+    for person in people:
+        _confirmed_face(session, photo, person)
+    session.commit()
+    planner = StagingAllocationService(session, tmp_path / "organized")
+    original_copy = planner.organizer._copy_file
+    calls = 0
+
+    def fail_after_write(copy_source, destination_dir):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return original_copy(copy_source, destination_dir)
+        destination_dir.mkdir(parents=True, exist_ok=True)
+        (destination_dir / copy_source.name).write_bytes(copy_source.read_bytes())
+        return None
+
+    monkeypatch.setattr(planner.organizer, "_copy_file", fail_after_write)
+
+    result = planner.allocate_photo(photo.photo_id)
+    planner.rollback_allocations([result])
+
+    assert source.is_file()
+    assert not list((tmp_path / "organized").rglob("*.jpg"))
+    session.close()
+    engine.dispose()

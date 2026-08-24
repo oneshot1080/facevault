@@ -7,6 +7,7 @@ from pathlib import Path
 from sqlalchemy.orm import Session
 
 from facevault.config import Config
+from facevault.core.library_paths import validate_person_directory_name
 from facevault.core.staging_media_service import StagingMediaService
 from facevault.db.models import Face, Person, Photo, PhotoIdentityAssignment, Subcluster, SubclusterMember
 from facevault.engine.organizer import FileOrganizer, OrganizationResult
@@ -24,6 +25,13 @@ class AllocationResult:
     operation_id: str | None = None
 
 
+@dataclass(frozen=True)
+class DesiredLocation:
+    role: str
+    directory: Path
+    person_id: int | None = None
+
+
 class StagingAllocationService:
     """One allocation path for ingest and later staging resolution."""
 
@@ -33,6 +41,45 @@ class StagingAllocationService:
         self.media = StagingMediaService(session, config)
         self.organizer = FileOrganizer(Path(output_dir) if output_dir is not None else config.output_dir)
         self.journal = FilesystemOperationJournal(self.organizer.output_dir / ".facevault-allocation-journal.json")
+
+    def desired_locations(self, photo_id: int, additional_person_ids=()) -> tuple[DesiredLocation, ...]:
+        face_person_ids = {
+            person_id for (person_id,) in self.session.query(Subcluster.person_id)
+            .join(SubclusterMember, SubclusterMember.subcluster_id == Subcluster.subcluster_id)
+            .join(Face, Face.face_id == SubclusterMember.face_id)
+            .filter(
+                Face.photo_id == photo_id,
+                Subcluster.status == "active",
+                Subcluster.person_id.is_not(None),
+            )
+        }
+        assigned_person_ids = {
+            person_id for (person_id,) in self.session.query(PhotoIdentityAssignment.person_id)
+            .filter(PhotoIdentityAssignment.photo_id == photo_id)
+        }
+        person_ids = face_person_ids | assigned_person_ids | {int(value) for value in additional_person_ids}
+        people = (
+            self.session.query(Person)
+            .filter(Person.person_id.in_(person_ids), Person.status == "active")
+            .order_by(Person.person_id)
+            .all()
+            if person_ids else []
+        )
+        active_people = self.session.query(Person).filter(Person.status == "active").all()
+        if people:
+            return tuple(
+                DesiredLocation(
+                    "canonical" if index == 0 else "person_copy",
+                    self.organizer.output_dir / validate_person_directory_name(
+                        person.display_name,
+                        (other.display_name for other in active_people if other.person_id != person.person_id),
+                    ),
+                    person.person_id,
+                )
+                for index, person in enumerate(people)
+            )
+        system = "Unknown" if self.session.query(Face.face_id).filter(Face.photo_id == photo_id).first() else "No_Face"
+        return (DesiredLocation("canonical", self.organizer.output_dir / system),)
 
     def allocate_photo(self, photo_id: int, additional_person_ids=()) -> AllocationResult:
         photo = self.session.get(Photo, photo_id)
@@ -50,8 +97,9 @@ class StagingAllocationService:
         result = self.organizer.organize_scanned_photo(
             self.session,
             photo,
-            additional_person_ids=self._allocation_person_ids(photo_id, additional_person_ids),
+            batch_id=photo.import_batch_id,
             journal=self.journal,
+            desired_locations=self.desired_locations(photo_id, additional_person_ids),
         )
         allocation = self._result(photo_id, result, source_path)
         if result.operation_id:
@@ -68,7 +116,7 @@ class StagingAllocationService:
         journal.rollback()
 
     def complete_allocations(self, results) -> None:
-        self.journal.mark_complete(result.operation_id for result in results if result.operation_id)
+        self.journal.complete(result.operation_id for result in results if result.operation_id)
 
     def allocate_group(self, subcluster_id: int, person_id: int) -> list[AllocationResult]:
         photo_ids = [
@@ -79,19 +127,6 @@ class StagingAllocationService:
             .order_by(Face.photo_id)
         ]
         return [self.allocate_photo(photo_id, (person_id,)) for photo_id in photo_ids]
-
-    def _allocation_person_ids(self, photo_id: int, additional_person_ids) -> tuple[int, ...]:
-        body_hint_ids = [
-            person_id for (person_id,) in self.session.query(PhotoIdentityAssignment.person_id)
-            .join(Person, Person.person_id == PhotoIdentityAssignment.person_id)
-            .filter(
-                PhotoIdentityAssignment.photo_id == photo_id,
-                Person.status == "active",
-            )
-            .distinct()
-            .order_by(PhotoIdentityAssignment.person_id)
-        ]
-        return tuple(dict.fromkeys((*body_hint_ids, *(int(value) for value in additional_person_ids))))
 
     def _source_item(self, photo_id: int):
         from facevault.db.models import StagingItem

@@ -12,6 +12,9 @@ import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from facevault.core.file_hash import sha256_file
+from facevault.core.library_paths import is_forbidden_path
+
 
 @dataclass
 class FilesystemOperation:
@@ -19,6 +22,9 @@ class FilesystemOperation:
     source: Path | None = None
     primary_destination: Path | None = None
     copied_destinations: list[Path] = field(default_factory=list)
+    obsolete_locations: list[Path] = field(default_factory=list)
+    desired_destinations: list[Path] = field(default_factory=list)
+    content_hash: str | None = None
     completed: bool = False
 
 
@@ -44,19 +50,32 @@ class FilesystemOperationJournal:
         temporary.replace(self.journal_path)
 
     def record(self, source: Path | None, primary_destination: Path | None,
-               copied_destinations=()) -> FilesystemOperation:
+               copied_destinations=(), *, obsolete_locations=(), desired_destinations=(),
+               content_hash: str | None = None) -> FilesystemOperation:
         operation = FilesystemOperation(
             source=Path(source) if source is not None else None,
             primary_destination=Path(primary_destination) if primary_destination is not None else None,
             copied_destinations=[Path(path) for path in copied_destinations],
+            obsolete_locations=[Path(path) for path in obsolete_locations],
+            desired_destinations=[Path(path) for path in desired_destinations],
+            content_hash=content_hash,
         )
         self.operations.append(operation)
         self._persist()
         return operation
 
-    def prepare(self, source: Path, primary_destination: Path, copied_destinations=()) -> FilesystemOperation:
+    def prepare(self, source: Path, primary_destination: Path, copied_destinations=(), *,
+                obsolete_locations=(), desired_destinations=(),
+                content_hash: str | None = None) -> FilesystemOperation:
         """Durably record intended destinations before touching the filesystem."""
-        return self.record(source, primary_destination, copied_destinations)
+        return self.record(
+            source,
+            primary_destination,
+            copied_destinations,
+            obsolete_locations=obsolete_locations,
+            desired_destinations=desired_destinations,
+            content_hash=content_hash,
+        )
 
     def update(self, operation_id: str, copied_destinations=(), primary_destination: Path | None = None) -> None:
         for operation in self.operations:
@@ -68,12 +87,41 @@ class FilesystemOperationJournal:
                 return
 
     def mark_complete(self, operation_ids=None) -> None:
+        self.complete(operation_ids)
+
+    def complete(self, operation_ids=None) -> None:
+        """Remove committed obsolete copies, then retire completed intents."""
         wanted = set(operation_ids or (operation.operation_id for operation in self.operations))
-        for operation in self.operations:
-            if operation.operation_id in wanted:
-                operation.completed = True
-        self.operations = [operation for operation in self.operations if not operation.completed]
+        self.operations = [
+            operation for operation in self.operations
+            if operation.operation_id not in wanted or not self._remove_obsolete(operation)
+        ]
         self._persist()
+
+    def _remove_obsolete(self, operation: FilesystemOperation) -> bool:
+        if not operation.obsolete_locations:
+            return True
+        output_dir = self.journal_path.parent if self.journal_path else None
+        try:
+            if output_dir is not None and any(
+                is_forbidden_path(path, output_dir)
+                for path in (*operation.desired_destinations, *operation.obsolete_locations)
+            ):
+                return False
+            if not operation.content_hash or not any(
+                path.is_file() and sha256_file(path) == operation.content_hash
+                for path in operation.desired_destinations
+            ):
+                return False
+            desired = {str(path.absolute()).casefold() for path in operation.desired_destinations}
+            for path in operation.obsolete_locations:
+                if str(path.absolute()).casefold() in desired:
+                    continue
+                if path.is_file() and sha256_file(path) == operation.content_hash:
+                    path.unlink()
+            return True
+        except OSError:
+            return False
 
     def rollback(self) -> None:
         unresolved = []
@@ -108,16 +156,28 @@ class FilesystemOperationJournal:
         journal = cls(journal_path)
         try:
             entries = json.loads(journal_path.read_text(encoding="utf-8"))
+            committed, pending = [], []
+            committed_ids = set(committed_ids)
             for entry in entries if isinstance(entries, list) else []:
-                if entry.get("completed") or entry.get("operation_id") in set(committed_ids):
+                if entry.get("completed"):
                     continue
-                journal.operations.append(FilesystemOperation(
+                operation = FilesystemOperation(
                     operation_id=str(entry.get("operation_id") or uuid.uuid4().hex),
                     source=Path(entry["source"]) if entry.get("source") else None,
                     primary_destination=Path(entry["primary_destination"]) if entry.get("primary_destination") else None,
                     copied_destinations=[Path(value) for value in entry.get("copied_destinations", [])],
-                ))
+                    obsolete_locations=[Path(value) for value in entry.get("obsolete_locations", [])],
+                    desired_destinations=[Path(value) for value in entry.get("desired_destinations", [])],
+                    content_hash=entry.get("content_hash"),
+                )
+                (committed if operation.operation_id in committed_ids else pending).append(operation)
+            journal.operations = committed
+            journal.complete()
+            committed_unresolved = journal.operations
+            journal.operations = pending
             journal.rollback()
+            journal.operations = committed_unresolved + journal.operations
+            journal._persist()
         except (OSError, ValueError, TypeError, KeyError):
             # Keep malformed journals for manual repair rather than deleting data.
             return
@@ -129,6 +189,9 @@ class FilesystemOperationJournal:
                 "source": str(operation.source) if operation.source else None,
                 "primary_destination": str(operation.primary_destination) if operation.primary_destination else None,
                 "copied_destinations": [str(path) for path in operation.copied_destinations],
+                "obsolete_locations": [str(path) for path in operation.obsolete_locations],
+                "desired_destinations": [str(path) for path in operation.desired_destinations],
+                "content_hash": operation.content_hash,
                 "completed": operation.completed,
             }
             for operation in self.operations

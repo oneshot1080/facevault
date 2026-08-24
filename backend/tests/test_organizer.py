@@ -8,7 +8,8 @@ from sqlalchemy.orm import sessionmaker
 from facevault.db.models import Base, EventLog, Photo
 from facevault.engine.organizer import FileOrganizer, MoveResult
 from facevault.core.file_hash import sha256_file
-from facevault.db.models import Person
+from facevault.core.filesystem_operation import FilesystemOperationJournal
+from facevault.core.staging_allocation_service import DesiredLocation
 
 
 @pytest.fixture
@@ -97,26 +98,75 @@ def test_content_hash_same_bytes_different_names(tmp_path):
     assert sha256_file(first) == sha256_file(second)
 
 
-def test_person_directory_uses_display_name_without_person_id_directory(tmp_path):
-    organizer = FileOrganizer(tmp_path)
-    person = Person(person_id=42, display_name="Alice", status="active")
-    directory = organizer._person_directory(person)
+def test_organizer_executes_explicit_location_without_identity_policy(session, tmp_path):
+    source = tmp_path / "incoming.jpg"
+    source.write_bytes(b"explicit")
+    photo = _photo(session, source, sha256_file(source))
+    output = tmp_path / "library"
+    organizer = FileOrganizer(output)
 
-    assert directory == tmp_path / "Alice"
-    assert directory.is_dir()
-    assert not (tmp_path / "Person_42").exists()
+    result = organizer.organize_scanned_photo(
+        session,
+        photo,
+        journal=FilesystemOperationJournal(output / ".journal.json"),
+        desired_locations=(DesiredLocation("canonical", output / "Alice", 42),),
+    )
+
+    assert result.primary_destination == output / "Alice" / "incoming.jpg"
+    assert result.primary_destination.read_bytes() == b"explicit"
+    assert not (output / "Person_42").exists()
 
 
-@pytest.mark.parametrize(("name", "message"), [
-    ("DoNot_Scan", "reserved"),
-    ("..\\outside", "invalid"),
-])
-def test_person_directory_rejects_invalid_persisted_name_before_writing(tmp_path, name, message):
-    organizer = FileOrganizer(tmp_path)
-    person = Person(person_id=42, display_name=name, status="active")
+def test_organizer_refuses_to_choose_fallback_or_touch_forbidden_location(session, tmp_path):
+    source = tmp_path / "incoming.jpg"
+    source.write_bytes(b"explicit")
+    photo = _photo(session, source, sha256_file(source))
+    output = tmp_path / "library"
+    organizer = FileOrganizer(output)
 
-    with pytest.raises(ValueError, match=message):
-        organizer._person_directory(person)
+    missing = organizer.organize_scanned_photo(session, photo)
+    forbidden = organizer.organize_scanned_photo(
+        session,
+        photo,
+        journal=FilesystemOperationJournal(output / ".journal.json"),
+        desired_locations=(DesiredLocation("canonical", output / "DoNot_Scan", None),),
+    )
 
-    assert not any(tmp_path.iterdir())
-    assert not (tmp_path.parent / "outside").exists()
+    assert missing.error == "desired_locations_required"
+    assert forbidden.error == "forbidden_path"
+    assert source.is_file()
+    assert not output.exists()
+
+
+def test_organizer_uses_actual_bytes_for_collision_safety_with_legacy_logical_hash(session, tmp_path):
+    source = tmp_path / "incoming.jpg"
+    source.write_bytes(b"legacy bytes")
+    photo = _photo(session, source, "legacy-placeholder")
+    output = tmp_path / "library"
+
+    result = FileOrganizer(output).organize_scanned_photo(
+        session,
+        photo,
+        journal=FilesystemOperationJournal(output / ".journal.json"),
+        desired_locations=(DesiredLocation("canonical", output / "Alice", 42),),
+    )
+
+    assert result.error is None
+    assert result.primary_destination.read_bytes() == b"legacy bytes"
+
+
+def test_organizer_rejects_unjournaled_explicit_mutation(session, tmp_path):
+    source = tmp_path / "incoming.jpg"
+    source.write_bytes(b"journal required")
+    photo = _photo(session, source, sha256_file(source))
+    output = tmp_path / "library"
+
+    result = FileOrganizer(output).organize_scanned_photo(
+        session,
+        photo,
+        desired_locations=(DesiredLocation("canonical", output / "Alice", 42),),
+    )
+
+    assert result.error == "journal_required"
+    assert source.is_file()
+    assert not output.exists()
