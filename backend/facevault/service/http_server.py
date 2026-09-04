@@ -41,17 +41,30 @@ class _HttpHandler(BaseHTTPRequestHandler):
     def log_message(self, _format: str, *_args: object) -> None:
         """Keep request paths and headers out of logs."""
 
-    def do_GET(self) -> None:
-        if not self._authenticated():
+    def handle_one_request(self) -> None:
+        self.raw_requestline = self.rfile.readline(65537)
+        if len(self.raw_requestline) > 65536:
+            self._error(414, "validation_error", "Request line is too long")
             return
+        if not self.raw_requestline:
+            self.close_connection = True
+            return
+        if not self.parse_request() or not self._authenticated():
+            return
+        handler = getattr(self, f"do_{self.command}", None)
+        if handler is None:
+            self._error(404, "not_found", "Not found")
+            return
+        handler()
+        self.wfile.flush()
+
+    def do_GET(self) -> None:
         if self.path == "/health":
             self._send_json(200, {"status": "ok", "timestamp": datetime.now(timezone.utc).isoformat()})
             return
         self._error(404, "not_found", "Not found")
 
     def do_POST(self) -> None:
-        if not self._authenticated():
-            return
         if self._read_json() is None:
             return
         self._error(404, "not_found", "Not found")
@@ -59,7 +72,10 @@ class _HttpHandler(BaseHTTPRequestHandler):
     def _authenticated(self) -> bool:
         controller = self.server.controller
         supplied = self.headers.get("X-FaceVault-Token", "")
-        if not hmac.compare_digest(supplied, controller.launch_token):
+        if not hmac.compare_digest(
+            supplied.encode("utf-8", "surrogatepass"),
+            controller.launch_token.encode("utf-8", "surrogatepass"),
+        ):
             self._error(401, "unauthorized", "Unauthorized")
             return False
         return True

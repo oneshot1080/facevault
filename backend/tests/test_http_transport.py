@@ -42,6 +42,14 @@ def test_health_requires_the_launch_token_on_loopback(http_server):
     assert TOKEN not in raw
 
 
+def test_unsupported_method_and_non_ascii_token_return_standard_unauthorized(http_server):
+    for method, token in (("PUT", None), ("GET", "é")):
+        status, raw, payload = request(http_server, method, "/health", token=token)
+        assert status == 401
+        assert payload == {"code": "unauthorized", "message": "Unauthorized"}
+        assert TOKEN not in raw
+
+
 def test_malformed_json_returns_a_standard_error_without_the_token(http_server):
     status, raw, payload = request(
         http_server,
@@ -111,6 +119,7 @@ def test_cli_readiness_port_serves_authenticated_health(tmp_path):
     finally:
         process.terminate()
         process.wait(timeout=10)
+        assert process.stdout.read() == ""
 
 
 def test_already_dead_parent_shuts_the_server_down():
