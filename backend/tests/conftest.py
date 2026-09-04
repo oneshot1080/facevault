@@ -1,3 +1,5 @@
+import os
+
 import pytest
 from facevault.db import database
 from facevault import config
@@ -29,3 +31,16 @@ def cleanup_database_engines():
             database._SessionFactory = None
         except Exception:
             pass
+
+
+@pytest.fixture
+def http_server():
+    """A hermetic HTTP transport server with no real business library."""
+    from facevault.service.http_server import serve_http
+
+    server = serve_http(object(), "test-launch-token", os.getpid())
+    try:
+        yield server
+    finally:
+        server.shutdown()
+        server.wait_closed(timeout=2)

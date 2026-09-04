@@ -1,9 +1,9 @@
 """FaceVault CLI entry point."""
 from __future__ import annotations
 
+import json
 import logging
 import sys
-import time
 from pathlib import Path
 
 # Add backend directory to path
@@ -38,41 +38,9 @@ def _handle_uncaught_exception(exc_type, exc_value, exc_traceback):
 sys.excepthook = _handle_uncaught_exception
 
 
-@click.group(invoke_without_command=True)
-@click.pass_context
-def cli(ctx: click.Context) -> None:
+@click.group()
+def cli() -> None:
     """FaceVault — Face-recognition photo organiser for Intel Arc A370M."""
-    conda_python = r"C:\Users\Admin\miniconda3\envs\gpu_env\python.exe"
-    import os
-    import subprocess
-    import sys
-    
-    # If not running in the gpu_env Conda interpreter, respawn in that interpreter
-    current_exe = os.path.abspath(sys.executable).lower()
-    target_exe = os.path.abspath(conda_python).lower()
-    
-    if current_exe != target_exe and os.path.exists(conda_python):
-        logger.info("Current interpreter is %s. Respawning in Conda GPU interpreter: %s", sys.executable, conda_python)
-        try:
-            # Re-run the command using Conda python. 
-            # If argv[0] is the console script wrapper, we run it as a module: python -m facevault.main
-            import argparse
-            script_name = os.path.basename(sys.argv[0]).lower()
-            if script_name.startswith("facevault"):
-                args = [conda_python, "-m", "facevault.main"] + sys.argv[1:]
-            else:
-                args = [conda_python] + sys.argv
-                
-            ret = subprocess.call(args)
-            sys.exit(ret)
-        except Exception as e:
-            logger.error("Failed to respawn in Conda interpreter: %s", e)
-            # Fallback to current process if respawn fails
-            pass
-            
-    if ctx.invoked_subcommand is None:
-        # Default: launch gRPC server
-        ctx.invoke(run_grpc)
 
 
 @cli.command()
@@ -114,42 +82,36 @@ def remove_service() -> None:
     _remove()
 
 
-@cli.command("run-grpc")
-def run_grpc() -> None:
-    """Start the gRPC server to interface with the C# WinUI 3 Frontend."""
+@cli.command("run-http")
+@click.option("--launch-token", envvar="FACEVAULT_LAUNCH_TOKEN", required=True)
+@click.option("--parent-pid", envvar="FACEVAULT_PARENT_PID", required=True, type=click.IntRange(min=1))
+def run_http(launch_token: str, parent_pid: int) -> None:
+    """Start the authenticated loopback server for the desktop frontend."""
     from facevault.db.database import init_db
     from facevault.service.backend_instance import BackendInstanceLock
-    from facevault.service.grpc_server import serve
+    from facevault.service.http_server import serve_http
+
+    if not launch_token:
+        raise click.UsageError("--launch-token must be nonempty")
     with BackendInstanceLock.acquire() as instance_lock:
         if not instance_lock.acquired:
             logger.info("FaceVault backend is already running; skipping duplicate launch")
             return
 
         init_db()
-        click.echo("Starting FaceVault gRPC Server...")
-        server = serve()
+        server = serve_http(None, launch_token, parent_pid)
+        click.echo(json.dumps({"status": "ready", "port": server.port}, separators=(",", ":")))
         try:
-            shutdown_requested = getattr(server, "_shutdown_requested", None)
-            if shutdown_requested is None:
-                server.wait_for_termination()
-            else:
-                while not shutdown_requested.wait(0.25):
-                    pass
-                # The RPC handler has returned by the time the polling interval
-                # elapses; now allow active work up to the configured grace period.
-                time.sleep(0.25)
-                server.stop(60)
+            while not server.wait_closed(timeout=0.25):
+                pass
         except KeyboardInterrupt:
-            # Allow active RPCs/background jobs to finish during controlled shutdown.
-            server.stop(60)
+            server.shutdown()
         finally:
             runner = getattr(server, "_refinement_scheduler_runner", None)
             if runner is not None:
                 runner.stop()
-            proxy = getattr(server, "_named_pipe_proxy", None)
-            if proxy is not None:
-                proxy.stop()
-            click.echo("gRPC Server stopped.")
+            server.shutdown()
+            server.wait_closed(timeout=5)
 
 
 if __name__ == "__main__":
