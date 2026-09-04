@@ -1,6 +1,7 @@
 import pytest
 import grpc
 import cv2
+import logging
 import numpy as np
 import threading
 from concurrent import futures
@@ -56,6 +57,31 @@ def test_grpc_ingestion_propagates_force_reprocess(grpc_client, tmp_path, monkey
     ))
     assert updates[-1].finished is True
     assert seen == [True]
+
+
+def test_scan_failure_log_does_not_disclose_media_path(tmp_path, monkeypatch, caplog):
+    from facevault.core.ingestion_service import IngestionService
+
+    init_db(tmp_path / "log.db")
+    media_path = tmp_path / "private.jpg"
+    media_path.write_bytes(b"image")
+    servicer = PhotoManagementServicer()
+    monkeypatch.setattr(servicer, "_get_engines", lambda *_args: (object(), object()))
+    monkeypatch.setattr(
+        IngestionService,
+        "ingest_file",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(RuntimeError(str(media_path))),
+    )
+    caplog.set_level(logging.ERROR, logger="facevault.service.grpc_server")
+
+    updates = list(servicer.IngestPhotos(
+        photomgmt_pb2.IngestRequest(paths=[str(media_path)]),
+        None,
+    ))
+
+    assert updates[-1].finished is True
+    assert str(media_path) not in caplog.text
+    assert "RuntimeError" in caplog.text
 
 
 @pytest.mark.parametrize(
@@ -121,3 +147,9 @@ def test_scan_progress_returns_last_scan_snapshot():
     assert progress.processed == 3
     assert progress.moved == 2
     assert progress.current_file == "last.jpg"
+
+
+def test_refinement_rpc_streams_completion_when_empty(grpc_client):
+    updates = list(grpc_client.TriggerRefinement(photomgmt_pb2.RefineRequest(max_candidates=10)))
+    assert updates
+    assert updates[-1].finished is True

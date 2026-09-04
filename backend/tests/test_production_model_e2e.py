@@ -22,8 +22,7 @@ from facevault.db.database import get_session, init_db
 from facevault.db.models import Face, Person, Subcluster, SubclusterMember, StagingItem, Embedding
 from facevault.engine.face_engine import FaceEngine
 from facevault.engine.yolo_engine import YoloEngine
-from facevault.service import photomgmt_pb2
-from facevault.service.grpc_server import PhotoManagementServicer
+from facevault.service.backend_api import BackendApi
 
 
 MODEL_DIR = Path.home() / ".insightface" / "models" / "buffalo_l"
@@ -110,15 +109,8 @@ def test_production_models_ingest_refine_merge_undo(tmp_path):
     finally:
         session.close()
 
-    response = PhotoManagementServicer().MergePersons(
-        photomgmt_pb2.MergeRequest(
-            source_person_id=source_id,
-            target_person_id=target_id,
-            batch_id="production-merge",
-        ),
-        None,
-    )
-    assert response.success is True
+    response = BackendApi().merge_persons(source_id, target_id, "production-merge")
+    assert response["success"] is True
     session = get_session()
     try:
         assert session.get(Person, source_id).status == "merged"

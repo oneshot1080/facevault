@@ -10,6 +10,9 @@ import logging
 import os
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlsplit
+
+from facevault.service.backend_api import BackendApi, InternalApiError, NotFoundError, ValidationError
 
 
 logger = logging.getLogger(__name__)
@@ -59,15 +62,346 @@ class _HttpHandler(BaseHTTPRequestHandler):
         self.wfile.flush()
 
     def do_GET(self) -> None:
-        if self.path == "/health":
+        self._dispatch(self._do_get)
+
+    def do_POST(self) -> None:
+        self._dispatch(self._do_post)
+
+    def do_PATCH(self) -> None:
+        self._dispatch(self._do_patch)
+
+    def do_DELETE(self) -> None:
+        self._dispatch(self._do_delete)
+
+    def _do_get(self) -> None:
+        path, query = self._target()
+        if path == "/health":
+            self._validate_query(query, set())
             self._send_json(200, {"status": "ok", "timestamp": datetime.now(timezone.utc).isoformat()})
+            return
+        if path == "/dashboard":
+            self._validate_query(query, set())
+            self._invoke(self.server.controller.backend_api.get_dashboard)
+            return
+        if path == "/config":
+            self._validate_query(query, set())
+            self._invoke(self.server.controller.backend_api.get_config)
+            return
+        if path == "/folders":
+            self._validate_query(query, set())
+            self._invoke(self.server.controller.backend_api.get_folders)
+            return
+        if path == "/persons":
+            self._validate_query(query, set())
+            self._invoke(self.server.controller.backend_api.get_persons)
+            return
+        if path == "/staging":
+            self._validate_query(query, {"filterType", "tag", "tagMode", "sourceState", "limit", "offset"})
+            tag_mode = self._query_value(query, "tagMode", "all").lower()
+            if tag_mode not in {"all", "any"}:
+                raise ValidationError("tagMode must be all or any")
+            self._invoke(
+                self.server.controller.backend_api.get_staging_items,
+                self._query_value(query, "filterType", "all"),
+                query.get("tag", []),
+                tag_mode,
+                self._query_value(query, "sourceState", ""),
+                self._query_int(query, "limit", 50, positive=True),
+                self._query_int(query, "offset", 0),
+            )
+            return
+        if path == "/events":
+            self._validate_query(query, {"filterActor", "limit", "offset"})
+            actor = self._query_value(query, "filterActor", "all")
+            if actor not in {"all", "system", "user"}:
+                raise ValidationError("filterActor must be all, system, or user")
+            self._invoke(
+                self.server.controller.backend_api.get_events,
+                actor,
+                self._query_int(query, "limit", 50, positive=True),
+                self._query_int(query, "offset", 0),
+            )
             return
         self._error(404, "not_found", "Not found")
 
-    def do_POST(self) -> None:
-        if self._read_json() is None:
+    def _do_post(self) -> None:
+        path, query = self._target()
+        self._validate_query(query, set())
+        api = self.server.controller.backend_api
+        if path == "/backend/shutdown":
+            self._send_json(200, {"success": True, "message": "Shutdown scheduled"})
+            threading.Thread(
+                target=self.server.controller.shutdown,
+                name="facevault-http-shutdown",
+                daemon=True,
+            ).start()
+            return
+        if path == "/operations/gpu-benchmark":
+            self._invoke(api.run_gpu_benchmark)
+            return
+        if path.startswith("/events/") and path.endswith("/undo"):
+            parts = path.strip("/").split("/")
+            if len(parts) == 3:
+                self._invoke(api.undo, self._route_id(parts[1], "event id"))
+                return
+        body = self._read_json()
+        if body is None:
+            return
+        if path == "/persons":
+            self._fields(body, {"name", "samplePath"})
+            self._invoke(api.create_person, self._string(body, "name"), self._string(body, "samplePath"))
+            return
+        if path == "/persons/merge":
+            self._fields(body, {"sourcePersonId", "targetPersonId", "batchId"})
+            self._invoke(
+                api.merge_persons,
+                self._integer(body, "sourcePersonId", positive=True),
+                self._integer(body, "targetPersonId", positive=True),
+                self._string(body, "batchId"),
+            )
+            return
+        parts = path.strip("/").split("/")
+        if len(parts) == 3 and parts[0] == "persons" and parts[2] == "samples":
+            self._fields(body, {"samplePath"})
+            self._invoke(
+                api.add_sample,
+                self._route_id(parts[1], "person id"),
+                self._string(body, "samplePath"),
+            )
+            return
+        if path == "/staging/resolve":
+            self._fields(body, {"stagingIds", "resolution"})
+            staging_ids = self._integer_list(body, "stagingIds", positive=True)
+            if not staging_ids:
+                raise ValidationError("stagingIds must not be empty")
+            self._invoke(api.resolve_staging_items, staging_ids, self._string(body, "resolution", nonempty=True))
+            return
+        if len(parts) == 4 and parts[0] == "staging" and parts[2:] == ["replacement", "check"]:
+            self._fields(body, {"replacementPath"})
+            self._invoke(
+                api.check_staging_replacement,
+                self._route_id(parts[1], "staging id"),
+                self._string(body, "replacementPath", nonempty=True),
+            )
+            return
+        if len(parts) == 3 and parts[0] == "staging" and parts[2] == "replacement":
+            self._fields(body, {"replacementPath", "confirmed"})
+            self._invoke(
+                api.attach_staging_replacement,
+                self._route_id(parts[1], "staging id"),
+                self._string(body, "replacementPath", nonempty=True),
+                self._boolean(body, "confirmed"),
+            )
+            return
+        if path == "/events/undo-batch":
+            self._fields(body, {"batchId"})
+            self._invoke(api.undo_batch, self._string(body, "batchId", nonempty=True))
+            return
+        if path == "/operations/faces/assign":
+            self._fields(body, {"faceIds", "personId", "subclusterId", "requestId"})
+            self._invoke(
+                api.assign_faces,
+                self._integer_list(body, "faceIds", positive=True),
+                self._integer(body, "personId"),
+                self._integer(body, "subclusterId"),
+                self._string(body, "requestId"),
+            )
+            return
+        if path in {"/operations/composite/preview", "/operations/composite/apply"}:
+            self._fields(
+                body,
+                {"actionType", "sourcePersonId", "targetPersonId", "targetIds", "requestId"},
+            )
+            method = api.preview_composite_action if path.endswith("/preview") else api.apply_composite_action
+            self._invoke(
+                method,
+                self._string(body, "actionType", nonempty=True),
+                self._integer(body, "sourcePersonId"),
+                self._integer(body, "targetPersonId"),
+                self._integer_list(body, "targetIds"),
+                self._string(body, "requestId"),
+            )
             return
         self._error(404, "not_found", "Not found")
+
+    def _do_patch(self) -> None:
+        path, query = self._target()
+        self._validate_query(query, set())
+        body = self._read_json()
+        if body is None:
+            return
+        api = self.server.controller.backend_api
+        if path == "/config":
+            self._fields(body, {"settings"})
+            settings = body["settings"]
+            if not isinstance(settings, dict) or any(
+                not isinstance(key, str) or not isinstance(value, str) for key, value in settings.items()
+            ):
+                raise ValidationError("settings must be an object")
+            self._invoke(api.update_config, settings)
+            return
+        if path == "/folders":
+            self._fields(body, {"watchedFolders", "excludeFolders"})
+            self._invoke(
+                api.update_folders,
+                self._string_list(body, "watchedFolders"),
+                self._string_list(body, "excludeFolders"),
+            )
+            return
+        parts = path.strip("/").split("/")
+        if len(parts) == 2 and parts[0] == "persons":
+            self._fields(body, set(), {"name", "customThreshold"})
+            if not body:
+                raise ValidationError("At least one person field is required")
+            kwargs = {}
+            if "name" in body:
+                kwargs["name"] = self._string(body, "name")
+            if "customThreshold" in body:
+                kwargs["custom_threshold"] = self._number(body, "customThreshold")
+            self._invoke(api.update_person, self._route_id(parts[1], "person id"), **kwargs)
+            return
+        self._error(404, "not_found", "Not found")
+
+    def _do_delete(self) -> None:
+        path, query = self._target()
+        self._validate_query(query, set())
+        parts = path.strip("/").split("/")
+        if len(parts) == 2 and parts[0] == "persons":
+            self._invoke(
+                self.server.controller.backend_api.delete_person,
+                self._route_id(parts[1], "person id"),
+            )
+            return
+        self._error(404, "not_found", "Not found")
+
+    def _dispatch(self, route) -> None:
+        try:
+            route()
+        except ValidationError as exc:
+            self._error(400, "validation_error", str(exc))
+        except NotFoundError as exc:
+            self._error(404, "not_found", str(exc))
+        except InternalApiError:
+            self._error(500, "internal_error", "Internal server error")
+        except Exception as exc:
+            logger.error("HTTP API request failed: %s", type(exc).__name__)
+            self._error(500, "internal_error", "Internal server error")
+
+    def _invoke(self, method, *args, **kwargs) -> None:
+        self._send_json(200, method(*args, **kwargs))
+
+    def _target(self) -> tuple[str, dict[str, list[str]]]:
+        parsed = urlsplit(self.path)
+        return parsed.path, parse_qs(parsed.query, keep_blank_values=True)
+
+    @staticmethod
+    def _validate_query(query: dict[str, list[str]], allowed: set[str]) -> None:
+        unknown = set(query) - allowed
+        if unknown:
+            raise ValidationError(f"Unsupported query field: {sorted(unknown)[0]}")
+
+    @staticmethod
+    def _route_id(raw: str, name: str) -> int:
+        try:
+            value = int(raw)
+        except ValueError as exc:
+            raise ValidationError(f"{name} must be an integer") from exc
+        if value <= 0:
+            raise ValidationError(f"{name} must be positive")
+        return value
+
+    @staticmethod
+    def _query_value(query: dict[str, list[str]], name: str, default: str) -> str:
+        values = query.get(name)
+        if values is None:
+            return default
+        if len(values) != 1:
+            raise ValidationError(f"{name} must be supplied once")
+        return values[0]
+
+    def _query_int(
+        self,
+        query: dict[str, list[str]],
+        name: str,
+        default: int,
+        *,
+        positive: bool = False,
+    ) -> int:
+        raw = self._query_value(query, name, str(default))
+        try:
+            value = int(raw)
+        except ValueError as exc:
+            raise ValidationError(f"{name} must be an integer") from exc
+        if positive and value <= 0:
+            raise ValidationError(f"{name} must be positive")
+        if value < 0:
+            raise ValidationError(f"{name} must be non-negative")
+        return value
+
+    @staticmethod
+    def _fields(body: dict, required: set[str], optional: set[str] | None = None) -> None:
+        optional = optional or set()
+        missing = required - set(body)
+        if missing:
+            raise ValidationError(f"Missing field: {sorted(missing)[0]}")
+        unknown = set(body) - required - optional
+        if unknown:
+            raise ValidationError(f"Unsupported field: {sorted(unknown)[0]}")
+
+    @staticmethod
+    def _string(body: dict, name: str, *, nonempty: bool = False) -> str:
+        value = body[name]
+        if not isinstance(value, str):
+            raise ValidationError(f"{name} must be a string")
+        if nonempty and not value.strip():
+            raise ValidationError(f"{name} must not be empty")
+        return value
+
+    @staticmethod
+    def _boolean(body: dict, name: str) -> bool:
+        value = body[name]
+        if not isinstance(value, bool):
+            raise ValidationError(f"{name} must be a boolean")
+        return value
+
+    @staticmethod
+    def _number(body: dict, name: str) -> float:
+        value = body[name]
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValidationError(f"{name} must be a number")
+        return float(value)
+
+    @staticmethod
+    def _integer(body: dict, name: str, *, positive: bool = False) -> int:
+        value = body[name]
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise ValidationError(f"{name} must be an integer")
+        if positive and value <= 0:
+            raise ValidationError(f"{name} must be positive")
+        if value < 0:
+            raise ValidationError(f"{name} must be non-negative")
+        return value
+
+    @classmethod
+    def _integer_list(cls, body: dict, name: str, *, positive: bool = False) -> list[int]:
+        values = body[name]
+        if not isinstance(values, list):
+            raise ValidationError(f"{name} must be an array")
+        for value in values:
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise ValidationError(f"{name} must contain integers")
+            if positive and value <= 0:
+                raise ValidationError(f"{name} must contain positive integers")
+            if value < 0:
+                raise ValidationError(f"{name} must contain non-negative integers")
+        return values
+
+    @staticmethod
+    def _string_list(body: dict, name: str) -> list[str]:
+        values = body[name]
+        if not isinstance(values, list) or any(not isinstance(value, str) for value in values):
+            raise ValidationError(f"{name} must be an array of strings")
+        return values
 
     def _authenticated(self) -> bool:
         controller = self.server.controller
@@ -93,9 +427,16 @@ class _HttpHandler(BaseHTTPRequestHandler):
         if not 0 <= content_length <= _MAX_BODY_BYTES:
             self._error(400, "validation_error", "Request body is too large")
             return None
+
+        def reject_nonstandard_number(value: str) -> None:
+            raise ValueError(value)
+
         try:
-            payload = json.loads(self.rfile.read(content_length))
-        except (UnicodeDecodeError, json.JSONDecodeError):
+            payload = json.loads(
+                self.rfile.read(content_length),
+                parse_constant=reject_nonstandard_number,
+            )
+        except (UnicodeDecodeError, json.JSONDecodeError, ValueError):
             self._error(400, "validation_error", "Invalid JSON body")
             return None
         if not isinstance(payload, dict):
@@ -175,4 +516,6 @@ def serve_http(
     """Start the authenticated HTTP server on an OS-selected loopback port."""
     if not launch_token:
         raise ValueError("launch_token must be nonempty")
+    if backend_api is None:
+        backend_api = BackendApi()
     return HttpServerController(backend_api, launch_token, parent_pid, host, port).start()
