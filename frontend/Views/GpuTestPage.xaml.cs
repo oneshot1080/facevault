@@ -14,7 +14,7 @@ namespace FaceVault.Views
         public GpuTestPage()
         {
             this.InitializeComponent();
-            _backendClient = new HttpBackendClient();
+            _backendClient = App.BackendClient;
             this.Loaded += GpuTestPage_Loaded;
         }
 

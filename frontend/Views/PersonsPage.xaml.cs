@@ -62,7 +62,7 @@ namespace FaceVault.Views
         public PersonsPage()
         {
             this.InitializeComponent();
-            _backendClient = new HttpBackendClient();
+            _backendClient = App.BackendClient;
             _commandBus = new UserActionCommandBus(_backendClient);
             PersonsListView.ItemsSource = _filteredPersons;
             PersonPhotosGridView.ItemsSource = _selectedPhotos;

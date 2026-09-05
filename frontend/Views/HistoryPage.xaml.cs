@@ -19,7 +19,7 @@ namespace FaceVault.Views
         public HistoryPage()
         {
             this.InitializeComponent();
-            _backendClient = new HttpBackendClient();
+            _backendClient = App.BackendClient;
             HistoryListView.ItemsSource = _filteredEvents;
             this.Loaded += HistoryPage_Loaded;
             this.Unloaded += HistoryPage_Unloaded;

@@ -19,7 +19,7 @@ namespace FaceVault.Views
         public FoldersPage()
         {
             this.InitializeComponent();
-            _backendClient = new HttpBackendClient();
+            _backendClient = App.BackendClient;
             
             WatchedListView.ItemsSource = _watchedFolders;
             ExcludedListView.ItemsSource = _excludedFolders;

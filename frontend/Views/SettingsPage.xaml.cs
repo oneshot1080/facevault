@@ -18,7 +18,7 @@ namespace FaceVault.Views
         public SettingsPage()
         {
             this.InitializeComponent();
-            _backendClient = new HttpBackendClient();
+            _backendClient = App.BackendClient;
             _commandBus = new UserActionCommandBus(_backendClient);
             this.Loaded += SettingsPage_Loaded;
         }

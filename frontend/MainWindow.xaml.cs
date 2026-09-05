@@ -10,7 +10,7 @@ namespace FaceVault
 {
     public sealed partial class MainWindow : Window
     {
-        private readonly IBackendClient _backendClient = new Services.HttpBackendClient();
+        private readonly IBackendClient _backendClient = App.BackendClient;
 
         public MainWindow()
         {

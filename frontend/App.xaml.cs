@@ -4,6 +4,8 @@ using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
 using System.Diagnostics;
 using System;
+using System.Net.Http;
+using System.Threading;
 using System.Threading.Tasks;
 using FaceVault.Services;
 
@@ -13,6 +15,9 @@ namespace FaceVault
     {
         public static Window? MainWindow { get; private set; }
         public static IScanSessionCoordinator ScanSession { get; private set; } = null!;
+        public static IBackendClient BackendClient { get; private set; } = null!;
+        private static readonly HttpClient _httpClient = new HttpClient();
+
         private Window? m_window;
         private Process? _backendProcess;
         private DispatcherQueueTimer? _heartbeatTimer;
@@ -21,6 +26,9 @@ namespace FaceVault
         private AppWindow? _appWindow;
         private bool _shutdownInProgress;
         private bool _shutdownComplete;
+
+        [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+        private static extern int MessageBox(IntPtr hWnd, string text, string caption, uint type);
 
         public App()
         {
@@ -52,9 +60,24 @@ namespace FaceVault
 
         protected override async void OnLaunched(LaunchActivatedEventArgs args)
         {
-            await EnsureBackendReadyAsync();
+            var mainInstance = Microsoft.Windows.AppLifecycle.AppInstance.FindOrRegisterForKey("FaceVault");
+            if (!mainInstance.IsCurrent)
+            {
+                await mainInstance.RedirectActivationToAsync(Microsoft.Windows.AppLifecycle.AppInstance.GetCurrent().GetActivatedEventArgs());
+                Exit();
+                return;
+            }
+
+            var ready = await EnsureBackendReadyAsync();
+            if (!ready)
+            {
+                await ShowStartupFailureDialogAsync();
+                Exit();
+                return;
+            }
+
             ScanSession ??= ScanSessionRegistration.Create(
-                new HttpBackendClient(),
+                BackendClient,
                 AppDataChangeNotifier.PublishScanCompleted);
             m_window = new MainWindow();
             MainWindow = m_window;
@@ -62,6 +85,22 @@ namespace FaceVault
             _appWindow.Closing += AppWindow_Closing;
             StartHeartbeat();
             m_window.Activate();
+        }
+
+        private static Task ShowStartupFailureDialogAsync()
+        {
+            try
+            {
+                MessageBox(
+                    IntPtr.Zero,
+                    "FaceVault could not start or connect to the local backend service.\n\n" +
+                    "Please verify your Python environment or check 'frontend_startup.log' for details.\n\n" +
+                    "The application will now exit.",
+                    "FaceVault - Startup Error",
+                    0x10 /* MB_ICONERROR */);
+            }
+            catch { }
+            return Task.CompletedTask;
         }
 
         private void StartHeartbeat()
@@ -76,10 +115,16 @@ namespace FaceVault
         {
             try
             {
-                var ping = new HttpBackendClient().PingAsync();
+                if (BackendClient == null)
+                    throw new InvalidOperationException("BackendClient is not initialized.");
+
+                var ping = BackendClient.PingAsync();
                 if (await Task.WhenAny(ping, Task.Delay(TimeSpan.FromSeconds(3))) != ping)
                     throw new TimeoutException("Backend heartbeat timed out");
-                await ping;
+                var health = await ping;
+                if (health == null || !string.Equals(health.Status, "healthy", StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("Backend heartbeat returned non-healthy status.");
+
                 _restartPolicy.RecordHeartbeatSuccess();
             }
             catch
@@ -96,32 +141,45 @@ namespace FaceVault
             try
             {
                 if (_backendProcess != null && !_backendProcess.HasExited)
-                    _backendProcess.Kill();
+                {
+                    _backendProcess.Kill(entireProcessTree: true);
+                    await _backendProcess.WaitForExitAsync();
+                }
             }
             catch { }
-            await EnsureBackendReadyAsync();
+            finally
+            {
+                _backendProcess = null;
+            }
+
+            var ready = await EnsureBackendReadyAsync();
+            if (ready && ScanSession != null)
+            {
+                ScanSession = ScanSessionRegistration.Create(
+                    BackendClient,
+                    AppDataChangeNotifier.PublishScanCompleted);
+            }
         }
 
         private async Task<bool> EnsureBackendReadyAsync()
         {
             return await _startupCoordinator.EnsureReadyAsync(
                 PingBackendAsync,
-                () =>
-                {
-                    StartBackend();
-                    return Task.CompletedTask;
-                });
+                StartBackendAsync);
         }
 
         private static async Task<bool> PingBackendAsync()
         {
+            if (BackendClient == null)
+                return false;
+
             try
             {
-                var ping = new HttpBackendClient().PingAsync();
+                var ping = BackendClient.PingAsync();
                 if (await Task.WhenAny(ping, Task.Delay(TimeSpan.FromSeconds(2))) != ping)
                     return false;
-                await ping;
-                return true;
+                var health = await ping;
+                return health != null && string.Equals(health.Status, "healthy", StringComparison.OrdinalIgnoreCase);
             }
             catch
             {
@@ -131,45 +189,48 @@ namespace FaceVault
 
         private void StartBackend()
         {
+            StartBackendAsync().GetAwaiter().GetResult();
+        }
+
+        private async Task StartBackendAsync()
+        {
             var logPath = System.IO.Path.Combine(System.AppDomain.CurrentDomain.BaseDirectory, "frontend_startup.log");
             try
             {
-                var pythonExe = @"C:\Users\Admin\miniconda3\envs\gpu_env\python.exe";
-                var workingDir = System.IO.Path.GetFullPath(System.IO.Path.Combine(System.AppDomain.CurrentDomain.BaseDirectory, @"..\..\..\..\..\..\backend"));
-                
-                System.IO.File.WriteAllText(logPath, $"Starting backend...\nPython: {pythonExe}\nWorking Dir: {workingDir}\n");
-                
-                if (!System.IO.File.Exists(pythonExe))
-                {
-                    System.IO.File.AppendAllText(logPath, $"Error: Python executable not found at {pythonExe}\n");
-                }
-                if (!System.IO.Directory.Exists(workingDir))
-                {
-                    System.IO.File.AppendAllText(logPath, $"Error: Working directory not found at {workingDir}\n");
-                }
-                
-                var startInfo = new ProcessStartInfo
-                {
-                    FileName = pythonExe,
-                    Arguments = "-m facevault.main run-grpc",
-                    WorkingDirectory = workingDir,
-                    CreateNoWindow = true,
-                    UseShellExecute = false
-                };
-                
+                var token = BackendStartupCoordinator.GenerateLaunchToken();
+                var startInfo = BackendStartupCoordinator.CreateProcessStartInfo(
+                    token: token,
+                    parentPid: Environment.ProcessId);
+
+                System.IO.File.WriteAllText(logPath, $"Starting backend...\nPython: {startInfo.FileName}\nWorking Dir: {startInfo.WorkingDirectory}\nParent PID: {Environment.ProcessId}\n");
+
                 _backendProcess = Process.Start(startInfo);
                 if (_backendProcess == null)
                 {
-                     System.IO.File.AppendAllText(logPath, "Process.Start returned null\n");
+                    System.IO.File.AppendAllText(logPath, "Process.Start returned null\n");
+                    throw new InvalidOperationException("Failed to start backend process.");
                 }
-                else
+
+                System.IO.File.AppendAllText(logPath, $"Backend started with PID: {_backendProcess.Id}\nWaiting for readiness on stdout...\n");
+
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                var port = await BackendStartupCoordinator.ReadReadinessPortAsync(_backendProcess.StandardOutput, cts.Token);
+                System.IO.File.AppendAllText(logPath, $"Backend ready on port: {port}\n");
+
+                var baseUri = new Uri($"http://127.0.0.1:{port}/");
+                BackendClient = new HttpBackendClient(_httpClient, baseUri, token);
+
+                var health = await BackendClient.PingAsync();
+                System.IO.File.AppendAllText(logPath, $"Initial ping result: {health?.Status}\n");
+                if (health == null || !string.Equals(health.Status, "healthy", StringComparison.OrdinalIgnoreCase))
                 {
-                     System.IO.File.AppendAllText(logPath, $"Backend started with PID: {_backendProcess.Id}\n");
+                    throw new InvalidOperationException("Backend reported readiness but health ping was not acknowledged.");
                 }
             }
             catch (System.Exception ex)
             {
                 System.IO.File.AppendAllText(logPath, "Failed to start backend: " + ex.ToString() + "\n");
+                throw;
             }
         }
 
@@ -196,8 +257,11 @@ namespace FaceVault
                     var deadline = DateTime.UtcNow.Add(BackendLifecyclePolicy.ShutdownGracePeriod);
                     try
                     {
-                        var shutdown = new HttpBackendClient().ShutdownAsync();
-                        await Task.WhenAny(shutdown, Task.Delay(Remaining(deadline)));
+                        if (BackendClient != null)
+                        {
+                            var shutdown = BackendClient.ShutdownAsync();
+                            await Task.WhenAny(shutdown, Task.Delay(Remaining(deadline)));
+                        }
                     }
                     catch { }
 
@@ -214,6 +278,11 @@ namespace FaceVault
             catch { }
             finally
             {
+                try
+                {
+                    _httpClient.Dispose();
+                }
+                catch { }
                 _shutdownComplete = true;
                 _shutdownInProgress = false;
                 m_window?.Close();
@@ -227,4 +296,3 @@ namespace FaceVault
         }
     }
 }
-

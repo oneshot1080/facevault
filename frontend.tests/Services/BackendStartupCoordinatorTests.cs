@@ -56,4 +56,29 @@ public sealed class BackendStartupCoordinatorTests
 
         ready.Should().BeFalse();
     }
+
+    [Fact]
+    public async Task EnsureReadyAsync_ReturnsFalse_WhenSpawnThrowsException()
+    {
+        var coordinator = new BackendStartupCoordinator(TimeSpan.FromMilliseconds(5), TimeSpan.FromMilliseconds(50));
+
+        var ready = await coordinator.EnsureReadyAsync(
+            () => Task.FromResult(false),
+            () => throw new InvalidOperationException("Failed to launch backend process"));
+
+        ready.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task EnsureReadyAsync_Succeeds_WhenPingBecomesTrueAfterDelay()
+    {
+        var coordinator = new BackendStartupCoordinator(TimeSpan.FromMilliseconds(10), TimeSpan.FromMilliseconds(200));
+        var pings = 0;
+        Task<bool> Ping() => Task.FromResult(++pings >= 3);
+
+        var ready = await coordinator.EnsureReadyAsync(Ping, () => Task.CompletedTask);
+
+        ready.Should().BeTrue();
+        pings.Should().BeGreaterThanOrEqualTo(3);
+    }
 }

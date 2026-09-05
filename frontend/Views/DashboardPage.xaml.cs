@@ -15,7 +15,7 @@ namespace FaceVault.Views
         public DashboardPage()
         {
             InitializeComponent();
-            _backendClient = new HttpBackendClient();
+            _backendClient = App.BackendClient;
             ActivityLogList.ItemsSource = _recentLogs;
             Loaded += DashboardPage_Loaded;
             Unloaded += DashboardPage_Unloaded;

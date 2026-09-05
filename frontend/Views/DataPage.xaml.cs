@@ -29,7 +29,7 @@ namespace FaceVault.Views
         public DataPage()
         {
             this.InitializeComponent();
-            _backendClient = new HttpBackendClient();
+            _backendClient = App.BackendClient;
             PersonsThresholdListView.ItemsSource = _persons;
 
             this.Loaded += DataPage_Loaded;

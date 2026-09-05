@@ -16,7 +16,7 @@ namespace FaceVault.Views
         public AuditLogPage()
         {
             this.InitializeComponent();
-            _backendClient = new HttpBackendClient();
+            _backendClient = App.BackendClient;
             LogsListView.ItemsSource = _logs;
 
             this.Loaded += AuditLogPage_Loaded;

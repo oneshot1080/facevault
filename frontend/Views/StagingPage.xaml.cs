@@ -82,7 +82,7 @@ namespace FaceVault.Views
             InitializeComponent();
             SourceStateFilter.ItemsSource = new[] { "", "missing", "replacement_pending", "data_error", "scan_result_changed" };
             SystemTagFilter.ItemsSource = new[] { "unidentified", "low_quality", "ambiguous_match", "missing_source", "replacement_pending", "preview_unavailable", "video", "data_error", "scan_result_changed" };
-            _backendClient = new HttpBackendClient();
+            _backendClient = App.BackendClient;
             _commandBus = new UserActionCommandBus(_backendClient);
             StagingListView.ItemsSource = _items;
             Unloaded += StagingPage_Unloaded;
