@@ -9,13 +9,13 @@ namespace FaceVault.Views
 {
     public sealed partial class DashboardPage : Page
     {
-        private readonly IGrpcService _grpcService;
+        private readonly IBackendClient _backendClient;
         private readonly ObservableCollection<string> _recentLogs = new();
 
         public DashboardPage()
         {
             InitializeComponent();
-            _grpcService = new GrpcService();
+            _backendClient = new HttpBackendClient();
             ActivityLogList.ItemsSource = _recentLogs;
             Loaded += DashboardPage_Loaded;
             Unloaded += DashboardPage_Unloaded;
@@ -41,7 +41,7 @@ namespace FaceVault.Views
             try
             {
                 StatusText.Text = "Loading dashboard data...";
-                var data = await _grpcService.GetDashboardAsync();
+                var data = await _backendClient.GetDashboardAsync();
                 TotalPhotosText.Text = data.TotalPhotos.ToString("N0");
                 ActivePersonsText.Text = data.ActivePersons.ToString("N0");
                 NewFacesText.Text = data.StagingItemsCount.ToString("N0");

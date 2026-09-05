@@ -5,7 +5,6 @@ using System.Collections.ObjectModel;
 using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using FaceVault.Proto;
 using FaceVault.Services;
 
 namespace FaceVault.Views
@@ -24,13 +23,13 @@ namespace FaceVault.Views
 
     public partial class DataPage : Page
     {
-        private readonly IGrpcService _grpcService;
+        private readonly IBackendClient _backendClient;
         private readonly ObservableCollection<PersonThresholdItem> _persons = new();
 
         public DataPage()
         {
             this.InitializeComponent();
-            _grpcService = new GrpcService();
+            _backendClient = new HttpBackendClient();
             PersonsThresholdListView.ItemsSource = _persons;
 
             this.Loaded += DataPage_Loaded;
@@ -88,19 +87,12 @@ namespace FaceVault.Views
             }
         }
 
-        private async Task LoadAnalyticsAsync()
+        private Task LoadAnalyticsAsync()
         {
-            try
-            {
-                var eer = await _grpcService.GetEerThresholdsAsync();
-                EerValueText.Text = eer.EerValue.ToString("F4");
-                FarValueText.Text = eer.FarValue.ToString("F4");
-                FrrValueText.Text = eer.FrrValue.ToString("F4");
-            }
-            catch (Exception ex)
-            {
-                StatusText.Text = $"Error loading EER: {ex.Message}";
-            }
+            EerValueText.Text = "Not measured";
+            FarValueText.Text = "Not measured";
+            FrrValueText.Text = "Not measured";
+            return Task.CompletedTask;
         }
 
         private async Task LoadPersonsAsync()
@@ -108,7 +100,7 @@ namespace FaceVault.Views
             try
             {
                 _persons.Clear();
-                var pList = await _grpcService.GetPersonsAsync();
+                var pList = await _backendClient.GetPersonsAsync();
                 foreach (var p in pList.Items)
                 {
                     _persons.Add(new PersonThresholdItem
@@ -116,8 +108,8 @@ namespace FaceVault.Views
                         Id = p.Id,
                         Name = p.Name,
                         AverageSimilarity = p.AverageSimilarity,
-                        DynamicThreshold = p.DynamicThreshold,
-                        CustomThresholdText = p.CustomThreshold < 0 ? "" : p.CustomThreshold.ToString("F4")
+                        DynamicThreshold = p.DynamicThreshold ?? 0,
+                        CustomThresholdText = p.CustomThreshold is null or < 0 ? "" : p.CustomThreshold.Value.ToString("F4")
                     });
                 }
             }
@@ -176,7 +168,7 @@ namespace FaceVault.Views
                     thresh = parsed;
                 }
 
-                var response = await _grpcService.UpdatePersonThresholdAsync(item.Id, thresh);
+                var response = await _backendClient.UpdatePersonThresholdAsync(item.Id, thresh);
                 if (response.Success)
                 {
                     StatusText.Text = $"Successfully set threshold for {item.Name} to {(thresh < 0 ? "Auto" : thresh.ToString("F4"))}.";

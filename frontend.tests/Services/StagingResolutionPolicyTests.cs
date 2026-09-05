@@ -1,4 +1,4 @@
-using FaceVault.Proto;
+using System;
 using FaceVault.Services;
 using Xunit;
 
@@ -20,7 +20,7 @@ public sealed class StagingResolutionPolicyTests
     [Fact]
     public void TryBuildPersonResolution_builds_assign_for_the_selected_person()
     {
-        var person = new PersonItem { Id = 42, Name = "Alice" };
+        var person = new PersonDto(42, "Alice", 0, 0f, null, null, null, Array.Empty<string>(), Array.Empty<FaceItemDto>());
 
         var valid = StagingResolutionPolicy.TryBuildPersonResolution(
             create: false, name: "", selectedPerson: person, out var resolution, out var error);
@@ -33,7 +33,7 @@ public sealed class StagingResolutionPolicyTests
     [Fact]
     public void FailureMessage_preserves_the_backend_reason()
     {
-        var response = new ActionResponse { Success = false, Message = "Source photo is unavailable" };
+        var response = new ActionResult(false, "Source photo is unavailable");
 
         Assert.Equal("Source photo is unavailable", StagingResolutionPolicy.FailureMessage(response));
     }
@@ -41,8 +41,8 @@ public sealed class StagingResolutionPolicyTests
     [Fact]
     public void ShouldRemoveCard_requires_backend_success()
     {
-        Assert.True(StagingResolutionPolicy.ShouldRemoveCard(new ActionResponse { Success = true }));
-        Assert.False(StagingResolutionPolicy.ShouldRemoveCard(new ActionResponse { Success = false }));
+        Assert.True(StagingResolutionPolicy.ShouldRemoveCard(new ActionResult(true)));
+        Assert.False(StagingResolutionPolicy.ShouldRemoveCard(new ActionResult(false)));
     }
 
     [Fact]
@@ -85,7 +85,7 @@ public sealed class StagingResolutionPolicyTests
     [Fact]
     public void Replacement_reload_only_happens_after_successful_attach()
     {
-        Assert.False(StagingResolutionPolicy.ShouldReloadAfterReplacement(new ActionResponse { Success = false }));
-        Assert.True(StagingResolutionPolicy.ShouldReloadAfterReplacement(new ActionResponse { Success = true }));
+        Assert.False(StagingResolutionPolicy.ShouldReloadAfterReplacement(new ActionResult(false)));
+        Assert.True(StagingResolutionPolicy.ShouldReloadAfterReplacement(new ActionResult(true)));
     }
 }

@@ -1,25 +1,23 @@
 using System.Collections.Generic;
+using System.Threading;
 using System.Threading.Tasks;
-using FaceVault.Proto;
 using MediatR;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace FaceVault.Services
 {
-    // A small command boundary keeps UI event handlers independent from RPC
-    // request construction and gives every mutation one execution seam.
     public interface IUserActionCommand<TResult> : IRequest<TResult> { }
 
     public sealed class UserActionCommandBus
     {
         private readonly IMediator _mediator;
 
-        public UserActionCommandBus(IGrpcService service)
+        public UserActionCommandBus(IBackendClient service)
             : this(CreateMediator(service)) { }
 
         private UserActionCommandBus(IMediator mediator) => _mediator = mediator;
 
-        public static UserActionCommandBus Create(IGrpcService service) => new(service);
+        public static UserActionCommandBus Create(IBackendClient service) => new(service);
 
         public Task<TResult> SendAsync<TResult>(IRequest<TResult> command)
             => _mediator.Send(command);
@@ -27,10 +25,10 @@ namespace FaceVault.Services
         public Task<TResult> ExecuteAsync<TResult>(IUserActionCommand<TResult> command)
             => SendAsync(command);
 
-        private static IMediator CreateMediator(IGrpcService service)
+        private static IMediator CreateMediator(IBackendClient service)
         {
             var services = new ServiceCollection();
-            services.AddSingleton<IGrpcService>(service);
+            services.AddSingleton<IBackendClient>(service);
             services.AddMediatR(config =>
                 config.RegisterServicesFromAssembly(typeof(UserActionCommandBus).Assembly));
             return services.BuildServiceProvider().GetRequiredService<IMediator>();
@@ -38,46 +36,46 @@ namespace FaceVault.Services
     }
 
     public sealed record ResolveStagingCommand(int StagingId, string Resolution)
-        : IUserActionCommand<ActionResponse>;
+        : IUserActionCommand<ActionResult>;
 
-    public sealed class ResolveStagingCommandHandler : IRequestHandler<ResolveStagingCommand, ActionResponse>
+    public sealed class ResolveStagingCommandHandler : IRequestHandler<ResolveStagingCommand, ActionResult>
     {
-        private readonly IGrpcService _service;
-        public ResolveStagingCommandHandler(IGrpcService service) => _service = service;
-        public Task<ActionResponse> Handle(ResolveStagingCommand request, CancellationToken cancellationToken)
+        private readonly IBackendClient _service;
+        public ResolveStagingCommandHandler(IBackendClient service) => _service = service;
+        public Task<ActionResult> Handle(ResolveStagingCommand request, CancellationToken cancellationToken)
             => _service.ResolveStagingItemAsync(request.StagingId, request.Resolution);
     }
 
     public sealed record RenamePersonCommand(int PersonId, string NewName)
-        : IUserActionCommand<ActionResponse>;
+        : IUserActionCommand<ActionResult>;
 
-    public sealed class RenamePersonCommandHandler : IRequestHandler<RenamePersonCommand, ActionResponse>
+    public sealed class RenamePersonCommandHandler : IRequestHandler<RenamePersonCommand, ActionResult>
     {
-        private readonly IGrpcService _service;
-        public RenamePersonCommandHandler(IGrpcService service) => _service = service;
-        public Task<ActionResponse> Handle(RenamePersonCommand request, CancellationToken cancellationToken)
+        private readonly IBackendClient _service;
+        public RenamePersonCommandHandler(IBackendClient service) => _service = service;
+        public Task<ActionResult> Handle(RenamePersonCommand request, CancellationToken cancellationToken)
             => _service.RenamePersonAsync(request.PersonId, request.NewName);
     }
 
     public sealed record MergePersonsCommand(int SourceId, int TargetId, string BatchId)
-        : IUserActionCommand<ActionResponse>;
+        : IUserActionCommand<ActionResult>;
 
-    public sealed class MergePersonsCommandHandler : IRequestHandler<MergePersonsCommand, ActionResponse>
+    public sealed class MergePersonsCommandHandler : IRequestHandler<MergePersonsCommand, ActionResult>
     {
-        private readonly IGrpcService _service;
-        public MergePersonsCommandHandler(IGrpcService service) => _service = service;
-        public Task<ActionResponse> Handle(MergePersonsCommand request, CancellationToken cancellationToken)
+        private readonly IBackendClient _service;
+        public MergePersonsCommandHandler(IBackendClient service) => _service = service;
+        public Task<ActionResult> Handle(MergePersonsCommand request, CancellationToken cancellationToken)
             => _service.MergePersonsAsync(request.SourceId, request.TargetId, request.BatchId);
     }
 
     public sealed record DeletePersonCommand(int PersonId)
-        : IUserActionCommand<ActionResponse>;
+        : IUserActionCommand<ActionResult>;
 
-    public sealed class DeletePersonCommandHandler : IRequestHandler<DeletePersonCommand, ActionResponse>
+    public sealed class DeletePersonCommandHandler : IRequestHandler<DeletePersonCommand, ActionResult>
     {
-        private readonly IGrpcService _service;
-        public DeletePersonCommandHandler(IGrpcService service) => _service = service;
-        public Task<ActionResponse> Handle(DeletePersonCommand request, CancellationToken cancellationToken)
+        private readonly IBackendClient _service;
+        public DeletePersonCommandHandler(IBackendClient service) => _service = service;
+        public Task<ActionResult> Handle(DeletePersonCommand request, CancellationToken cancellationToken)
             => _service.DeletePersonAsync(request.PersonId);
     }
 
@@ -86,8 +84,8 @@ namespace FaceVault.Services
 
     public sealed class UpdateConfigCommandHandler : IRequestHandler<UpdateConfigCommand, ConfigResponse>
     {
-        private readonly IGrpcService _service;
-        public UpdateConfigCommandHandler(IGrpcService service) => _service = service;
+        private readonly IBackendClient _service;
+        public UpdateConfigCommandHandler(IBackendClient service) => _service = service;
         public Task<ConfigResponse> Handle(UpdateConfigCommand request, CancellationToken cancellationToken)
             => _service.UpdateConfigAsync(request.Settings);
     }
@@ -101,8 +99,8 @@ namespace FaceVault.Services
     public sealed class PreviewCompositeActionCommandHandler
         : IRequestHandler<PreviewCompositeActionCommand, CompositeActionPreview>
     {
-        private readonly IGrpcService _service;
-        public PreviewCompositeActionCommandHandler(IGrpcService service) => _service = service;
+        private readonly IBackendClient _service;
+        public PreviewCompositeActionCommandHandler(IBackendClient service) => _service = service;
         public Task<CompositeActionPreview> Handle(
             PreviewCompositeActionCommand request,
             CancellationToken cancellationToken)
@@ -115,14 +113,14 @@ namespace FaceVault.Services
         int SourcePersonId,
         int TargetPersonId,
         string RequestId)
-        : IUserActionCommand<ActionResponse>;
+        : IUserActionCommand<ActionResult>;
 
     public sealed class ApplyCompositeActionCommandHandler
-        : IRequestHandler<ApplyCompositeActionCommand, ActionResponse>
+        : IRequestHandler<ApplyCompositeActionCommand, ActionResult>
     {
-        private readonly IGrpcService _service;
-        public ApplyCompositeActionCommandHandler(IGrpcService service) => _service = service;
-        public Task<ActionResponse> Handle(
+        private readonly IBackendClient _service;
+        public ApplyCompositeActionCommandHandler(IBackendClient service) => _service = service;
+        public Task<ActionResult> Handle(
             ApplyCompositeActionCommand request,
             CancellationToken cancellationToken)
             => _service.ApplyCompositeActionAsync(

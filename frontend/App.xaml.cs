@@ -54,7 +54,7 @@ namespace FaceVault
         {
             await EnsureBackendReadyAsync();
             ScanSession ??= ScanSessionRegistration.Create(
-                new GrpcService(),
+                new HttpBackendClient(),
                 AppDataChangeNotifier.PublishScanCompleted);
             m_window = new MainWindow();
             MainWindow = m_window;
@@ -76,7 +76,7 @@ namespace FaceVault
         {
             try
             {
-                var ping = new GrpcService().PingAsync();
+                var ping = new HttpBackendClient().PingAsync();
                 if (await Task.WhenAny(ping, Task.Delay(TimeSpan.FromSeconds(3))) != ping)
                     throw new TimeoutException("Backend heartbeat timed out");
                 await ping;
@@ -117,7 +117,7 @@ namespace FaceVault
         {
             try
             {
-                var ping = new GrpcService().PingAsync();
+                var ping = new HttpBackendClient().PingAsync();
                 if (await Task.WhenAny(ping, Task.Delay(TimeSpan.FromSeconds(2))) != ping)
                     return false;
                 await ping;
@@ -196,7 +196,7 @@ namespace FaceVault
                     var deadline = DateTime.UtcNow.Add(BackendLifecyclePolicy.ShutdownGracePeriod);
                     try
                     {
-                        var shutdown = new GrpcService().ShutdownAsync();
+                        var shutdown = new HttpBackendClient().ShutdownAsync();
                         await Task.WhenAny(shutdown, Task.Delay(Remaining(deadline)));
                     }
                     catch { }

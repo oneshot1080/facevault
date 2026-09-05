@@ -1,4 +1,4 @@
-using FaceVault.Proto;
+using System;
 
 namespace FaceVault.Services;
 
@@ -16,6 +16,9 @@ public sealed record ScanPageViewState(
 
 public static class ScanPageStateMapper
 {
+    private static readonly OperationDto s_emptyOperation = new(
+        string.Empty, "scan", false, false, false, 0, 0, 0, 0, 0, 0, string.Empty, string.Empty);
+
     public static ScanPageViewState Map(ScanSessionSnapshot snapshot)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
@@ -32,7 +35,7 @@ public static class ScanPageStateMapper
             value,
             $"{percent}%",
             progress is null ? string.Empty : $"Current File: {progress.CurrentFile}",
-            progress is null ? ScanProgressPresenter.FormatSummary(new ProgressUpdate()) : ScanProgressPresenter.FormatSummary(progress),
+            progress is null ? ScanProgressPresenter.FormatSummary(s_emptyOperation) : ScanProgressPresenter.FormatSummary(progress),
             snapshot.LogText);
     }
 }

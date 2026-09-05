@@ -5,7 +5,7 @@ namespace FaceVault.Services;
 
 public static class StagingPreview
 {
-    public static Uri? GetFileUri(global::FaceVault.Proto.StagingItem item)
+    public static Uri? GetFileUri(StagingItemDto item)
         => GetFileUri(item?.PreviewPath);
 
     public static Uri? GetFileUri(string? path)

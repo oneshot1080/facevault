@@ -1,8 +1,8 @@
+using System;
+using System.Threading.Tasks;
 using FaceVault.Services;
 using FluentAssertions;
 using NSubstitute;
-using FaceVault.Proto;
-using System.Threading.Channels;
 using Xunit;
 
 namespace FaceVault.Tests.Services;
@@ -12,10 +12,10 @@ public class ScanSessionRegistrationTests
     [Fact]
     public void CreateScanSession_ReturnsSingleCoordinatorInstancePerCallSite()
     {
-        var grpc = Substitute.For<IGrpcService>();
+        var backend = Substitute.For<IBackendClient>();
         var completed = 0;
 
-        var session = ScanSessionRegistration.Create(grpc, () => completed++);
+        var session = ScanSessionRegistration.Create(backend, () => completed++);
 
         session.Should().BeOfType<ScanSessionCoordinator>();
         session.Current.Should().Be(ScanSessionSnapshot.Idle);
@@ -24,25 +24,16 @@ public class ScanSessionRegistrationTests
     [Fact]
     public async Task Create_WithScheduler_UsesSuppliedSchedulerForPendingRunningNotification()
     {
-        var grpc = Substitute.For<IGrpcService>();
-        var updates = Channel.CreateUnbounded<ProgressUpdate>();
-        grpc.IngestPhotosAsync(Arg.Any<List<string>>()).Returns(_ => ReadUpdates(updates.Reader));
+        var backend = Substitute.For<IBackendClient>();
+        backend.StartScanAsync(Arg.Any<ScanStartRequest>())
+            .Returns(Task.FromResult(new OperationDto("op-1", "scan", true, false, false, 2, 1, 0, 0, 0, 0, "file1.jpg", "Ingesting file 1/2")));
         var scheduler = new ManualScanNotificationScheduler();
-        var session = ScanSessionRegistration.Create(grpc, () => { }, scheduler);
+        var session = ScanSessionRegistration.Create(backend, () => { }, scheduler);
 
         var running = session.StartAsync("x");
-        await updates.Writer.WriteAsync(new ProgressUpdate { Processed = 1, Total = 2, StatusMessage = "Ingesting file 1/2" });
         await WaitUntilAsync(() => session.Current.LatestProgress?.Processed == 1);
 
         scheduler.PendingCount.Should().BeGreaterThan(0);
-        updates.Writer.TryComplete();
-        await running;
-    }
-
-    private static async IAsyncEnumerable<ProgressUpdate> ReadUpdates(ChannelReader<ProgressUpdate> reader)
-    {
-        await foreach (var update in reader.ReadAllAsync())
-            yield return update;
     }
 
     private static async Task WaitUntilAsync(Func<bool> predicate)

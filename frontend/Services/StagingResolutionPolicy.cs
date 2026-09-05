@@ -1,4 +1,4 @@
-using FaceVault.Proto;
+using System;
 
 namespace FaceVault.Services;
 
@@ -7,7 +7,7 @@ public static class StagingResolutionPolicy
     public static bool TryBuildPersonResolution(
         bool create,
         string? name,
-        PersonItem? selectedPerson,
+        PersonDto? selectedPerson,
         out string resolution,
         out string error)
     {
@@ -38,17 +38,17 @@ public static class StagingResolutionPolicy
         return true;
     }
 
-    public static bool ShouldRemoveCard(ActionResponse response) => response.Success;
+    public static bool ShouldRemoveCard(ActionResult response) => response.Success;
 
-    public static bool ShouldReloadAfterReplacement(ActionResponse response) => response.Success;
+    public static bool ShouldReloadAfterReplacement(ActionResult response) => response.Success;
 
-    public static string FailureMessage(ActionResponse response)
+    public static string FailureMessage(ActionResult response)
         => string.IsNullOrWhiteSpace(response.Message)
             ? "The backend did not resolve this staging item."
             : response.Message;
 
     public static string ReplacementFailureMessage(string sourceState)
-        => string.Equals(sourceState, "replacement_pending", System.StringComparison.OrdinalIgnoreCase)
+        => string.Equals(sourceState, "replacement_pending", StringComparison.OrdinalIgnoreCase)
             ? "The replacement is no longer available. Choose the source file again and check replacement before attaching."
             : "The source file could not be attached. Choose the source file and try again.";
 

@@ -6,21 +6,20 @@ using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using FaceVault.Proto;
 using FaceVault.Services;
 
 namespace FaceVault.Views
 {
     public partial class HistoryPage : Page
     {
-        private readonly IGrpcService _grpcService;
-        private List<EventLogEntry> _allEvents = new List<EventLogEntry>();
-        private ObservableCollection<EventLogEntry> _filteredEvents = new ObservableCollection<EventLogEntry>();
+        private readonly IBackendClient _backendClient;
+        private List<EventLogEntryDto> _allEvents = new();
+        private ObservableCollection<EventLogEntryDto> _filteredEvents = new();
 
         public HistoryPage()
         {
             this.InitializeComponent();
-            _grpcService = new GrpcService();
+            _backendClient = new HttpBackendClient();
             HistoryListView.ItemsSource = _filteredEvents;
             this.Loaded += HistoryPage_Loaded;
             this.Unloaded += HistoryPage_Unloaded;
@@ -52,8 +51,8 @@ namespace FaceVault.Views
                 var selectedItem = ActorFilterComboBox.SelectedItem as ComboBoxItem;
                 string filterActor = selectedItem?.Tag?.ToString() ?? "all";
 
-                var eventsStream = _grpcService.GetEventLogAsync(filterActor);
-                await foreach (var ev in eventsStream)
+                var response = await _backendClient.GetEventLogAsync(filterActor);
+                foreach (var ev in response.Items)
                 {
                     _allEvents.Add(ev);
                 }
@@ -84,7 +83,7 @@ namespace FaceVault.Views
 
         private async void ActorFilterComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
-            if (_grpcService != null)
+            if (_backendClient != null)
             {
                 await LoadHistoryAsync();
             }
@@ -102,7 +101,7 @@ namespace FaceVault.Views
 
         private async void UndoButton_Click(object sender, RoutedEventArgs e)
         {
-            var selected = HistoryListView.SelectedItem as EventLogEntry;
+            var selected = HistoryListView.SelectedItem as EventLogEntryDto;
             if (selected == null)
             {
                 StatusText.Text = "Please select an event to undo.";
@@ -112,7 +111,7 @@ namespace FaceVault.Views
             try
             {
                 StatusText.Text = $"Undoing event ID {selected.EventId}...";
-                var response = await _grpcService.UndoAsync(selected.EventId);
+                var response = await _backendClient.UndoAsync(selected.EventId);
                 if (response.Success)
                 {
                     StatusText.Text = $"Successfully undid event ID {selected.EventId}.";

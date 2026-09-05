@@ -1,24 +1,22 @@
 // FaceVault/Views/AuditLogPage.xaml.cs
 using System;
-using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using FaceVault.Proto;
 using FaceVault.Services;
 
 namespace FaceVault.Views
 {
     public partial class AuditLogPage : Page
     {
-        private readonly IGrpcService _grpcService;
-        private readonly ObservableCollection<EventLogEntry> _logs = new();
+        private readonly IBackendClient _backendClient;
+        private readonly ObservableCollection<EventLogEntryDto> _logs = new();
 
         public AuditLogPage()
         {
             this.InitializeComponent();
-            _grpcService = new GrpcService();
+            _backendClient = new HttpBackendClient();
             LogsListView.ItemsSource = _logs;
 
             this.Loaded += AuditLogPage_Loaded;
@@ -41,15 +39,13 @@ namespace FaceVault.Views
                 StatusText.Text = "Loading audit logs...";
                 _logs.Clear();
 
-                var logStream = _grpcService.GetAuditLogsAsync();
-                int count = 0;
-                await foreach (var log in logStream)
+                var response = await _backendClient.GetAuditLogsAsync();
+                foreach (var log in response.Items)
                 {
                     _logs.Add(log);
-                    count++;
                 }
 
-                LogCountText.Text = $"Showing {count} recent entries";
+                LogCountText.Text = $"Showing {response.Items.Count} recent entries";
                 StatusText.Text = "Audit logs loaded successfully.";
             }
             catch (Exception ex)

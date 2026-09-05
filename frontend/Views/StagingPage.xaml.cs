@@ -10,14 +10,13 @@ using System.IO;
 using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
-using FaceVault.Proto;
 using FaceVault.Services;
 
 namespace FaceVault.Views
 {
     public sealed class StagingCard
     {
-        public StagingCard(StagingItem item)
+        public StagingCard(StagingItemDto item)
         {
             Item = item;
             try { Payload = JsonDocument.Parse(item.PayloadJson).RootElement.Clone(); } catch { Payload = JsonDocument.Parse("{}").RootElement; }
@@ -47,7 +46,7 @@ namespace FaceVault.Views
             var previewUri = StagingPreview.GetFileUri(item);
             if (previewUri is not null) Preview = new BitmapImage(previewUri);
         }
-        public StagingItem Item { get; }
+        public StagingItemDto Item { get; }
         public JsonElement Payload { get; }
         public string Title { get; }
         public string Description { get; }
@@ -72,10 +71,10 @@ namespace FaceVault.Views
 
     public partial class StagingPage : Page
     {
-        private readonly IGrpcService _grpcService;
+        private readonly IBackendClient _backendClient;
         private readonly UserActionCommandBus _commandBus;
         private readonly ObservableCollection<StagingCard> _items = new();
-        private List<PersonItem> _persons = new();
+        private List<PersonDto> _persons = new();
         private int _page;
 
         public StagingPage()
@@ -83,8 +82,8 @@ namespace FaceVault.Views
             InitializeComponent();
             SourceStateFilter.ItemsSource = new[] { "", "missing", "replacement_pending", "data_error", "scan_result_changed" };
             SystemTagFilter.ItemsSource = new[] { "unidentified", "low_quality", "ambiguous_match", "missing_source", "replacement_pending", "preview_unavailable", "video", "data_error", "scan_result_changed" };
-            _grpcService = new GrpcService();
-            _commandBus = new UserActionCommandBus(_grpcService);
+            _backendClient = new HttpBackendClient();
+            _commandBus = new UserActionCommandBus(_backendClient);
             StagingListView.ItemsSource = _items;
             Unloaded += StagingPage_Unloaded;
         }
@@ -106,8 +105,8 @@ namespace FaceVault.Views
             RepairRescanButton.IsEnabled = false;
             try
             {
-                var folders = await _grpcService.GetFoldersAsync();
-                var config = await _grpcService.GetConfigAsync();
+                var folders = await _backendClient.GetFoldersAsync();
+                var config = await _backendClient.GetConfigAsync();
                 config.Settings.TryGetValue("output_dir", out var outputDirectory);
                 var outputPath = string.IsNullOrWhiteSpace(outputDirectory) ? "" : Path.GetFullPath(outputDirectory);
                 var sources = folders.WatchedFolders
@@ -127,11 +126,16 @@ namespace FaceVault.Views
                     return;
                 }
 
-                ProgressUpdate? finalProgress = null;
-                await foreach (var progress in _grpcService.IngestPhotosAsync(sources))
+                var op = await _backendClient.StartScanAsync(new ScanStartRequest(sources));
+                OperationDto? finalProgress = null;
+                while (true)
                 {
+                    var progress = await _backendClient.GetOperationAsync(op.Id);
                     finalProgress = progress;
                     RepairRescanButton.Content = $"Repairing: {progress.Processed}/{progress.Total}";
+                    if (progress.Finished || progress.Cancelled)
+                        break;
+                    await Task.Delay(750);
                 }
                 await LoadItemsAsync();
                 var errors = finalProgress?.Errors ?? 0;
@@ -178,15 +182,29 @@ namespace FaceVault.Views
         {
             _items.Clear();
             _page = 0;
-            _persons = (await _grpcService.GetPersonsAsync()).Items.ToList();
+            _persons = (await _backendClient.GetPersonsAsync()).Items.ToList();
             var tags = SystemTagFilter.SelectedItems.Cast<object>().Select(item => item.ToString() ?? "").Where(tag => tag.Length > 0).ToArray();
-            await foreach (var item in _grpcService.GetStagingItemsAsync("all", tags, TagModeToggle.IsOn ? "any" : "all", SourceStateFilter.SelectedItem?.ToString() ?? "", _page * 50)) _items.Add(new StagingCard(item));
+            var response = await _backendClient.GetStagingItemsAsync(
+                "all",
+                tags,
+                TagModeToggle.IsOn ? "any" : "all",
+                SourceStateFilter.SelectedItem?.ToString() ?? "",
+                50,
+                _page * 50);
+            foreach (var item in response.Items) _items.Add(new StagingCard(item));
         }
         private async void LoadMoreButton_Click(object sender, RoutedEventArgs e)
         {
             _page++;
             var tags = SystemTagFilter.SelectedItems.Cast<object>().Select(item => item.ToString() ?? "").Where(tag => tag.Length > 0).ToArray();
-            await foreach (var item in _grpcService.GetStagingItemsAsync("all", tags, TagModeToggle.IsOn ? "any" : "all", SourceStateFilter.SelectedItem?.ToString() ?? "", _page * 50)) _items.Add(new StagingCard(item));
+            var response = await _backendClient.GetStagingItemsAsync(
+                "all",
+                tags,
+                TagModeToggle.IsOn ? "any" : "all",
+                SourceStateFilter.SelectedItem?.ToString() ?? "",
+                50,
+                _page * 50);
+            foreach (var item in response.Items) _items.Add(new StagingCard(item));
         }
         private async void TagFilterChanged(object sender, Microsoft.UI.Xaml.Controls.SelectionChangedEventArgs args)
         {
@@ -217,7 +235,7 @@ namespace FaceVault.Views
             picker.FileTypeFilter.Add(".jpg"); picker.FileTypeFilter.Add(".jpeg"); picker.FileTypeFilter.Add(".png");
             var file = await picker.PickSingleFileAsync();
             if (file is null) return;
-            var check = await _grpcService.CheckStagingReplacementAsync(card.Item.Id, file.Path);
+            var check = await _backendClient.CheckStagingReplacementAsync(card.Item.Id, file.Path);
             if (!check.Accepted && !check.ConfirmationRequired)
             {
                 await ShowMessageAsync("Replacement rejected", StagingResolutionPolicy.ReplacementRejectedMessage(check.Message));
@@ -228,7 +246,7 @@ namespace FaceVault.Views
                 var confirmation = new ContentDialog { Title = "Confirm replacement", Content = $"Similarity distance: {check.Distance:0.000}. Attach this source?", PrimaryButtonText = "Attach", CloseButtonText = "Cancel", XamlRoot = XamlRoot };
                 if (await confirmation.ShowAsync() != ContentDialogResult.Primary) return;
             }
-            var response = await _grpcService.AttachStagingReplacementAsync(card.Item.Id, file.Path, check.ConfirmationRequired);
+            var response = await _backendClient.AttachStagingReplacementAsync(card.Item.Id, file.Path, check.ConfirmationRequired);
             if (!StagingResolutionPolicy.ShouldReloadAfterReplacement(response))
             {
                 // Keep the card visible so the user can pick another source and retry.
@@ -248,7 +266,7 @@ namespace FaceVault.Views
             if (!StagingResolutionPolicy.TryBuildPersonResolution(
                     create,
                     input.Text,
-                    picker.SelectedItem as PersonItem,
+                    picker.SelectedItem as PersonDto,
                     out var resolution,
                     out var validationError))
             {
@@ -261,12 +279,12 @@ namespace FaceVault.Views
                 }.ShowAsync();
                 return;
             }
-            if (card.Item.ItemType == "bulk_import_onboarding" && !create && picker.SelectedItem is PersonItem target)
+            if (card.Item.ItemType == "bulk_import_onboarding" && !create && picker.SelectedItem is PersonDto target)
             {
                 var faceIds = card.Payload.TryGetProperty("face_ids", out var faces)
                     ? faces.EnumerateArray().Where(face => face.TryGetInt32(out _)).Select(face => face.GetInt32())
                     : Enumerable.Empty<int>();
-                var assigned = await _grpcService.AssignFacesAsync(faceIds, target.Id);
+                var assigned = await _backendClient.AssignFacesAsync(faceIds, target.Id);
                 if (!assigned.Success)
                 {
                     await new ContentDialog
@@ -288,9 +306,9 @@ namespace FaceVault.Views
             var source = card.GetInt("person_id_1");
             var target = card.GetInt("person_id_2");
             if (source == 0 || target == 0) return;
-            var preview = await _grpcService.PreviewCompositeActionAsync("merge_persons", source, target);
+            var preview = await _backendClient.PreviewCompositeActionAsync("merge_persons", source, target);
             if (!preview.Allowed) return;
-            var response = await _grpcService.ApplyCompositeActionAsync("merge_persons", source, target, Guid.NewGuid().ToString("N"));
+            var response = await _backendClient.ApplyCompositeActionAsync("merge_persons", source, target, Guid.NewGuid().ToString("N"));
             if (response.Success) await ResolveAsync(card, "accepted");
         }
         private async Task ShowSplitDialogAsync(StagingCard card)
@@ -303,7 +321,7 @@ namespace FaceVault.Views
             foreach (var control in new Control[] { first, firstName, second, secondName }) panel.Children.Add(control);
             var dialog = new ContentDialog { Title = "Split into two people", Content = panel, PrimaryButtonText = "Apply split", CloseButtonText = "Cancel", XamlRoot = XamlRoot };
             if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
-            object Destination(ComboBox choice, TextBox name) => choice.SelectedItem is PersonItem person ? new { type = "existing", person_id = person.Id } : new { type = "new", name = name.Text.Trim() };
+            object Destination(ComboBox choice, TextBox name) => choice.SelectedItem is PersonDto person ? new { type = "existing", person_id = person.Id } : new { type = "new", name = name.Text.Trim() };
             var resolution = "split:" + JsonSerializer.Serialize(new { destinations = new[] { Destination(first, firstName), Destination(second, secondName) } });
             await ResolveAsync(card, resolution);
         }

@@ -22,8 +22,9 @@
   </ItemGroup>
 
   <ItemGroup>
-    <Compile Include="..\frontend\Services\IGrpcService.cs" Link="Services\IGrpcService.cs" />
-    <Compile Include="..\frontend\Services\GrpcService.cs" Link="Services\GrpcService.cs" />
+    <Compile Include="..\frontend\Services\IBackendClient.cs" Link="Services\IBackendClient.cs" />
+    <Compile Include="..\frontend\Services\HttpBackendClient.cs" Link="Services\HttpBackendClient.cs" />
+    <Compile Include="..\frontend\Services\BackendContracts.cs" Link="Services\BackendContracts.cs" />
     <Compile Include="..\frontend\Services\UserActionCommands.cs" Link="Services\UserActionCommands.cs" />
     <Compile Include="..\frontend\Services\BackendRestartPolicy.cs" Link="Services\BackendRestartPolicy.cs" />
     <Compile Include="..\frontend\Services\BackendStartupCoordinator.cs" Link="Services\BackendStartupCoordinator.cs" />

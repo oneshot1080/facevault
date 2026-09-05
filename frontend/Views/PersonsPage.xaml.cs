@@ -9,7 +9,6 @@ using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
-using FaceVault.Proto;
 using FaceVault.Services;
 
 namespace FaceVault.Views
@@ -19,13 +18,13 @@ namespace FaceVault.Views
         private string _name;
         private bool _isSelected;
 
-        public PersonViewModel(PersonItem item)
+        public PersonViewModel(PersonDto item)
         {
             Item = item;
             _name = item.Name;
         }
 
-        public PersonItem Item { get; }
+        public PersonDto Item { get; }
         public int Id => Item.Id;
 
         public string Name
@@ -35,7 +34,7 @@ namespace FaceVault.Views
         }
 
         public int SampleCount => Item.SampleCount;
-        public double DynamicThreshold => Item.DynamicThreshold;
+        public double DynamicThreshold => Item.DynamicThreshold ?? 0.0;
 
         public bool IsSelected
         {
@@ -53,7 +52,7 @@ namespace FaceVault.Views
 
     public partial class PersonsPage : Page
     {
-        private readonly IGrpcService _grpcService;
+        private readonly IBackendClient _backendClient;
         private readonly UserActionCommandBus _commandBus;
         private List<PersonViewModel> _allPersons = new List<PersonViewModel>();
         private ObservableCollection<PersonViewModel> _filteredPersons = new ObservableCollection<PersonViewModel>();
@@ -63,8 +62,8 @@ namespace FaceVault.Views
         public PersonsPage()
         {
             this.InitializeComponent();
-            _grpcService = new GrpcService();
-            _commandBus = new UserActionCommandBus(_grpcService);
+            _backendClient = new HttpBackendClient();
+            _commandBus = new UserActionCommandBus(_backendClient);
             PersonsListView.ItemsSource = _filteredPersons;
             PersonPhotosGridView.ItemsSource = _selectedPhotos;
             ScanActivityList.ItemsSource = _scanActivity;
@@ -94,7 +93,8 @@ namespace FaceVault.Views
         private async Task LoadScanActivityAsync()
         {
             _scanActivity.Clear();
-            await foreach (var entry in _grpcService.GetEventLogAsync("all"))
+            var events = await _backendClient.GetEventLogAsync("all", limit: 200);
+            foreach (var entry in events.Items)
             {
                 if (entry.EventType != "photo_organized") continue;
                 try
@@ -229,7 +229,7 @@ namespace FaceVault.Views
                     try
                     {
                         LogToConsole($"Creating person '{name}'...");
-                        var response = await _grpcService.CreatePersonAsync(name, samplePath);
+                        var response = await _backendClient.CreatePersonAsync(name, samplePath);
                         if (response.Success)
                         {
                             LogToConsole($"Successfully created person: {name}");
@@ -342,7 +342,7 @@ namespace FaceVault.Views
                     try
                     {
                         LogToConsole($"Adding sample to person ID {selected.Id}...");
-                        var response = await _grpcService.AddSampleAsync(selected.Id, samplePath);
+                        var response = await _backendClient.AddSampleAsync(selected.Id, samplePath);
                         if (response.Success)
                         {
                             LogToConsole($"Successfully added sample photo to person ID {selected.Id}");
@@ -376,10 +376,14 @@ namespace FaceVault.Views
                 if (folder != null)
                 {
                     LogToConsole($"Starting sync for folder: {folder.Path}...");
-                    var stream = _grpcService.IngestPhotosAsync(new List<string> { folder.Path });
-                    await foreach (var progress in stream)
+                    var op = await _backendClient.StartScanAsync(new ScanStartRequest(new[] { folder.Path }));
+                    while (true)
                     {
+                        var progress = await _backendClient.GetOperationAsync(op.Id);
                         LogToConsole($"Sync progress: {progress.Processed}/{progress.Total} processed. Current file: {progress.CurrentFile}. {progress.StatusMessage}");
+                        if (progress.Finished || progress.Cancelled)
+                            break;
+                        await Task.Delay(750);
                     }
                     LogToConsole("Sync folders completed successfully!");
                     await LoadPersonsAsync();
@@ -396,7 +400,7 @@ namespace FaceVault.Views
         {
             try
             {
-                var list = await _grpcService.GetPersonsAsync();
+                var list = await _backendClient.GetPersonsAsync();
                 _allPersons = list.Items.Select(x => new PersonViewModel(x)).ToList();
                 ApplyFilter();
                 UpdateMergeButtonState();
@@ -448,7 +452,7 @@ namespace FaceVault.Views
                 var folder = await picker.PickSingleFolderAsync();
                 if (folder == null) return;
 
-                var config = await _grpcService.GetConfigAsync();
+                var config = await _backendClient.GetConfigAsync();
                 var outputDir = config.Settings.TryGetValue("output_dir", out var configuredOutput)
                     ? configuredOutput : string.Empty;
                 if (!string.IsNullOrWhiteSpace(outputDir) && PathsOverlap(folder.Path, outputDir))
@@ -469,9 +473,14 @@ namespace FaceVault.Views
                 if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
 
                 LogToConsole($"Starting force rescan for folder: {folder.Path}...");
-                await foreach (var progress in _grpcService.IngestPhotosAsync(new List<string> { folder.Path }, forceReprocess: true))
+                var op = await _backendClient.StartScanAsync(new ScanStartRequest(new[] { folder.Path }, forceReprocess: true));
+                while (true)
                 {
+                    var progress = await _backendClient.GetOperationAsync(op.Id);
                     LogToConsole($"Force rescan progress: {progress.Processed}/{progress.Total} processed. Current file: {progress.CurrentFile}. {progress.StatusMessage}");
+                    if (progress.Finished || progress.Cancelled)
+                        break;
+                    await Task.Delay(750);
                 }
                 LogToConsole("Force rescan completed successfully!");
                 await LoadPersonsAsync();

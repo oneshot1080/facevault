@@ -9,12 +9,12 @@ namespace FaceVault.Views
 {
     public partial class GpuTestPage : Page
     {
-        private readonly IGrpcService _grpcService;
+        private readonly IBackendClient _backendClient;
 
         public GpuTestPage()
         {
             this.InitializeComponent();
-            _grpcService = new GrpcService();
+            _backendClient = new HttpBackendClient();
             this.Loaded += GpuTestPage_Loaded;
         }
 
@@ -22,8 +22,8 @@ namespace FaceVault.Views
         {
             try
             {
-                var config = await _grpcService.GetConfigAsync();
-                if (config.Settings.TryGetValue("gpu_backend", out string backend))
+                var config = await _backendClient.GetConfigAsync();
+                if (config.Settings.TryGetValue("gpu_backend", out string? backend) && backend != null)
                 {
                     BackendText.Text = backend.ToUpper();
                 }
@@ -42,7 +42,7 @@ namespace FaceVault.Views
             try
             {
                 await Task.Delay(1000); // UI breathing room
-                var benchmark = await _grpcService.RunGpuBenchmarkAsync();
+                var benchmark = await _backendClient.RunGpuBenchmarkAsync();
 
                 GpuNameText.Text = benchmark.DeviceName;
                 BackendText.Text = benchmark.BackendUsed.ToUpper();

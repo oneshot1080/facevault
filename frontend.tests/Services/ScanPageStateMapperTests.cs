@@ -1,4 +1,3 @@
-using FaceVault.Proto;
 using FaceVault.Services;
 using FluentAssertions;
 using Xunit;
@@ -12,7 +11,7 @@ public class ScanPageStateMapperTests
     {
         var snapshot = new ScanSessionSnapshot(
             true, false, @"C:\photos", "Scanning...",
-            new ProgressUpdate { Total = 10, Processed = 4, CurrentFile = "four.jpg" },
+            new OperationDto("op1", "scan", true, false, false, 10, 4, 0, 0, 0, 0, "four.jpg", "Scanning..."),
             "line one");
 
         var view = ScanPageStateMapper.Map(snapshot);

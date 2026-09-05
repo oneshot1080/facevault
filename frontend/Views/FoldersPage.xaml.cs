@@ -12,14 +12,14 @@ namespace FaceVault.Views
 {
     public partial class FoldersPage : Page
     {
-        private readonly IGrpcService _grpcService;
+        private readonly IBackendClient _backendClient;
         private readonly ObservableCollection<string> _watchedFolders = new();
         private readonly ObservableCollection<string> _excludedFolders = new();
 
         public FoldersPage()
         {
             this.InitializeComponent();
-            _grpcService = new GrpcService();
+            _backendClient = new HttpBackendClient();
             
             WatchedListView.ItemsSource = _watchedFolders;
             ExcludedListView.ItemsSource = _excludedFolders;
@@ -37,7 +37,7 @@ namespace FaceVault.Views
             try
             {
                 StatusText.Text = "Loading folders configuration...";
-                var response = await _grpcService.GetFoldersAsync();
+                var response = await _backendClient.GetFoldersAsync();
                 
                 _watchedFolders.Clear();
                 foreach (var folder in response.WatchedFolders)
@@ -124,7 +124,7 @@ namespace FaceVault.Views
             try
             {
                 StatusText.Text = "Saving folders configuration...";
-                var response = await _grpcService.UpdateFoldersAsync(
+                var response = await _backendClient.UpdateFoldersAsync(
                     _watchedFolders.ToList(),
                     _excludedFolders.ToList()
                 );

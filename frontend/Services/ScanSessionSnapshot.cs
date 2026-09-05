@@ -1,5 +1,3 @@
-using FaceVault.Proto;
-
 namespace FaceVault.Services;
 
 public sealed record ScanSessionSnapshot(
@@ -7,7 +5,7 @@ public sealed record ScanSessionSnapshot(
     bool IsCancelling,
     string Path,
     string Status,
-    ProgressUpdate? LatestProgress,
+    OperationDto? LatestProgress,
     string LogText)
 {
     public static ScanSessionSnapshot Idle { get; } =

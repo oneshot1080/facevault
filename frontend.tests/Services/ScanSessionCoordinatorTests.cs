@@ -1,10 +1,12 @@
-using FaceVault.Services;
-using FaceVault.Proto;
+using System;
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Channels;
+using System.Threading.Tasks;
+using Xunit;
 using FluentAssertions;
 using NSubstitute;
-using System.Collections.Generic;
-using System.Threading.Channels;
-using Xunit;
+using FaceVault.Services;
 
 namespace FaceVault.Tests.Services;
 
@@ -46,11 +48,19 @@ public class ManualScanNotificationSchedulerTests
 
         delay.IsCanceled.Should().BeTrue();
     }
-
 }
 
 public class ScanSessionCoordinatorTests
 {
+    private sealed class ImmediateScanNotificationScheduler : IScanNotificationScheduler
+    {
+        public DateTimeOffset UtcNow { get; set; } = DateTimeOffset.UtcNow;
+        public Task DelayAsync(TimeSpan delay, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return Task.CompletedTask;
+        }
+    }
 
     private sealed class CountingSynchronizationContext : SynchronizationContext
     {
@@ -65,24 +75,48 @@ public class ScanSessionCoordinatorTests
         }
     }
 
-    private static async IAsyncEnumerable<ProgressUpdate> ReadUpdates(ChannelReader<ProgressUpdate> reader)
+    private static OperationDto CreateOp(
+        string id = "op-1",
+        string kind = "scan",
+        bool running = true,
+        bool finished = false,
+        bool cancelled = false,
+        int total = 0,
+        int processed = 0,
+        int ingested = 0,
+        int skipped = 0,
+        int moved = 0,
+        int errors = 0,
+        string currentFile = "",
+        string statusMessage = "")
     {
-        await foreach (var update in reader.ReadAllAsync()) yield return update;
+        return new OperationDto(id, kind, running, finished, cancelled, total, processed, ingested, skipped, moved, errors, currentFile, statusMessage);
     }
 
-    private static async IAsyncEnumerable<ProgressUpdate> ReadUpdatesWithoutContext(ChannelReader<ProgressUpdate> reader)
+    private static (IBackendClient Backend, Channel<OperationDto> Updates) CreateControlledBackend(
+        string opId = "op-1",
+        OperationDto? startResponse = null)
     {
-        await foreach (var update in reader.ReadAllAsync().ConfigureAwait(false))
-            yield return update;
-    }
+        var backend = Substitute.For<IBackendClient>();
+        var updates = Channel.CreateUnbounded<OperationDto>();
 
-    private static (IGrpcService Grpc, Channel<ProgressUpdate> Updates) CreateControlledGrpc()
-    {
-        var grpc = Substitute.For<IGrpcService>();
-        var updates = Channel.CreateUnbounded<ProgressUpdate>();
-        grpc.IngestPhotosAsync(Arg.Any<List<string>>()).Returns(_ => ReadUpdates(updates.Reader));
-        grpc.StopScanAsync().Returns(Task.FromResult(new ActionResponse { Success = true }));
-        return (grpc, updates);
+        startResponse ??= CreateOp(
+            id: opId,
+            running: true,
+            finished: false,
+            cancelled: false,
+            statusMessage: "Starting scan...");
+
+        backend.StartScanAsync(Arg.Any<ScanStartRequest>())
+            .Returns(Task.FromResult(startResponse));
+
+        backend.GetOperationAsync(Arg.Any<string>())
+            .Returns(_ => updates.Reader.ReadAsync().AsTask());
+
+        backend.CancelOperationAsync(Arg.Any<string>())
+            .Returns(Task.FromResult(new ActionResult(true, "Cancelled")));
+
+        return (backend, updates);
     }
 
     private static async Task WaitUntilAsync(Func<bool> predicate)
@@ -92,12 +126,53 @@ public class ScanSessionCoordinatorTests
     }
 
     [Fact]
-    public async Task StartAsync_StreamProcessing_DoesNotPostToCapturedSynchronizationContext()
+    public async Task PollingInterval_PollsOperationEvery750Milliseconds()
     {
-        var grpc = Substitute.For<IGrpcService>();
-        var updates = Channel.CreateUnbounded<ProgressUpdate>();
-        grpc.IngestPhotosAsync(Arg.Any<List<string>>()).Returns(_ => ReadUpdatesWithoutContext(updates.Reader));
-        var coordinator = new ScanSessionCoordinator(grpc, () => { });
+        var backend = Substitute.For<IBackendClient>();
+        var scheduler = new ManualScanNotificationScheduler();
+        var pollCount = 0;
+        var opId = "scan-op-1";
+
+        backend.StartScanAsync(Arg.Any<ScanStartRequest>())
+            .Returns(Task.FromResult(CreateOp(
+                id: opId, running: true, finished: false, cancelled: false,
+                total: 10, processed: 0, statusMessage: "Starting")));
+
+        backend.GetOperationAsync(opId).Returns(_ =>
+        {
+            pollCount++;
+            var finished = pollCount >= 2;
+            return Task.FromResult(CreateOp(
+                id: opId, running: !finished, finished: finished, cancelled: false,
+                total: 10, processed: pollCount * 5, statusMessage: finished ? "Completed" : "Scanning"));
+        });
+
+        var coordinator = new ScanSessionCoordinator(backend, () => { }, scheduler);
+        var running = coordinator.StartAsync(@"C:\photos");
+
+        pollCount.Should().Be(0, "operation is not polled until after first 750 ms interval");
+
+        await WaitUntilAsync(() => scheduler.PendingCount > 0);
+        scheduler.AdvanceBy(TimeSpan.FromMilliseconds(749));
+        pollCount.Should().Be(0, "operation is not polled at 749 ms");
+
+        scheduler.AdvanceBy(TimeSpan.FromMilliseconds(1));
+        await WaitUntilAsync(() => pollCount == 1);
+        pollCount.Should().Be(1, "first poll occurs at exactly 750 ms");
+
+        await WaitUntilAsync(() => scheduler.PendingCount > 0);
+        scheduler.AdvanceBy(TimeSpan.FromMilliseconds(750));
+        await running;
+
+        pollCount.Should().Be(2, "second poll occurs at 1500 ms and finishes the scan");
+        coordinator.Current.Status.Should().Be("Completed");
+    }
+
+    [Fact]
+    public async Task StartAsync_Processing_DoesNotPostToCapturedSynchronizationContext()
+    {
+        var (backend, updates) = CreateControlledBackend();
+        var coordinator = new ScanSessionCoordinator(backend, () => { }, new ImmediateScanNotificationScheduler());
         var originalContext = SynchronizationContext.Current;
         var context = new CountingSynchronizationContext();
 
@@ -107,10 +182,11 @@ public class ScanSessionCoordinatorTests
             var running = coordinator.StartAsync("x");
             SynchronizationContext.SetSynchronizationContext(originalContext);
 
-            await Task.Run(() =>
+            await Task.Run(async () =>
             {
-                updates.Writer.TryWrite(new ProgressUpdate { StatusMessage = "Ingesting file 1/1" });
-                updates.Writer.TryComplete();
+                await updates.Writer.WriteAsync(CreateOp(
+                    id: "op-1", running: false, finished: true, cancelled: false,
+                    total: 1, processed: 1, currentFile: "1.jpg", statusMessage: "Ingesting file 1/1"));
             });
 
             await running.WaitAsync(TimeSpan.FromSeconds(2));
@@ -135,16 +211,72 @@ public class ScanSessionCoordinatorTests
         snapshot.LogText.Should().BeEmpty();
     }
 
-    [Fact] public async Task StartAsync_UpdatesCurrentWithoutAnySubscriber() { var (grpc, updates) = CreateControlledGrpc(); var coordinator = new ScanSessionCoordinator(grpc, () => { }); var running = coordinator.StartAsync(@"C:\photos"); await updates.Writer.WriteAsync(new ProgressUpdate { Total=10, Processed=4, CurrentFile="four.jpg", StatusMessage="Ingesting file 4/10" }); await WaitUntilAsync(() => coordinator.Current.LatestProgress?.Processed == 4); coordinator.Current.IsRunning.Should().BeTrue(); coordinator.Current.Path.Should().Be(@"C:\photos"); coordinator.Current.LatestProgress!.CurrentFile.Should().Be("four.jpg"); updates.Writer.TryComplete(); await running; }
-    [Fact] public async Task LateReader_SeesLatestSnapshot() { var (grpc, updates) = CreateControlledGrpc(); var coordinator = new ScanSessionCoordinator(grpc, () => { }); var running = coordinator.StartAsync(@"C:\photos"); await updates.Writer.WriteAsync(new ProgressUpdate { Total=8, Processed=3 }); await WaitUntilAsync(() => coordinator.Current.LatestProgress?.Processed == 3); coordinator.Current.LatestProgress!.Processed.Should().Be(3); updates.Writer.TryComplete(); await running; }
-    [Fact] public async Task CancelAsync_SetsCancellingAndCallsBackendOnce() { var (grpc, updates) = CreateControlledGrpc(); var coordinator = new ScanSessionCoordinator(grpc, () => { }); var running = coordinator.StartAsync(@"C:\photos"); await coordinator.CancelAsync(); await grpc.Received(1).StopScanAsync(); coordinator.Current.IsCancelling.Should().BeTrue(); updates.Writer.TryComplete(); await running; }
+    [Fact]
+    public async Task StartAsync_UpdatesCurrentWithoutAnySubscriber()
+    {
+        var (backend, updates) = CreateControlledBackend();
+        var coordinator = new ScanSessionCoordinator(backend, () => { }, new ImmediateScanNotificationScheduler());
+        var running = coordinator.StartAsync(@"C:\photos");
+
+        await updates.Writer.WriteAsync(CreateOp(
+            id: "op-1", running: true, finished: false, cancelled: false,
+            total: 10, processed: 4, currentFile: "four.jpg", statusMessage: "Ingesting file 4/10"));
+
+        await WaitUntilAsync(() => coordinator.Current.LatestProgress?.Processed == 4);
+        coordinator.Current.IsRunning.Should().BeTrue();
+        coordinator.Current.Path.Should().Be(@"C:\photos");
+        coordinator.Current.LatestProgress!.CurrentFile.Should().Be("four.jpg");
+
+        await updates.Writer.WriteAsync(CreateOp(
+            id: "op-1", running: false, finished: true, cancelled: false,
+            total: 10, processed: 10, statusMessage: "Done"));
+        await running;
+    }
+
+    [Fact]
+    public async Task LateReader_SeesLatestSnapshot()
+    {
+        var (backend, updates) = CreateControlledBackend();
+        var coordinator = new ScanSessionCoordinator(backend, () => { }, new ImmediateScanNotificationScheduler());
+        var running = coordinator.StartAsync(@"C:\photos");
+
+        await updates.Writer.WriteAsync(CreateOp(
+            id: "op-1", running: true, finished: false, cancelled: false,
+            total: 8, processed: 3, statusMessage: "Scanning"));
+
+        await WaitUntilAsync(() => coordinator.Current.LatestProgress?.Processed == 3);
+        coordinator.Current.LatestProgress!.Processed.Should().Be(3);
+
+        await updates.Writer.WriteAsync(CreateOp(
+            id: "op-1", running: false, finished: true, cancelled: false,
+            total: 8, processed: 8, statusMessage: "Done"));
+        await running;
+    }
+
+    [Fact]
+    public async Task CancelAsync_SetsCancellingAndCallsBackendOnce()
+    {
+        var (backend, updates) = CreateControlledBackend();
+        var coordinator = new ScanSessionCoordinator(backend, () => { }, new ImmediateScanNotificationScheduler());
+        var running = coordinator.StartAsync(@"C:\photos");
+
+        await coordinator.CancelAsync();
+        await backend.Received(1).CancelOperationAsync("op-1");
+        coordinator.Current.IsCancelling.Should().BeTrue();
+
+        await updates.Writer.WriteAsync(CreateOp(
+            id: "op-1", running: false, finished: true, cancelled: true,
+            statusMessage: "Scan cancelled"));
+        await running;
+    }
+
     [Fact]
     public async Task ConcurrentCancelAsync_CallsBackendOnceAndAllCallersComplete()
     {
-        var (grpc, updates) = CreateControlledGrpc();
-        var stop = new TaskCompletionSource<ActionResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
-        grpc.StopScanAsync().Returns(stop.Task);
-        var coordinator = new ScanSessionCoordinator(grpc, () => { });
+        var (backend, updates) = CreateControlledBackend();
+        var stop = new TaskCompletionSource<ActionResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        backend.CancelOperationAsync(Arg.Any<string>()).Returns(stop.Task);
+        var coordinator = new ScanSessionCoordinator(backend, () => { }, new ImmediateScanNotificationScheduler());
         var running = coordinator.StartAsync("x");
 
         var first = coordinator.CancelAsync();
@@ -152,20 +284,40 @@ public class ScanSessionCoordinatorTests
         var second = coordinator.CancelAsync();
 
         await Task.Delay(50);
-        stop.SetResult(new ActionResponse { Success = true });
+        stop.SetResult(new ActionResult(true));
         await Task.WhenAll(first, second);
 
-        await grpc.Received(1).StopScanAsync();
+        await backend.Received(1).CancelOperationAsync("op-1");
         coordinator.Current.IsCancelling.Should().BeTrue();
-        updates.Writer.TryComplete();
+
+        await updates.Writer.WriteAsync(CreateOp(
+            id: "op-1", running: false, finished: true, cancelled: true,
+            statusMessage: "Scan cancelled"));
         await running;
     }
-    [Fact] public async Task ConcurrentStart_DoesNotOpenSecondStream() { var (grpc, updates) = CreateControlledGrpc(); var coordinator = new ScanSessionCoordinator(grpc, () => { }); var first = coordinator.StartAsync(@"C:\one"); await coordinator.StartAsync(@"C:\two"); grpc.Received(1).IngestPhotosAsync(Arg.Any<List<string>>()); coordinator.Current.Path.Should().Be(@"C:\one"); updates.Writer.TryComplete(); await first; }
+
     [Fact]
-    public async Task StateChangedReentrantStart_DoesNotOpenSecondStream()
+    public async Task ConcurrentStart_DoesNotOpenSecondOperation()
     {
-        var (grpc, updates) = CreateControlledGrpc();
-        var coordinator = new ScanSessionCoordinator(grpc, () => { });
+        var (backend, updates) = CreateControlledBackend();
+        var coordinator = new ScanSessionCoordinator(backend, () => { }, new ImmediateScanNotificationScheduler());
+        var first = coordinator.StartAsync(@"C:\one");
+        await coordinator.StartAsync(@"C:\two");
+
+        await backend.Received(1).StartScanAsync(Arg.Any<ScanStartRequest>());
+        coordinator.Current.Path.Should().Be(@"C:\one");
+
+        await updates.Writer.WriteAsync(CreateOp(
+            id: "op-1", running: false, finished: true, cancelled: false,
+            total: 1, processed: 1, statusMessage: "Done"));
+        await first;
+    }
+
+    [Fact]
+    public async Task StateChangedReentrantStart_DoesNotOpenSecondOperation()
+    {
+        var (backend, updates) = CreateControlledBackend();
+        var coordinator = new ScanSessionCoordinator(backend, () => { }, new ImmediateScanNotificationScheduler());
         var reentered = false;
         Task? reentrantStart = null;
         coordinator.StateChanged += (_, snapshot) =>
@@ -178,52 +330,115 @@ public class ScanSessionCoordinatorTests
         };
 
         var first = coordinator.StartAsync("first");
-        updates.Writer.TryComplete();
+        await updates.Writer.WriteAsync(CreateOp(
+            id: "op-1", running: false, finished: true, cancelled: false,
+            total: 1, processed: 1, statusMessage: "Done"));
         await first;
         if (reentrantStart is not null) await reentrantStart;
 
-        grpc.Received(1).IngestPhotosAsync(Arg.Any<List<string>>());
+        await backend.Received(1).StartScanAsync(Arg.Any<ScanStartRequest>());
     }
-    [Fact] public async Task TerminalSuccess_InvokesCompletionOnce() { var (grpc, updates) = CreateControlledGrpc(); var completed=0; var c=new ScanSessionCoordinator(grpc,()=>completed++); var run=c.StartAsync("x"); await updates.Writer.WriteAsync(new ProgressUpdate { Finished=true, Processed=1, Total=1, StatusMessage="Done"}); updates.Writer.TryComplete(); await run; completed.Should().Be(1); c.Current.Status.Should().Be("Completed"); c.Current.IsRunning.Should().BeFalse(); }
-    [Fact] public async Task TerminalCancellation_DoesNotInvokeCompletion() { var (grpc, updates) = CreateControlledGrpc(); var completed=0; var c=new ScanSessionCoordinator(grpc,()=>completed++); var run=c.StartAsync("x"); await updates.Writer.WriteAsync(new ProgressUpdate { Finished=true, StatusMessage="Scan cancelled"}); updates.Writer.TryComplete(); await run; completed.Should().Be(0); c.Current.Status.Should().Be("Cancelled"); }
-    [Fact] public async Task ExceptionPublishesError() { var grpc=Substitute.For<IGrpcService>(); grpc.IngestPhotosAsync(Arg.Any<List<string>>()).Returns(_ => Throwing()); var c=new ScanSessionCoordinator(grpc,()=>{}); await c.StartAsync("x"); c.Current.Status.Should().Be("Error"); c.Current.IsRunning.Should().BeFalse(); }
 
     [Fact]
-    public async Task RefreshProgress_DoesNotOverwriteCompletedStreamSnapshot()
+    public async Task TerminalSuccess_InvokesCompletionOnce()
     {
-        var (grpc, updates) = CreateControlledGrpc();
-        grpc.GetScanProgressAsync().Returns(new ScanProgressResponse { Total = 0, Processed = 0 });
-        var c = new ScanSessionCoordinator(grpc, () => { });
+        var (backend, updates) = CreateControlledBackend();
+        var completed = 0;
+        var c = new ScanSessionCoordinator(backend, () => completed++, new ImmediateScanNotificationScheduler());
         var run = c.StartAsync("x");
-        await updates.Writer.WriteAsync(new ProgressUpdate { Total = 4, Processed = 4, Finished = true, StatusMessage = "Done" });
-        updates.Writer.TryComplete();
+
+        await updates.Writer.WriteAsync(CreateOp(
+            id: "op-1", running: false, finished: true, cancelled: false,
+            total: 1, processed: 1, statusMessage: "Done"));
         await run;
+
+        completed.Should().Be(1);
+        c.Current.Status.Should().Be("Completed");
+        c.Current.IsRunning.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task TerminalCancellation_DoesNotInvokeCompletion()
+    {
+        var (backend, updates) = CreateControlledBackend();
+        var completed = 0;
+        var c = new ScanSessionCoordinator(backend, () => completed++, new ImmediateScanNotificationScheduler());
+        var run = c.StartAsync("x");
+
+        await updates.Writer.WriteAsync(CreateOp(
+            id: "op-1", running: false, finished: true, cancelled: true,
+            total: 1, processed: 0, statusMessage: "Scan cancelled"));
+        await run;
+
+        completed.Should().Be(0);
+        c.Current.Status.Should().Be("Cancelled");
+    }
+
+    [Fact]
+    public async Task ExceptionPublishesError()
+    {
+        var backend = Substitute.For<IBackendClient>();
+        backend.StartScanAsync(Arg.Any<ScanStartRequest>())
+            .Returns(Task.FromException<OperationDto>(new InvalidOperationException("boom")));
+        var c = new ScanSessionCoordinator(backend, () => { }, new ImmediateScanNotificationScheduler());
+
+        await c.StartAsync("x");
+
+        c.Current.Status.Should().Be("Error");
+        c.Current.IsRunning.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task RefreshProgress_DoesNotOverwriteCompletedSnapshot()
+    {
+        var (backend, updates) = CreateControlledBackend();
+        var c = new ScanSessionCoordinator(backend, () => { }, new ImmediateScanNotificationScheduler());
+        var run = c.StartAsync("x");
+
+        await updates.Writer.WriteAsync(CreateOp(
+            id: "op-1", running: false, finished: true, cancelled: false,
+            total: 4, processed: 4, statusMessage: "Done"));
+        await run;
+
         await c.RefreshProgressAsync();
+
         c.Current.Status.Should().Be("Completed");
         c.Current.LatestProgress!.Processed.Should().Be(4);
     }
 
     [Fact]
-    public async Task RefreshProgress_DoesNotRegressActiveStreamSnapshot()
+    public async Task RefreshProgress_DoesNotRegressActiveSnapshot()
     {
-        var (grpc, updates) = CreateControlledGrpc();
-        grpc.GetScanProgressAsync().Returns(new ScanProgressResponse { Total = 2, Processed = 1 });
-        var c = new ScanSessionCoordinator(grpc, () => { });
+        var (backend, updates) = CreateControlledBackend();
+        var c = new ScanSessionCoordinator(backend, () => { }, new ImmediateScanNotificationScheduler());
         var run = c.StartAsync("x");
-        await updates.Writer.WriteAsync(new ProgressUpdate { Total = 5, Processed = 3, StatusMessage = "Ingesting" });
+
+        await updates.Writer.WriteAsync(CreateOp(
+            id: "op-1", running: true, finished: false, cancelled: false,
+            total: 5, processed: 3, statusMessage: "Ingesting"));
         await WaitUntilAsync(() => c.Current.LatestProgress?.Processed == 3);
+
+        var regress = CreateOp(id: "op-1", running: true, finished: false, cancelled: false, total: 2, processed: 1);
+        backend.GetOperationAsync("op-1")
+            .Returns(_ => Task.FromResult(regress), _ => updates.Reader.ReadAsync().AsTask());
+
         await c.RefreshProgressAsync();
         c.Current.LatestProgress!.Processed.Should().Be(3);
         c.Current.LatestProgress.Total.Should().Be(5);
-        updates.Writer.TryComplete();
+
+        await updates.Writer.WriteAsync(CreateOp(
+            id: "op-1", running: false, finished: true, cancelled: false,
+            total: 5, processed: 5, statusMessage: "Done"));
         await run;
     }
+
     [Fact]
-    public async Task CancelAsync_WhenStopRpcFails_KeepsStreamRunningAndSurfacesFailure()
+    public async Task CancelAsync_WhenCancelFails_KeepsScanRunningAndSurfacesFailure()
     {
-        var (grpc, updates) = CreateControlledGrpc();
-        grpc.StopScanAsync().Returns(Task.FromException<ActionResponse>(new InvalidOperationException("stop failed")));
-        var coordinator = new ScanSessionCoordinator(grpc, () => { });
+        var (backend, updates) = CreateControlledBackend();
+        backend.CancelOperationAsync(Arg.Any<string>())
+            .Returns(Task.FromException<ActionResult>(new InvalidOperationException("cancel failed")));
+        var coordinator = new ScanSessionCoordinator(backend, () => { }, new ImmediateScanNotificationScheduler());
         var running = coordinator.StartAsync("x");
 
         await coordinator.CancelAsync();
@@ -231,16 +446,20 @@ public class ScanSessionCoordinatorTests
         coordinator.Current.IsRunning.Should().BeTrue();
         coordinator.Current.IsCancelling.Should().BeFalse();
         coordinator.Current.Status.Should().Be("Error");
-        updates.Writer.TryComplete();
+
+        await updates.Writer.WriteAsync(CreateOp(
+            id: "op-1", running: false, finished: true, cancelled: false,
+            statusMessage: "Done"));
         await running;
     }
 
     [Fact]
-    public async Task CancelAsync_WhenStopRpcReturnsFailure_KeepsStreamRunningAndPublishesError()
+    public async Task CancelAsync_WhenCancelReturnsFailure_KeepsScanRunningAndPublishesError()
     {
-        var (grpc, updates) = CreateControlledGrpc();
-        grpc.StopScanAsync().Returns(Task.FromResult(new ActionResponse { Success = false, Message = "stop rejected" }));
-        var coordinator = new ScanSessionCoordinator(grpc, () => { });
+        var (backend, updates) = CreateControlledBackend();
+        backend.CancelOperationAsync(Arg.Any<string>())
+            .Returns(Task.FromResult(new ActionResult(false, "cancel rejected")));
+        var coordinator = new ScanSessionCoordinator(backend, () => { }, new ImmediateScanNotificationScheduler());
         var running = coordinator.StartAsync("x");
 
         await coordinator.CancelAsync();
@@ -248,28 +467,32 @@ public class ScanSessionCoordinatorTests
         coordinator.Current.IsRunning.Should().BeTrue();
         coordinator.Current.IsCancelling.Should().BeFalse();
         coordinator.Current.Status.Should().Be("Error");
-        updates.Writer.TryComplete();
+
+        await updates.Writer.WriteAsync(CreateOp(
+            id: "op-1", running: false, finished: true, cancelled: false,
+            statusMessage: "Done"));
         await running;
     }
 
     [Fact]
-    public async Task CancelAsync_StaleFailureAfterStreamFinished_DoesNotRepublishRunningState()
+    public async Task CancelAsync_StaleFailureAfterScanFinished_DoesNotRepublishRunningState()
     {
-        var (grpc, updates) = CreateControlledGrpc();
-        var stop = new TaskCompletionSource<ActionResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
-        grpc.StopScanAsync().Returns(stop.Task);
-        var coordinator = new ScanSessionCoordinator(grpc, () => { });
+        var (backend, updates) = CreateControlledBackend();
+        var stop = new TaskCompletionSource<ActionResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        backend.CancelOperationAsync(Arg.Any<string>()).Returns(stop.Task);
+        var coordinator = new ScanSessionCoordinator(backend, () => { }, new ImmediateScanNotificationScheduler());
         var running = coordinator.StartAsync("x");
         var cancelling = coordinator.CancelAsync();
         await WaitUntilAsync(() => coordinator.Current.IsCancelling);
 
-        await updates.Writer.WriteAsync(new ProgressUpdate { Finished = true, StatusMessage = "Done" });
-        updates.Writer.TryComplete();
+        await updates.Writer.WriteAsync(CreateOp(
+            id: "op-1", running: false, finished: true, cancelled: false,
+            total: 1, processed: 1, statusMessage: "Done"));
         await running;
         coordinator.Current.IsRunning.Should().BeFalse();
         coordinator.Current.Status.Should().Be("Completed");
 
-        stop.SetException(new InvalidOperationException("stop failed"));
+        stop.SetException(new InvalidOperationException("cancel failed"));
         await cancelling;
 
         coordinator.Current.IsRunning.Should().BeFalse();
@@ -280,12 +503,12 @@ public class ScanSessionCoordinatorTests
     [Fact]
     public async Task TerminalSnapshot_WinsWhenStopFailureOverlapsPublication()
     {
-        var (grpc, updates) = CreateControlledGrpc();
-        var stop = new TaskCompletionSource<ActionResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
-        grpc.StopScanAsync().Returns(stop.Task);
+        var (backend, updates) = CreateControlledBackend();
+        var stop = new TaskCompletionSource<ActionResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        backend.CancelOperationAsync(Arg.Any<string>()).Returns(stop.Task);
         var terminalEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var releaseTerminal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var coordinator = new ScanSessionCoordinator(grpc, () => { });
+        var coordinator = new ScanSessionCoordinator(backend, () => { }, new ImmediateScanNotificationScheduler());
         coordinator.StateChanged += (_, snapshot) =>
         {
             if (snapshot.Status == "Completed")
@@ -299,30 +522,39 @@ public class ScanSessionCoordinatorTests
         var cancelling = coordinator.CancelAsync();
         await WaitUntilAsync(() => coordinator.Current.IsCancelling);
 
-        await updates.Writer.WriteAsync(new ProgressUpdate { Finished = true, StatusMessage = "Done" });
+        await updates.Writer.WriteAsync(CreateOp(
+            id: "op-1", running: false, finished: true, cancelled: false,
+            total: 1, processed: 1, statusMessage: "Done"));
         await terminalEntered.Task;
-        stop.SetException(new InvalidOperationException("stop failed"));
+        stop.SetException(new InvalidOperationException("cancel failed"));
         await Task.Delay(50);
 
         coordinator.Current.IsRunning.Should().BeFalse();
         coordinator.Current.Status.Should().Be("Completed");
 
         releaseTerminal.SetResult();
-        updates.Writer.TryComplete();
         await running;
         await cancelling;
     }
 
     [Fact]
-    public async Task StreamUpdates_KeepCoordinatorLogCappedAtPresenterLimit()
+    public async Task ProgressUpdates_KeepCoordinatorLogCappedAtPresenterLimit()
     {
-        var (grpc, updates) = CreateControlledGrpc();
-        var coordinator = new ScanSessionCoordinator(grpc, () => { });
+        var (backend, updates) = CreateControlledBackend(
+            startResponse: CreateOp(id: "op-1", running: true, finished: false, statusMessage: "", currentFile: ""));
+        var coordinator = new ScanSessionCoordinator(backend, () => { }, new ImmediateScanNotificationScheduler());
         var running = coordinator.StartAsync("x");
 
         for (var i = 0; i < 205; i++)
-            await updates.Writer.WriteAsync(new ProgressUpdate { StatusMessage = $"line {i}" });
-        updates.Writer.TryComplete();
+        {
+            await updates.Writer.WriteAsync(CreateOp(
+                id: "op-1", running: true, finished: false, cancelled: false,
+                total: 205, processed: i, currentFile: $"file_{i}.jpg", statusMessage: $"line {i}"));
+        }
+
+        await updates.Writer.WriteAsync(CreateOp(
+            id: "op-1", running: false, finished: true, cancelled: false,
+            total: 205, processed: 205, statusMessage: "", currentFile: ""));
         await running;
 
         var lines = coordinator.Current.LogText.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
@@ -332,59 +564,65 @@ public class ScanSessionCoordinatorTests
     }
 
     [Fact]
-    public async Task BurstProgress_UpdatesEverySnapshotButCoalescesPresentationNotifications()
+    public async Task RapidProgressUpdates_CoalescePresentationNotifications()
     {
-        var (grpc, updates) = CreateControlledGrpc();
+        var currentOp = CreateOp(id: "op-1", running: true, finished: false, total: 100, processed: 0);
+        var backend = Substitute.For<IBackendClient>();
+        backend.StartScanAsync(Arg.Any<ScanStartRequest>())
+            .Returns(Task.FromResult(currentOp));
+        backend.GetOperationAsync(Arg.Any<string>())
+            .Returns(_ => Task.FromResult(currentOp));
+
         var scheduler = new ManualScanNotificationScheduler();
-        var coordinator = new ScanSessionCoordinator(grpc, () => { }, scheduler);
+        var coordinator = new ScanSessionCoordinator(backend, () => { }, scheduler);
         var notifications = 0;
         coordinator.StateChanged += (_, _) => Interlocked.Increment(ref notifications);
 
         var running = coordinator.StartAsync("x");
-        for (var i = 1; i <= 1_000; i++)
-        {
-            await updates.Writer.WriteAsync(new ProgressUpdate
-            {
-                Total = 1_000,
-                Processed = i,
-                CurrentFile = $"{i}.jpg",
-                StatusMessage = $"Ingesting file {i}/1000"
-            });
-        }
-        await WaitUntilAsync(() => coordinator.Current.LatestProgress?.Processed == 1_000);
+        notifications.Should().Be(1);
 
-        coordinator.Current.LatestProgress!.Processed.Should().Be(1_000);
-        notifications.Should().BeLessThan(1_000);
+        for (var i = 1; i <= 5; i++)
+        {
+            currentOp = CreateOp(id: "op-1", running: true, finished: false, total: 100, processed: i * 10, statusMessage: $"Progress {i}");
+            await coordinator.RefreshProgressAsync();
+        }
+
+        notifications.Should().Be(1, "rapid updates within 100 ms are throttled");
 
         scheduler.AdvanceBy(TimeSpan.FromMilliseconds(100));
-        await WaitUntilAsync(() => notifications > 0);
-        coordinator.Current.LatestProgress!.Processed.Should().Be(1_000);
+        await WaitUntilAsync(() => notifications == 2);
+        coordinator.Current.LatestProgress!.Processed.Should().Be(50);
 
-        updates.Writer.TryComplete();
+        currentOp = CreateOp(id: "op-1", running: false, finished: true, total: 100, processed: 100, statusMessage: "Done");
+        await WaitUntilAsync(() => scheduler.PendingCount > 0);
+        scheduler.AdvanceBy(TimeSpan.FromMilliseconds(750));
         await running;
     }
 
     [Fact]
     public async Task TerminalUpdate_BypassesPendingThrottleAndCannotBeOverwritten()
     {
-        var (grpc, updates) = CreateControlledGrpc();
+        var currentOp = CreateOp(id: "op-1", running: true, finished: false, total: 2, processed: 1, currentFile: "1.jpg", statusMessage: "Ingesting file 1/2");
+        var backend = Substitute.For<IBackendClient>();
+        backend.StartScanAsync(Arg.Any<ScanStartRequest>())
+            .Returns(Task.FromResult(currentOp));
+        backend.GetOperationAsync(Arg.Any<string>())
+            .Returns(_ => Task.FromResult(currentOp));
+
         var scheduler = new ManualScanNotificationScheduler();
-        var coordinator = new ScanSessionCoordinator(grpc, () => { }, scheduler);
+        var coordinator = new ScanSessionCoordinator(backend, () => { }, scheduler);
         var statuses = new List<string>();
         coordinator.StateChanged += (_, snapshot) => statuses.Add(snapshot.Status);
 
         var running = coordinator.StartAsync("x");
-        await updates.Writer.WriteAsync(new ProgressUpdate
-        {
-            Total = 2, Processed = 1, StatusMessage = "Ingesting file 1/2"
-        });
-        await WaitUntilAsync(() => coordinator.Current.LatestProgress?.Processed == 1);
+        statuses.Should().ContainSingle();
 
-        await updates.Writer.WriteAsync(new ProgressUpdate
-        {
-            Total = 2, Processed = 2, Finished = true, StatusMessage = "Done"
-        });
-        updates.Writer.TryComplete();
+        currentOp = CreateOp(id: "op-1", running: true, finished: false, total: 2, processed: 1, currentFile: "1.jpg", statusMessage: "Ingesting file 1/2");
+        await coordinator.RefreshProgressAsync();
+
+        currentOp = CreateOp(id: "op-1", running: false, finished: true, total: 2, processed: 2, statusMessage: "Done");
+        await WaitUntilAsync(() => scheduler.PendingCount > 0);
+        scheduler.AdvanceBy(TimeSpan.FromMilliseconds(750));
         await running;
 
         statuses[^1].Should().Be("Completed");
@@ -396,18 +634,25 @@ public class ScanSessionCoordinatorTests
     [Fact]
     public async Task DelayedRunningNotification_CannotPublishAfterTerminalNotification()
     {
-        var (grpc, updates) = CreateControlledGrpc();
+        var currentOp = CreateOp(id: "op-1", running: true, finished: false, total: 2, processed: 0);
+        var backend = Substitute.For<IBackendClient>();
+        backend.StartScanAsync(Arg.Any<ScanStartRequest>())
+            .Returns(Task.FromResult(currentOp));
+        backend.GetOperationAsync(Arg.Any<string>())
+            .Returns(_ => Task.FromResult(currentOp));
+
         var scheduler = new ManualScanNotificationScheduler();
-        var coordinator = new ScanSessionCoordinator(grpc, () => { }, scheduler);
+        var coordinator = new ScanSessionCoordinator(backend, () => { }, scheduler);
         var delayedRunningEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var releaseDelayedRunning = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var statuses = new List<string>();
 
         var running = coordinator.StartAsync("x");
         await WaitUntilAsync(() => coordinator.Current.IsRunning);
+
         coordinator.StateChanged += (_, snapshot) =>
         {
-            if (snapshot.Status == "Scanning...")
+            if (snapshot.Status == "Scanning..." && snapshot.LatestProgress?.Processed == 1)
             {
                 delayedRunningEntered.TrySetResult();
                 releaseDelayedRunning.Task.GetAwaiter().GetResult();
@@ -415,20 +660,15 @@ public class ScanSessionCoordinatorTests
         };
         coordinator.StateChanged += (_, snapshot) => statuses.Add(snapshot.Status);
 
-        await updates.Writer.WriteAsync(new ProgressUpdate
-        {
-            Total = 2, Processed = 1, StatusMessage = "Ingesting file 1/2"
-        });
-        await WaitUntilAsync(() => coordinator.Current.LatestProgress?.Processed == 1);
+        currentOp = CreateOp(id: "op-1", running: true, finished: false, total: 2, processed: 1, currentFile: "1.jpg", statusMessage: "Ingesting file 1/2");
+        await coordinator.RefreshProgressAsync();
 
         scheduler.AdvanceBy(TimeSpan.FromMilliseconds(100));
         await delayedRunningEntered.Task;
 
-        await updates.Writer.WriteAsync(new ProgressUpdate
-        {
-            Total = 2, Processed = 2, Finished = true, StatusMessage = "Done"
-        });
-        updates.Writer.TryComplete();
+        currentOp = CreateOp(id: "op-1", running: false, finished: true, total: 2, processed: 2, statusMessage: "Done");
+        await WaitUntilAsync(() => scheduler.PendingCount > 0);
+        scheduler.AdvanceBy(TimeSpan.FromMilliseconds(750));
         await WaitUntilAsync(() => coordinator.Current.Status == "Completed");
 
         releaseDelayedRunning.SetResult();
@@ -436,6 +676,4 @@ public class ScanSessionCoordinatorTests
 
         statuses.Should().Equal("Scanning...", "Completed");
     }
-
-    private static async IAsyncEnumerable<ProgressUpdate> Throwing() { await Task.Yield(); throw new InvalidOperationException("boom"); yield break; }
 }

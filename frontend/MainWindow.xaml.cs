@@ -10,7 +10,7 @@ namespace FaceVault
 {
     public sealed partial class MainWindow : Window
     {
-        private readonly IGrpcService _grpcService = new Services.GrpcService();
+        private readonly IBackendClient _backendClient = new Services.HttpBackendClient();
 
         public MainWindow()
         {
@@ -64,7 +64,7 @@ namespace FaceVault
         {
             try
             {
-                var result = await _grpcService.RunGpuBenchmarkAsync();
+                var result = await _backendClient.RunGpuBenchmarkAsync();
                 GpuNameText.Text = result.DeviceName;
                 GpuDetailText.Text = $"{result.BackendUsed} — {result.IterationsPerSecond:F1} it/s";
             }

@@ -1,5 +1,5 @@
+using System;
 using FaceVault.Services;
-using FaceVault.Proto;
 using Xunit;
 
 namespace FaceVault.Tests.Services;
@@ -35,14 +35,9 @@ public sealed class ScanProgressPresenterTests
     [Fact]
     public void FormatSummary_includes_all_progress_counters()
     {
-        var update = new ProgressUpdate
-        {
-            Processed = 12,
-            Ingested = 8,
-            Moved = 7,
-            Skipped = 3,
-            Errors = 2
-        };
+        var update = new OperationDto(
+            "op1", "scan", true, false, false,
+            20, 12, 8, 3, 7, 2, "test.jpg", "Scanning");
 
         Assert.Equal("Processed: 12 | Ingested: 8 | Moved: 7 | Skipped: 3 | Errors: 2",
             ScanProgressPresenter.FormatSummary(update));

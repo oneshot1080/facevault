@@ -1,11 +1,13 @@
-using FaceVault.Proto;
+using System;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace FaceVault.Services;
 
 public sealed class ScanSessionCoordinator : IScanSessionCoordinator
 {
     private static readonly TimeSpan NotificationInterval = TimeSpan.FromMilliseconds(100);
-    private readonly IGrpcService _grpc;
+    private readonly IBackendClient _backend;
     private readonly Action _scanCompleted;
     private readonly IScanNotificationScheduler _notificationScheduler;
     private ScanProgressPresenter _presenter = new();
@@ -13,6 +15,8 @@ public sealed class ScanSessionCoordinator : IScanSessionCoordinator
     private readonly object _deliveryGate = new();
     private Task? _activeScan;
     private Task? _cancellationTask;
+    private string? _activeOperationId;
+    private CancellationTokenSource? _scanCts;
     private bool _completionRaised;
     private DateTimeOffset _lastNotificationUtc = DateTimeOffset.MinValue;
     private CancellationTokenSource? _pendingNotification;
@@ -23,17 +27,17 @@ public sealed class ScanSessionCoordinator : IScanSessionCoordinator
     public ScanSessionSnapshot Current { get; private set; } = ScanSessionSnapshot.Idle;
     public event EventHandler<ScanSessionSnapshot>? StateChanged;
 
-    public ScanSessionCoordinator(IGrpcService grpc, Action scanCompleted)
-        : this(grpc, scanCompleted, new SystemScanNotificationScheduler())
+    public ScanSessionCoordinator(IBackendClient backend, Action scanCompleted)
+        : this(backend, scanCompleted, new SystemScanNotificationScheduler())
     {
     }
 
     public ScanSessionCoordinator(
-        IGrpcService grpc,
+        IBackendClient backend,
         Action scanCompleted,
         IScanNotificationScheduler notificationScheduler)
     {
-        _grpc = grpc;
+        _backend = backend;
         _scanCompleted = scanCompleted;
         _notificationScheduler = notificationScheduler;
     }
@@ -47,7 +51,8 @@ public sealed class ScanSessionCoordinator : IScanSessionCoordinator
             var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             _activeScan = completion.Task;
             _cancellationTask = null;
-            _ = RunScanAsync(path, completion);
+            _scanCts = new CancellationTokenSource();
+            _ = RunScanAsync(path, completion, _scanCts);
             return completion.Task;
         }
     }
@@ -77,29 +82,23 @@ public sealed class ScanSessionCoordinator : IScanSessionCoordinator
 
     public async Task RefreshProgressAsync()
     {
-        ScanProgressResponse progress;
-        try { progress = await _grpc.GetScanProgressAsync().ConfigureAwait(false); }
+        string? opId;
+        lock (_gate) { opId = _activeOperationId; }
+        if (string.IsNullOrEmpty(opId)) return;
+        OperationDto progress;
+        try { progress = await _backend.GetOperationAsync(opId).ConfigureAwait(false); }
         catch { return; }
-        var update = new ProgressUpdate {
-            Total = progress.Total,
-            Processed = progress.Processed,
-            Moved = progress.Moved,
-            CurrentFile = progress.CurrentFile,
-            Finished = false,
-            StatusMessage = "Scanning..."
-        };
+
         NotificationPlan plan;
         ScanSessionSnapshot snapshot;
         lock (_gate)
         {
-            // Re-check and apply under the same lock: a stream terminal update
-            // may arrive while the RPC was in flight.
             if (!Current.IsRunning) return;
             var latest = Current.LatestProgress;
             if (latest is not null &&
                 (progress.Processed < latest.Processed || progress.Total < latest.Total))
                 return;
-            snapshot = Current with { LatestProgress = update };
+            snapshot = Current with { LatestProgress = progress };
             Current = snapshot;
             plan = CreateNotificationPlanLocked(snapshot, terminal: false);
         }
@@ -116,9 +115,14 @@ public sealed class ScanSessionCoordinator : IScanSessionCoordinator
     {
         try
         {
-            var response = await _grpc.StopScanAsync();
-            if (!response.Success)
-                PublishCancellationFailureIfStillRunning();
+            string? opId;
+            lock (_gate) { opId = _activeOperationId; }
+            if (!string.IsNullOrEmpty(opId))
+            {
+                var response = await _backend.CancelOperationAsync(opId).ConfigureAwait(false);
+                if (!response.Success)
+                    PublishCancellationFailureIfStillRunning();
+            }
         }
         catch
         {
@@ -134,47 +138,89 @@ public sealed class ScanSessionCoordinator : IScanSessionCoordinator
             terminal: true);
     }
 
-    private async Task RunScanAsync(string path, TaskCompletionSource completion)
+    private async Task RunScanAsync(string path, TaskCompletionSource completion, CancellationTokenSource pollCts)
     {
         _presenter = new ScanProgressPresenter();
         _completionRaised = false;
         _receivedProgressCount = 0;
         _emittedNotificationCount = 0;
         UpdateCurrent(new ScanSessionSnapshot(true, false, path, "Scanning...", null, _presenter.LogText), terminal: false);
+        string? opId = null;
         try
         {
-            await foreach (var update in _grpc
-                .IngestPhotosAsync(new List<string> { path })
-                .ConfigureAwait(false))
+            var startResponse = await _backend.StartScanAsync(new ScanStartRequest(new[] { path }, false)).ConfigureAwait(false);
+            opId = startResponse.Id;
+            lock (_gate)
             {
-                Interlocked.Increment(ref _receivedProgressCount);
-                _presenter.AppendLog($"{update.StatusMessage} - File: {update.CurrentFile}");
-                var cancelled = update.Finished && update.StatusMessage.StartsWith("Scan cancelled", StringComparison.OrdinalIgnoreCase);
-                var status = !update.Finished ? (update.StatusMessage.StartsWith("Discovering", StringComparison.OrdinalIgnoreCase) ? "Discovering files..." : "Scanning...")
-                    : cancelled ? "Cancelled" : update.Errors > 0 ? "Completed with errors" : "Completed";
-                var cancelling = IsCurrentCancelling();
-                var terminal = update.Finished;
-                UpdateCurrent(new ScanSessionSnapshot(!terminal, cancelling && !terminal, path, status, update, _presenter.LogText), terminal);
-                if (terminal && !cancelled && !_completionRaised)
-                {
-                    _completionRaised = true;
-                    _scanCompleted();
-                }
+                _activeOperationId = opId;
             }
-            if (IsCurrentRunning())
-                UpdateCurrent(Current with { IsRunning = false, IsCancelling = false, Status = "Completed" }, terminal: true);
+
+            ProcessProgressUpdate(path, startResponse, out var isTerminal);
+            if (isTerminal) return;
+
+            while (!pollCts.Token.IsCancellationRequested)
+            {
+                try
+                {
+                    await _notificationScheduler.DelayAsync(TimeSpan.FromMilliseconds(750), pollCts.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (pollCts.IsCancellationRequested)
+                {
+                    break;
+                }
+
+                OperationDto update;
+                try
+                {
+                    update = await _backend.GetOperationAsync(opId).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    var failure = new OperationDto(
+                        opId, "scan", false, true, false, 0, 0, 0, 0, 0, 1, string.Empty, $"Scan failed: {ex.Message}");
+                    UpdateCurrent(Current with { IsRunning = false, IsCancelling = false, Path = path, Status = "Error", LatestProgress = failure }, terminal: true);
+                    return;
+                }
+
+                ProcessProgressUpdate(path, update, out isTerminal);
+                if (isTerminal) return;
+            }
         }
         catch (Exception exception)
         {
-            var failure = new ProgressUpdate { Finished = true, Errors = 1,
-                StatusMessage = $"Scan failed: {exception.Message}" };
-            UpdateCurrent(Current with { IsRunning = false, IsCancelling = false,
-                Path = path, Status = "Error", LatestProgress = failure }, terminal: true);
+            var failure = new OperationDto(
+                opId ?? string.Empty, "scan", false, true, false, 0, 0, 0, 0, 0, 1, string.Empty, $"Scan failed: {exception.Message}");
+            UpdateCurrent(Current with { IsRunning = false, IsCancelling = false, Path = path, Status = "Error", LatestProgress = failure }, terminal: true);
         }
         finally
         {
-            lock (_gate) { _activeScan = null; }
+            lock (_gate)
+            {
+                _activeScan = null;
+                _activeOperationId = null;
+            }
             completion.TrySetResult();
+        }
+    }
+
+    private void ProcessProgressUpdate(string path, OperationDto update, out bool terminal)
+    {
+        Interlocked.Increment(ref _receivedProgressCount);
+        if (!string.IsNullOrEmpty(update.StatusMessage) || !string.IsNullOrEmpty(update.CurrentFile))
+        {
+            _presenter.AppendLog($"{update.StatusMessage} - File: {update.CurrentFile}");
+        }
+        var cancelled = update.Cancelled || (update.Finished && update.StatusMessage.StartsWith("Scan cancelled", StringComparison.OrdinalIgnoreCase));
+        var status = !update.Finished
+            ? (update.StatusMessage.StartsWith("Discovering", StringComparison.OrdinalIgnoreCase) ? "Discovering files..." : "Scanning...")
+            : cancelled ? "Cancelled" : update.Errors > 0 ? "Completed with errors" : "Completed";
+        var cancelling = IsCurrentCancelling();
+        terminal = update.Finished || update.Cancelled;
+        UpdateCurrent(new ScanSessionSnapshot(!terminal, cancelling && !terminal, path, status, update, _presenter.LogText), terminal);
+        if (terminal && !cancelled && !_completionRaised)
+        {
+            _completionRaised = true;
+            _scanCompleted();
         }
     }
 

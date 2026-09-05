@@ -18,7 +18,7 @@
         <!-- Header -->
         <TextBlock Grid.Row="0" Text="Data Analytics &amp; Thresholds" Style="{ThemeResource TitleTextBlockStyle}" Foreground="{ThemeResource AccentLightPurpleBrush}" Margin="0,0,0,24"/>
 
-        <!-- Analytics and 3D Visualizer Trigger -->
+        <!-- Analytics and Scripts Trigger -->
         <Grid Grid.Row="1" ColumnSpacing="16" Margin="0,0,0,20">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>
@@ -35,15 +35,15 @@
                     </Grid.ColumnDefinitions>
                     <StackPanel Grid.Column="0" Spacing="4">
                         <TextBlock Text="Optimal EER Threshold" Foreground="{ThemeResource TextSecondaryBrush}" Style="{ThemeResource CaptionTextBlockStyle}"/>
-                        <TextBlock x:Name="EerValueText" Text="0.035" Style="{ThemeResource SubtitleTextBlockStyle}" Foreground="{ThemeResource AccentLightPurpleBrush}" FontWeight="Bold"/>
+                        <TextBlock x:Name="EerValueText" Text="Not measured" Style="{ThemeResource SubtitleTextBlockStyle}" Foreground="{ThemeResource AccentLightPurpleBrush}" FontWeight="Bold"/>
                     </StackPanel>
                     <StackPanel Grid.Column="1" Spacing="4">
                         <TextBlock Text="Target FAR" Foreground="{ThemeResource TextSecondaryBrush}" Style="{ThemeResource CaptionTextBlockStyle}"/>
-                        <TextBlock x:Name="FarValueText" Text="0.012" Style="{ThemeResource SubtitleTextBlockStyle}" Foreground="#10B981" FontWeight="Bold"/>
+                        <TextBlock x:Name="FarValueText" Text="Not measured" Style="{ThemeResource SubtitleTextBlockStyle}" Foreground="#10B981" FontWeight="Bold"/>
                     </StackPanel>
                     <StackPanel Grid.Column="2" Spacing="4">
                         <TextBlock Text="Target FRR" Foreground="{ThemeResource TextSecondaryBrush}" Style="{ThemeResource CaptionTextBlockStyle}"/>
-                        <TextBlock x:Name="FrrValueText" Text="0.058" Style="{ThemeResource SubtitleTextBlockStyle}" Foreground="#EF4444" FontWeight="Bold"/>
+                        <TextBlock x:Name="FrrValueText" Text="Not measured" Style="{ThemeResource SubtitleTextBlockStyle}" Foreground="#EF4444" FontWeight="Bold"/>
                     </StackPanel>
                 </Grid>
             </Border>
