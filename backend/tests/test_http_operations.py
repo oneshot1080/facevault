@@ -1,0 +1,421 @@
+import json
+import logging
+import os
+import threading
+import time
+from http.client import HTTPConnection
+from pathlib import Path
+
+import cv2
+import numpy as np
+import pytest
+
+from facevault.config import Config
+from facevault.db.database import get_session, init_db
+from facevault.service.backend_api import (
+    BackendApi,
+    _iter_scan_files,
+    _parse_scan_depth,
+)
+from facevault.service.http_server import serve_http
+
+TOKEN = "test-launch-token"
+_NO_BODY = object()
+
+REQUIRED_OPERATION_FIELDS = {
+    "id",
+    "kind",
+    "running",
+    "finished",
+    "cancelled",
+    "total",
+    "processed",
+    "ingested",
+    "skipped",
+    "moved",
+    "errors",
+    "currentFile",
+    "statusMessage",
+}
+
+
+def request(server, method, path, body=_NO_BODY):
+    headers = {"X-FaceVault-Token": TOKEN}
+    encoded = None
+    if body is not _NO_BODY:
+        encoded = json.dumps(body).encode("utf-8")
+        headers["Content-Type"] = "application/json"
+    connection = HTTPConnection(server.host, server.port, timeout=10)
+    try:
+        connection.request(method, path, body=encoded, headers=headers)
+        response = connection.getresponse()
+        raw = response.read().decode("utf-8")
+        return response.status, json.loads(raw)
+    finally:
+        connection.close()
+
+
+def poll_operation(server, op_id, timeout=10.0, predicate=None):
+    deadline = time.time() + timeout
+    last_payload = None
+    while time.time() < deadline:
+        status, payload = request(server, "GET", f"/operations/{op_id}")
+        assert status == 200
+        last_payload = payload
+        if predicate is not None and predicate(payload):
+            return payload
+        if predicate is None and payload.get("finished"):
+            return payload
+        time.sleep(0.05)
+    raise TimeoutError(f"Operation {op_id} did not reach expected condition. Last: {last_payload}")
+
+
+@pytest.fixture
+def operation_server(tmp_path):
+    init_db(tmp_path / "ops.db")
+    session = get_session()
+    try:
+        cfg = Config(session)
+        cfg.set("output_dir", str(tmp_path / "output"))
+        cfg.set("gpu_backend", "cpu")
+    finally:
+        session.close()
+
+    api = BackendApi()
+    server = serve_http(api, TOKEN, os.getpid())
+    try:
+        yield server
+    finally:
+        server.shutdown()
+        server.wait_closed(timeout=2)
+
+
+def test_post_scan_returns_202_and_polls_to_completion(operation_server, tmp_path):
+    scan_dir = tmp_path / "photos"
+    scan_dir.mkdir(parents=True, exist_ok=True)
+    img = np.zeros((100, 100, 3), dtype=np.uint8)
+    cv2.imwrite(str(scan_dir / "sample.jpg"), img)
+
+    status, payload = request(
+        operation_server,
+        "POST",
+        "/operations/scan",
+        {"paths": [str(scan_dir)]},
+    )
+
+    assert status == 202
+    assert set(payload.keys()) == REQUIRED_OPERATION_FIELDS
+    assert payload["kind"] == "scan"
+    assert payload["running"] is True
+    assert payload["finished"] is False
+    assert payload["cancelled"] is False
+    assert isinstance(payload["id"], str) and len(payload["id"]) > 0
+
+    final = poll_operation(operation_server, payload["id"])
+    assert set(final.keys()) == REQUIRED_OPERATION_FIELDS
+    assert final["running"] is False
+    assert final["finished"] is True
+    assert final["cancelled"] is False
+    assert final["total"] == 1
+    assert final["processed"] == 1
+    assert final["ingested"] == 1
+    assert final["errors"] == 0
+    assert "Scan completed" in final["statusMessage"]
+
+
+def test_post_scan_propagates_force_reprocess(operation_server, tmp_path, monkeypatch):
+    scan_dir = tmp_path / "photos"
+    scan_dir.mkdir(parents=True, exist_ok=True)
+    img = np.zeros((100, 100, 3), dtype=np.uint8)
+    cv2.imwrite(str(scan_dir / "force.jpg"), img)
+
+    from facevault.core.ingestion_service import IngestionService
+
+    seen = []
+    original_ingest = IngestionService.ingest_file
+
+    def wrapped(self, file_path, batch_id=None, force_reprocess=False):
+        seen.append(force_reprocess)
+        return original_ingest(self, file_path, batch_id=batch_id, force_reprocess=force_reprocess)
+
+    monkeypatch.setattr(IngestionService, "ingest_file", wrapped)
+
+    status, payload = request(
+        operation_server,
+        "POST",
+        "/operations/scan",
+        {"paths": [str(scan_dir)], "forceReprocess": True},
+    )
+
+    assert status == 202
+    poll_operation(operation_server, payload["id"])
+    assert seen == [True]
+
+
+def test_concurrent_scan_rejection(operation_server, tmp_path):
+    scan_dir = tmp_path / "photos"
+    scan_dir.mkdir(parents=True, exist_ok=True)
+    cv2.imwrite(str(scan_dir / "test.jpg"), np.zeros((100, 100, 3), dtype=np.uint8))
+
+    gate = threading.Event()
+    release = threading.Event()
+
+    from facevault.core.ingestion_service import IngestionService
+
+    original_ingest = IngestionService.ingest_file
+
+    def slow_ingest(self, *args, **kwargs):
+        gate.set()
+        release.wait(timeout=5)
+        return original_ingest(self, *args, **kwargs)
+
+    IngestionService.ingest_file = slow_ingest
+    try:
+        status1, payload1 = request(
+            operation_server,
+            "POST",
+            "/operations/scan",
+            {"paths": [str(scan_dir)]},
+        )
+        assert status1 == 202
+        assert gate.wait(timeout=15)
+
+        status2, payload2 = request(
+            operation_server,
+            "POST",
+            "/operations/scan",
+            {"paths": [str(scan_dir)]},
+        )
+        assert status2 == 400
+        assert payload2 == {
+            "code": "validation_error",
+            "message": "A scan is already running.",
+        }
+    finally:
+        release.set()
+        IngestionService.ingest_file = original_ingest
+        poll_operation(operation_server, payload1["id"])
+
+
+def test_cancel_running_scan(operation_server, tmp_path):
+    scan_dir = tmp_path / "photos"
+    scan_dir.mkdir(parents=True, exist_ok=True)
+    for i in range(5):
+        cv2.imwrite(str(scan_dir / f"test_{i}.jpg"), np.zeros((100, 100, 3), dtype=np.uint8))
+
+    gate = threading.Event()
+    release = threading.Event()
+
+    from facevault.core.ingestion_service import IngestionService
+
+    original_ingest = IngestionService.ingest_file
+
+    def paused_ingest(self, *args, **kwargs):
+        gate.set()
+        release.wait(timeout=5)
+        return original_ingest(self, *args, **kwargs)
+
+    IngestionService.ingest_file = paused_ingest
+    try:
+        status, payload = request(
+            operation_server,
+            "POST",
+            "/operations/scan",
+            {"paths": [str(scan_dir)]},
+        )
+        assert status == 202
+        op_id = payload["id"]
+        assert gate.wait(timeout=15)
+
+        status_cancel, cancel_res = request(
+            operation_server,
+            "POST",
+            f"/operations/{op_id}/cancel",
+        )
+        assert status_cancel == 200
+        assert cancel_res["success"] is True
+
+        # Polling immediately or after release should reflect cancelled state
+        release.set()
+        final = poll_operation(operation_server, op_id)
+        assert final["finished"] is True
+        assert final["running"] is False
+        assert final["cancelled"] is True
+        assert "cancelled" in final["statusMessage"].lower()
+    finally:
+        release.set()
+        IngestionService.ingest_file = original_ingest
+
+
+def test_unknown_operation_id_returns_404(operation_server):
+    status_get, payload_get = request(
+        operation_server,
+        "GET",
+        "/operations/nonexistent-uuid",
+    )
+    assert status_get == 404
+    assert payload_get == {"code": "not_found", "message": "Operation not found"}
+
+    status_cancel, payload_cancel = request(
+        operation_server,
+        "POST",
+        "/operations/nonexistent-uuid/cancel",
+    )
+    assert status_cancel == 404
+    assert payload_cancel == {"code": "not_found", "message": "Operation not found"}
+
+
+def test_cancel_already_finished_operation(operation_server, tmp_path):
+    scan_dir = tmp_path / "photos"
+    scan_dir.mkdir(parents=True, exist_ok=True)
+    cv2.imwrite(str(scan_dir / "finished.jpg"), np.zeros((100, 100, 3), dtype=np.uint8))
+
+    status, payload = request(
+        operation_server,
+        "POST",
+        "/operations/scan",
+        {"paths": [str(scan_dir)]},
+    )
+    assert status == 202
+    op_id = payload["id"]
+    poll_operation(operation_server, op_id)
+
+    status_cancel, payload_cancel = request(
+        operation_server,
+        "POST",
+        f"/operations/{op_id}/cancel",
+    )
+    assert status_cancel == 200
+    assert payload_cancel["success"] is False
+
+
+def test_post_refinement_returns_202_and_polls_to_completion(operation_server):
+    status, payload = request(
+        operation_server,
+        "POST",
+        "/operations/refinement",
+        {"maxCandidates": 100, "requestId": "req-test-1", "sinceUnix": 0},
+    )
+
+    assert status == 202
+    assert set(payload.keys()) == REQUIRED_OPERATION_FIELDS
+    assert payload["kind"] == "refinement"
+    assert payload["running"] is True
+    assert payload["finished"] is False
+    assert payload["cancelled"] is False
+
+    final = poll_operation(operation_server, payload["id"])
+    assert set(final.keys()) == REQUIRED_OPERATION_FIELDS
+    assert final["running"] is False
+    assert final["finished"] is True
+    assert final["cancelled"] is False
+    assert "No refinement candidates found." in final["statusMessage"]
+
+
+def test_scan_failure_does_not_disclose_media_path(operation_server, tmp_path, monkeypatch, caplog):
+    scan_dir = tmp_path / "secret_media"
+    scan_dir.mkdir(parents=True, exist_ok=True)
+    private_file = scan_dir / "private_identity.jpg"
+    private_file.write_bytes(b"image")
+
+    from facevault.core.ingestion_service import IngestionService
+
+    def failing_ingest(*_args, **_kwargs):
+        raise RuntimeError(str(private_file))
+
+    monkeypatch.setattr(IngestionService, "ingest_file", failing_ingest)
+    caplog.set_level(logging.ERROR)
+
+    status, payload = request(
+        operation_server,
+        "POST",
+        "/operations/scan",
+        {"paths": [str(scan_dir)]},
+    )
+    assert status == 202
+    op_id = payload["id"]
+
+    final = poll_operation(operation_server, op_id)
+    assert final["finished"] is True
+    assert final["running"] is False
+    assert final["errors"] > 0
+    assert str(private_file) not in final["statusMessage"]
+    assert str(private_file) not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [("0", 0), ("2", 2), ("all", None), ("ALL", None), ("invalid", 0), (None, None)],
+)
+def test_parse_scan_depth_preserves_legacy_contract(value, expected):
+    assert _parse_scan_depth(value) == expected
+
+
+def test_iter_scan_files_honors_maximum_subdirectory_depth_and_exclusions(tmp_path):
+    root = tmp_path / "root"
+    direct = root / "direct.jpg"
+    child = root / "child" / "child.jpg"
+    grandchild = root / "child" / "grandchild" / "grandchild.jpg"
+    excluded = root / "skip" / "skip.jpg"
+    for image_path in (direct, child, grandchild, excluded):
+        image_path.parent.mkdir(parents=True, exist_ok=True)
+        image_path.write_bytes(b"image")
+
+    discovered = list(_iter_scan_files([root], [excluded.parent], 1, None))
+    assert discovered == [direct, child]
+
+
+def test_iter_scan_files_includes_supported_videos(tmp_path):
+    root = tmp_path / "root"
+    movie = root / "clip.mp4"
+    nested_movie = root / "nested" / "clip.mov"
+    unsupported = root / "notes.txt"
+    for path in (movie, nested_movie, unsupported):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"media")
+
+    discovered = list(_iter_scan_files([root], [], None, None))
+    assert discovered == [movie, nested_movie]
+
+
+def test_server_shutdown_cancels_running_operations(tmp_path):
+    scan_dir = tmp_path / "photos"
+    scan_dir.mkdir(parents=True, exist_ok=True)
+    cv2.imwrite(str(scan_dir / "test.jpg"), np.zeros((100, 100, 3), dtype=np.uint8))
+
+    init_db(tmp_path / "shutdown_ops.db")
+    session = get_session()
+    try:
+        cfg = Config(session)
+        cfg.set("output_dir", str(tmp_path / "output"))
+        cfg.set("gpu_backend", "cpu")
+    finally:
+        session.close()
+
+    api = BackendApi()
+    server = serve_http(api, TOKEN, os.getpid())
+
+    gate = threading.Event()
+    from facevault.core.ingestion_service import IngestionService
+
+    original_ingest = IngestionService.ingest_file
+
+    def slow_ingest(self, *args, **kwargs):
+        gate.set()
+        time.sleep(1.0)
+        return original_ingest(self, *args, **kwargs)
+
+    IngestionService.ingest_file = slow_ingest
+    try:
+        status, payload = request(server, "POST", "/operations/scan", {"paths": [str(scan_dir)]})
+        assert status == 202
+        op_id = payload["id"]
+        assert gate.wait(timeout=15)
+
+        server.shutdown()
+        server.wait_closed(timeout=5)
+
+        op = api.get_operation(op_id)
+        assert op["cancelled"] is True
+    finally:
+        IngestionService.ingest_file = original_ingest

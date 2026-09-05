@@ -10,11 +10,19 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import threading
 import time
+import uuid
 
 import numpy as np
 
-from facevault.config import Config, validate_folder_sets, validate_setting
+from facevault.config import (
+    Config,
+    IMAGE_EXTENSIONS,
+    VIDEO_EXTENSIONS,
+    validate_folder_sets,
+    validate_setting,
+)
 from facevault.core.file_hash import sha256_file
 from facevault.db.database import get_session
 from facevault.db.models import Person, Photo
@@ -35,6 +43,63 @@ class NotFoundError(Exception):
 
 class InternalApiError(Exception):
     """A request failed for a reason that must not be disclosed."""
+
+
+def is_excluded(path: Path, exclude_paths: list[Path]) -> bool:
+    try:
+        resolved_path = path.resolve()
+        for excluded in exclude_paths:
+            if resolved_path == excluded or resolved_path.is_relative_to(excluded):
+                return True
+    except Exception:
+        pass
+    return False
+
+
+def _parse_scan_depth(value: str | None) -> int | None:
+    if value is None or value.strip().lower() == "all":
+        return None
+    try:
+        return max(0, int(value))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _iter_scan_files(
+    paths: list[Path],
+    exclude_paths: list[Path],
+    max_depth: int | None,
+    cancel_event: threading.Event | None,
+):
+    for path in paths:
+        if cancel_event and cancel_event.is_set():
+            return
+        if is_excluded(path, exclude_paths):
+            continue
+        if path.is_file():
+            if path.suffix.lower() in IMAGE_EXTENSIONS | VIDEO_EXTENSIONS:
+                yield path
+            continue
+        if not path.is_dir():
+            continue
+        for root, directories, files in os.walk(path):
+            if cancel_event and cancel_event.is_set():
+                return
+            root_path = Path(root)
+            depth = len(root_path.relative_to(path).parts)
+            directories[:] = sorted(
+                directory
+                for directory in directories
+                if (max_depth is None or depth < max_depth)
+                and not is_excluded(root_path / directory, exclude_paths)
+            )
+            for filename in sorted(files):
+                file_path = root_path / filename
+                if (
+                    file_path.suffix.lower() in IMAGE_EXTENSIONS | VIDEO_EXTENSIONS
+                    and not is_excluded(file_path, exclude_paths)
+                ):
+                    yield file_path
 
 
 def _validate_person_name(name: str, session, exclude_id: int | None = None) -> str | None:
@@ -256,6 +321,16 @@ class BackendApi:
     def __init__(self, session_factory=None):
         self._session_factory = session_factory or get_session
         self._engine_cache = InferenceEngineCache()
+        self._operations: dict[str, dict] = {}
+        self._operations_lock = threading.Lock()
+        self._cancel_events: dict[str, threading.Event] = {}
+        self._operation_threads: dict[str, threading.Thread] = {}
+        self._active_scan_id: str | None = None
+
+    def _update_operation(self, op_id: str, **updates) -> None:
+        with self._operations_lock:
+            if op_id in self._operations:
+                self._operations[op_id].update(updates)
 
     def _get_engines(self, backend, device_id):
         return self._engine_cache.get(backend, device_id)
@@ -1295,3 +1370,414 @@ class BackendApi:
             raise InternalApiError("Internal server error") from exc
         finally:
             session.close()
+
+    def start_scan(self, paths: list[str], force_reprocess: bool = False) -> dict:
+        with self._operations_lock:
+            if self._active_scan_id is not None:
+                active_op = self._operations.get(self._active_scan_id)
+                if active_op and active_op.get("running"):
+                    raise ValidationError("A scan is already running.")
+            op_id = str(uuid.uuid4())
+            cancel_event = threading.Event()
+            record = {
+                "id": op_id,
+                "kind": "scan",
+                "running": True,
+                "finished": False,
+                "cancelled": False,
+                "total": 0,
+                "processed": 0,
+                "ingested": 0,
+                "skipped": 0,
+                "moved": 0,
+                "errors": 0,
+                "currentFile": "",
+                "statusMessage": "Discovering files...",
+            }
+            self._operations[op_id] = record
+            self._cancel_events[op_id] = cancel_event
+            self._active_scan_id = op_id
+
+            worker = threading.Thread(
+                target=self._run_scan,
+                args=(op_id, paths, force_reprocess, cancel_event),
+                name=f"facevault-scan-{op_id}",
+                daemon=True,
+            )
+            self._operation_threads[op_id] = worker
+            worker.start()
+            return dict(record)
+
+    def _run_scan(
+        self,
+        op_id: str,
+        paths: list[str],
+        force_reprocess: bool,
+        cancel_event: threading.Event,
+    ) -> None:
+        from facevault.core.uow import UnitOfWork
+        from facevault.core.ingestion_service import IngestionService, IngestDisposition
+
+        processed = ingested = skipped = moved = errors = 0
+        total = 0
+        try:
+            session = self._session_factory()
+            try:
+                cfg = Config(session)
+                exclude_str = cfg.get("exclude_folders") or ""
+                exclude_paths = [
+                    Path(value.strip()).resolve()
+                    for value in exclude_str.split(",")
+                    if value.strip()
+                ]
+                gpu_backend = cfg.gpu_backend
+                gpu_device_id = cfg.gpu_device_id
+                scan_depth = _parse_scan_depth(cfg.get("scan_depth"))
+                output_dir = cfg.output_dir
+            finally:
+                session.close()
+
+            files_to_ingest = []
+            for file_path in _iter_scan_files(
+                [Path(path_string) for path_string in paths],
+                exclude_paths,
+                scan_depth,
+                cancel_event,
+            ):
+                files_to_ingest.append(file_path)
+                self._update_operation(
+                    op_id,
+                    total=len(files_to_ingest),
+                    currentFile=file_path.name,
+                    statusMessage=f"Discovering files: {len(files_to_ingest)} found",
+                )
+
+            if cancel_event.is_set():
+                self._update_operation(
+                    op_id,
+                    running=False,
+                    finished=True,
+                    cancelled=True,
+                    statusMessage="Scan cancelled during discovery.",
+                )
+                return
+
+            total = len(files_to_ingest)
+            if total == 0:
+                self._update_operation(
+                    op_id,
+                    running=False,
+                    finished=True,
+                    total=0,
+                    statusMessage="No images found.",
+                )
+                return
+
+            self._update_operation(
+                op_id,
+                total=total,
+                statusMessage=f"Discovered {total} images.",
+            )
+
+            uow = UnitOfWork(self._session_factory)
+            face_engine, yolo_engine = self._get_engines(gpu_backend, gpu_device_id)
+            service = IngestionService(uow, face_engine=face_engine, yolo_engine=yolo_engine)
+            batch_id = uuid.uuid4().hex
+
+            for file_path in files_to_ingest:
+                if cancel_event.is_set():
+                    self._update_operation(
+                        op_id,
+                        running=False,
+                        finished=True,
+                        cancelled=True,
+                        total=total,
+                        processed=processed,
+                        ingested=ingested,
+                        skipped=skipped,
+                        moved=moved,
+                        errors=errors,
+                        statusMessage="Scan cancelled.",
+                    )
+                    return
+                try:
+                    result = service.ingest_file(
+                        str(file_path),
+                        batch_id=batch_id,
+                        force_reprocess=bool(force_reprocess),
+                    )
+                    if result.disposition is IngestDisposition.SKIPPED:
+                        skipped += 1
+                    elif result.disposition is IngestDisposition.CORRUPT:
+                        errors += 1
+                    elif result.disposition is IngestDisposition.INGESTED:
+                        ingested += 1
+                        if result.photo is not None and result.photo.status == "active":
+                            move_session = self._session_factory()
+                            try:
+                                from facevault.db.models import Photo
+                                from facevault.core.staging_allocation_service import StagingAllocationService
+
+                                photo = move_session.get(Photo, result.photo.photo_id)
+                                if photo is None:
+                                    raise ValueError("Ingested photo row is unavailable")
+                                allocation_service = StagingAllocationService(move_session, output_dir)
+                                allocation = allocation_service.allocate_photo(photo.photo_id)
+                                if allocation.primary_destination is None or allocation.error:
+                                    move_session.rollback()
+                                    allocation_service.rollback_allocations([allocation])
+                                    errors += 1
+                                else:
+                                    try:
+                                        move_session.commit()
+                                        allocation_service.complete_allocations([allocation])
+                                    except Exception:
+                                        try:
+                                            move_session.rollback()
+                                        except Exception:
+                                            logger.exception("Failed to rollback organization transaction")
+                                        allocation_service.rollback_allocations([allocation])
+                                        errors += 1
+                                        logger.error("Failed to commit organization")
+                                    else:
+                                        moved += 1 + len(allocation.copied_destinations)
+                            except Exception as exc:
+                                move_session.rollback()
+                                errors += 1
+                                logger.error("Error moving media: %s", type(exc).__name__)
+                            finally:
+                                move_session.close()
+                except Exception as exc:
+                    errors += 1
+                    logger.error("Error ingesting media: %s", type(exc).__name__)
+                finally:
+                    processed += 1
+                    self._update_operation(
+                        op_id,
+                        total=total,
+                        processed=processed,
+                        ingested=ingested,
+                        skipped=skipped,
+                        moved=moved,
+                        errors=errors,
+                        currentFile=file_path.name,
+                        statusMessage=f"Ingesting file {processed}/{total}",
+                    )
+
+            self._update_operation(
+                op_id,
+                running=False,
+                finished=True,
+                total=total,
+                processed=processed,
+                ingested=ingested,
+                skipped=skipped,
+                moved=moved,
+                errors=errors,
+                currentFile="",
+                statusMessage=(
+                    f"Scan completed: {ingested} ingested, {moved} moved, "
+                    f"{skipped} skipped, {errors} errors."
+                ),
+            )
+        except Exception as exc:
+            logger.error("Scan operation failed: %s", type(exc).__name__)
+            self._update_operation(
+                op_id,
+                running=False,
+                finished=True,
+                errors=errors + 1 if errors == 0 else errors,
+                statusMessage="Scan failed due to an error.",
+            )
+        finally:
+            with self._operations_lock:
+                if self._active_scan_id == op_id:
+                    self._active_scan_id = None
+                if op_id in self._operations:
+                    self._operations[op_id]["running"] = False
+
+    def start_refinement(
+        self,
+        max_candidates: int | None = None,
+        request_id: str | None = None,
+        since_unix: int | float | None = None,
+    ) -> dict:
+        op_id = str(uuid.uuid4())
+        cancel_event = threading.Event()
+        record = {
+            "id": op_id,
+            "kind": "refinement",
+            "running": True,
+            "finished": False,
+            "cancelled": False,
+            "total": 0,
+            "processed": 0,
+            "ingested": 0,
+            "skipped": 0,
+            "moved": 0,
+            "errors": 0,
+            "currentFile": "",
+            "statusMessage": "Discovering refinement candidates...",
+        }
+        with self._operations_lock:
+            self._operations[op_id] = record
+            self._cancel_events[op_id] = cancel_event
+
+        worker = threading.Thread(
+            target=self._run_refinement,
+            args=(op_id, max_candidates, request_id, since_unix, cancel_event),
+            name=f"facevault-refine-{op_id}",
+            daemon=True,
+        )
+        self._operation_threads[op_id] = worker
+        worker.start()
+        return dict(record)
+
+    def _run_refinement(
+        self,
+        op_id: str,
+        max_candidates: int | None,
+        request_id: str | None,
+        since_unix: int | float | None,
+        cancel_event: threading.Event,
+    ) -> None:
+        try:
+            if cancel_event.is_set():
+                self._update_operation(
+                    op_id,
+                    running=False,
+                    finished=True,
+                    cancelled=True,
+                    statusMessage="Refinement cancelled.",
+                )
+                return
+
+            session = self._session_factory()
+            try:
+                since = None
+                if since_unix:
+                    since = datetime.fromtimestamp(since_unix, tz=timezone.utc).replace(tzinfo=None)
+                effective_max = max_candidates or 5000
+                from facevault.db.models import Embedding, Face, ModelVersion
+                from facevault.core.refinement_candidates import build_candidate_set
+                from facevault.infrastructure.vector_index import VectorIndex
+
+                active_model = (
+                    session.query(ModelVersion)
+                    .filter(
+                        ModelVersion.activated_at.is_not(None),
+                        ModelVersion.deprecated_at.is_(None),
+                    )
+                    .order_by(ModelVersion.model_version_id.desc())
+                    .first()
+                )
+                candidate_ids = build_candidate_set(
+                    session,
+                    max_batch=min(effective_max, 5000),
+                    since=since,
+                    vector_index=VectorIndex(session) if active_model else None,
+                    model_version_id=active_model.model_version_id if active_model else None,
+                )
+                embeddings = {}
+                for face_id in candidate_ids:
+                    if cancel_event.is_set():
+                        break
+                    face = session.get(Face, face_id)
+                    if face is None or face.embedding_id is None:
+                        continue
+                    embedding = session.get(Embedding, face.embedding_id)
+                    if embedding is not None:
+                        embeddings[face_id] = np.frombuffer(embedding.vector, dtype=np.float32)
+            finally:
+                session.close()
+
+            if cancel_event.is_set():
+                self._update_operation(
+                    op_id,
+                    running=False,
+                    finished=True,
+                    cancelled=True,
+                    statusMessage="Refinement cancelled.",
+                )
+                return
+
+            total = len(embeddings)
+            if total == 0:
+                self._update_operation(
+                    op_id,
+                    running=False,
+                    finished=True,
+                    total=0,
+                    processed=0,
+                    statusMessage="No refinement candidates found.",
+                )
+                return
+
+            self._update_operation(
+                op_id,
+                total=total,
+                processed=0,
+                statusMessage=f"Refinement candidates: {total}",
+            )
+            from facevault.core.refinement_service import RefinementService
+
+            service = RefinementService(self._session_factory)
+            job_id = service.run(embeddings, request_id=request_id or None)
+            self._update_operation(
+                op_id,
+                running=False,
+                finished=True,
+                total=total,
+                processed=total,
+                statusMessage=f"Refinement completed: {job_id}",
+            )
+        except Exception as exc:
+            logger.error("Refinement operation failed: %s", type(exc).__name__)
+            self._update_operation(
+                op_id,
+                running=False,
+                finished=True,
+                errors=1,
+                statusMessage="Refinement failed due to an error.",
+            )
+        finally:
+            with self._operations_lock:
+                if op_id in self._operations:
+                    self._operations[op_id]["running"] = False
+
+    def get_operation(self, operation_id: str) -> dict:
+        with self._operations_lock:
+            record = self._operations.get(operation_id)
+            if record is None:
+                raise NotFoundError("Operation not found")
+            return dict(record)
+
+    def cancel_operation(self, operation_id: str) -> dict:
+        with self._operations_lock:
+            record = self._operations.get(operation_id)
+            if record is None:
+                raise NotFoundError("Operation not found")
+            if not record["running"] or record["finished"]:
+                return {"success": False, "message": "Operation is not running."}
+            event = self._cancel_events.get(operation_id)
+            if event is not None:
+                event.set()
+            record["cancelled"] = True
+            return {"success": True, "message": "Operation cancellation requested."}
+
+    def shutdown(self, wait_timeout: float = 2.0) -> None:
+        with self._operations_lock:
+            for op_id, event in self._cancel_events.items():
+                record = self._operations.get(op_id)
+                if record and record.get("running"):
+                    event.set()
+                    record["cancelled"] = True
+            threads = list(self._operation_threads.values())
+
+        deadline = time.time() + wait_timeout
+        for thread in threads:
+            remaining = max(0.0, deadline - time.time())
+            if remaining <= 0:
+                break
+            if thread.is_alive():
+                thread.join(timeout=remaining)

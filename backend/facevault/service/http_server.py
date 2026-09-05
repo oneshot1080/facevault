@@ -122,6 +122,11 @@ class _HttpHandler(BaseHTTPRequestHandler):
                 self._query_int(query, "offset", 0),
             )
             return
+        parts = path.strip("/").split("/")
+        if len(parts) == 2 and parts[0] == "operations":
+            self._validate_query(query, set())
+            self._invoke(self.server.controller.backend_api.get_operation, parts[1])
+            return
         self._error(404, "not_found", "Not found")
 
     def _do_post(self) -> None:
@@ -144,8 +149,46 @@ class _HttpHandler(BaseHTTPRequestHandler):
             if len(parts) == 3:
                 self._invoke(api.undo, self._route_id(parts[1], "event id"))
                 return
+        if path.startswith("/operations/") and path.endswith("/cancel"):
+            parts = path.strip("/").split("/")
+            if len(parts) == 3:
+                content_length = int(self.headers.get("Content-Length", 0) or 0)
+                if content_length > 0:
+                    self.rfile.read(content_length)
+                op_id = parts[1]
+                if not op_id:
+                    raise NotFoundError("Operation not found")
+                self._invoke(api.cancel_operation, op_id)
+                return
         body = self._read_json()
         if body is None:
+            return
+        if path == "/operations/scan":
+            self._fields(body, {"paths"}, {"forceReprocess"})
+            paths = self._string_list(body, "paths")
+            force_reprocess = self._boolean(body, "forceReprocess") if "forceReprocess" in body else False
+            self._send_json(202, api.start_scan(paths, force_reprocess))
+            return
+        if path == "/operations/refinement":
+            self._fields(body, set(), {"maxCandidates", "requestId", "sinceUnix"})
+            max_candidates = (
+                self._integer(body, "maxCandidates", positive=True)
+                if "maxCandidates" in body
+                else None
+            )
+            request_id = (
+                self._string(body, "requestId")
+                if "requestId" in body
+                else None
+            )
+            since_unix = (
+                self._number(body, "sinceUnix")
+                if "sinceUnix" in body
+                else None
+            )
+            if since_unix is not None and since_unix < 0:
+                raise ValidationError("sinceUnix must be non-negative")
+            self._send_json(202, api.start_refinement(max_candidates, request_id, since_unix))
             return
         if path == "/persons":
             self._fields(body, {"name", "samplePath"})
@@ -485,6 +528,11 @@ class HttpServerController:
         return self
 
     def shutdown(self) -> None:
+        if hasattr(self.backend_api, "shutdown"):
+            try:
+                self.backend_api.shutdown()
+            except Exception:
+                logger.exception("Failed to shut down backend api")
         self._stopping.set()
 
     def wait_closed(self, timeout: float | None = None) -> bool:
