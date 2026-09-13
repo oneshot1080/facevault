@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import json
 import shutil
 from datetime import datetime
 from pathlib import Path
 
 from sqlalchemy import Engine, inspect, text
 
-CURRENT_SCHEMA_VERSION = 3
+CURRENT_SCHEMA_VERSION = 4
 
 
 def backup_database(path: Path) -> Path:
@@ -185,3 +186,47 @@ def apply_migrations(engine: Engine) -> None:
                 "after": '{"schema_version": 3}',
                 "reason": '{"algorithm":"versioned_migration","version":3}',
             })
+
+        if 4 not in applied:
+            add_missing_columns("persons", {
+                "embedding_centroids": "TEXT",
+                "custom_threshold": "FLOAT",
+                "dynamic_threshold": "FLOAT",
+                "dynamic_cluster_thresholds": "TEXT",
+                "average_similarity": "FLOAT",
+            })
+            person_columns = {
+                column["name"]
+                for column in inspect(conn).get_columns("persons")
+            }
+            person_identifier = next(
+                (name for name in ("person_id", "id") if name in person_columns),
+                None,
+            )
+            if person_identifier and "embedding_mean" in person_columns:
+                rows = conn.execute(text(
+                    f"SELECT {person_identifier}, embedding_mean FROM persons "
+                    "WHERE embedding_mean IS NOT NULL"
+                ))
+                for person_id, embedding_mean in rows:
+                    try:
+                        mean = json.loads(embedding_mean)
+                    except (TypeError, ValueError):
+                        continue
+                    if isinstance(mean, list):
+                        conn.execute(text(
+                            f"UPDATE persons SET embedding_centroids = :centroids "
+                            f"WHERE {person_identifier} = :person_id"
+                        ), {
+                            "centroids": json.dumps([mean]),
+                            "person_id": person_id,
+                        })
+
+            add_missing_columns("person_samples", {
+                "file_size": "INTEGER",
+                "file_mtime": "FLOAT",
+                "file_signature": "TEXT",
+            })
+            conn.execute(text(
+                "INSERT INTO schema_versions(version, applied_at) VALUES (4, :ts)"
+            ), {"ts": datetime.utcnow()})

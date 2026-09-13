@@ -119,6 +119,22 @@ def test_hash_relink_rejects_output_symlink_that_escapes_managed_directory(tmp_p
     assert found is None
 
 
+def test_hash_relink_rehashes_a_file_replaced_at_the_same_path(tmp_path):
+    output = tmp_path / "managed-output"
+    output.mkdir()
+    preview = tmp_path / "previews"
+    candidate = output / "photo.bin"
+    candidate.write_bytes(b"before")
+    before_hash = hashlib.sha256(candidate.read_bytes()).hexdigest()
+
+    assert find_managed_hash(output, preview, before_hash) == candidate.resolve()
+
+    candidate.write_bytes(b"after")
+    after_hash = hashlib.sha256(candidate.read_bytes()).hexdigest()
+
+    assert find_managed_hash(output, preview, after_hash) == candidate.resolve()
+
+
 def test_replacement_boundaries_and_confirmed_attachment(service, case, replacement):
     service.embedding_distance = lambda *_: 0.30
     assert service.check_replacement(case, replacement).accepted

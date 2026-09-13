@@ -172,9 +172,6 @@ class StagingMediaService:
         )
 
 
-_MANAGED_HASH_CACHE: dict[Path, str] = {}
-
-
 def find_managed_hash(output_dir: Path, preview_dir: Path, file_hash: str) -> Path | None:
     """Return a matching file only from managed output, never from a preview cache."""
     output_dir = Path(output_dir).resolve()
@@ -194,11 +191,7 @@ def find_managed_hash(output_dir: Path, preview_dir: Path, file_hash: str) -> Pa
                 if (is_forbidden_path(resolved, output_dir) or not resolved.is_relative_to(output_dir)
                         or resolved.is_relative_to(preview_dir)):
                     continue
-                cached_hash = _MANAGED_HASH_CACHE.get(resolved)
-                if cached_hash is None:
-                    cached_hash = _sha256(resolved)
-                    _MANAGED_HASH_CACHE[resolved] = cached_hash
-                if cached_hash == file_hash:
+                if _sha256(resolved) == file_hash:
                     return resolved
             except OSError:
                 continue

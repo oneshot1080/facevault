@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 from sqlalchemy import create_engine, inspect, text
@@ -18,6 +19,7 @@ def make_v2_database(tmp_path: Path, photo_path: str, file_hash: str):
         conn.execute(text("CREATE TABLE schema_versions (version INTEGER PRIMARY KEY, applied_at DATETIME NOT NULL)"))
         conn.execute(text("INSERT INTO schema_versions(version, applied_at) VALUES (1, CURRENT_TIMESTAMP), (2, CURRENT_TIMESTAMP)"))
         conn.execute(text("INSERT INTO photos(photo_id, file_path, file_hash, imported_at, status) VALUES (1, :path, :hash, CURRENT_TIMESTAMP, 'active')"), {"path": photo_path, "hash": file_hash})
+        conn.execute(text("INSERT INTO persons(person_id, display_name) VALUES (1, 'Legacy Person')"))
     return engine
 
 
@@ -64,6 +66,28 @@ def test_schema_v3_adds_photo_locations_without_losing_photos(tmp_path: Path):
         assert conn.execute(text("SELECT COUNT(*) FROM schema_versions WHERE version = 3")).scalar_one() == 1
         assert conn.execute(text("SELECT COUNT(*) FROM event_log WHERE event_type = 'schema_migration' AND after_state = '{\"schema_version\": 3}'")).scalar_one() == 1
         assert "photo_locations" in inspect(conn).get_table_names()
+
+
+def test_schema_v4_moves_legacy_person_columns_into_the_versioned_upgrade(tmp_path: Path):
+    engine = make_v2_database(tmp_path, photo_path="legacy.jpg", file_hash="hash-a")
+    with engine.begin() as conn:
+        conn.execute(text("ALTER TABLE persons ADD COLUMN embedding_mean TEXT"))
+        conn.execute(text("UPDATE persons SET embedding_mean = :mean WHERE person_id = 1"), {"mean": "[0.25, 0.75]"})
+
+    apply_migrations(engine)
+    apply_migrations(engine)
+
+    with engine.connect() as conn:
+        columns = {column["name"] for column in inspect(conn).get_columns("persons")}
+        assert {
+            "embedding_centroids",
+            "custom_threshold",
+            "dynamic_threshold",
+            "dynamic_cluster_thresholds",
+            "average_similarity",
+        } <= columns
+        assert conn.execute(text("SELECT COUNT(*) FROM schema_versions WHERE version = 4")).scalar_one() == 1
+        assert json.loads(conn.execute(text("SELECT embedding_centroids FROM persons WHERE person_id = 1")).scalar_one()) == [[0.25, 0.75]]
 
 
 def test_backup_database_copies_existing_file(tmp_path: Path):
