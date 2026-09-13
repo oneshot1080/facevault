@@ -33,4 +33,21 @@ public sealed class StagingPreviewTests
 
         Assert.Null(uri);
     }
+
+    [Fact]
+    public void GetFileUri_returns_null_when_path_is_video_file()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"facevault-test-{Guid.NewGuid():N}.mp4");
+        File.WriteAllText(path, "video-content");
+
+        try
+        {
+            var uri = StagingPreview.GetFileUri(path);
+            Assert.Null(uri);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
 }

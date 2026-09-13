@@ -166,12 +166,27 @@ def _staging_payload_for_display(session, item) -> dict:
             photo = session.get(Photo, merge_face.photo_id) if merge_face else None
             if photo is not None:
                 break
-    if photo is not None:
-        payload["preview_path"] = photo.file_path
-        payload["preview_unavailable"] = not Path(photo.file_path).is_file()
+    preview_path = ""
+    if item.preview_path and Path(item.preview_path).is_file():
+        preview_path = item.preview_path
     else:
-        payload["preview_path"] = ""
-        payload["preview_unavailable"] = True
+        try:
+            from facevault.core.staging_media_service import StagingMediaService
+            from facevault.config import Config
+            service = StagingMediaService(session, Config(session))
+            generated = service.ensure_preview(item)
+            if generated and generated.is_file():
+                preview_path = str(generated)
+        except Exception:
+            pass
+
+    if not preview_path and photo is not None:
+        file_path_str = photo.file_path
+        if Path(file_path_str).suffix.lower() not in {".mp4", ".avi", ".mov", ".mkv", ".flv", ".webm", ".wmv"}:
+            preview_path = file_path_str
+
+    payload["preview_path"] = preview_path
+    payload["preview_unavailable"] = not (preview_path and Path(preview_path).is_file())
     if item.item_type == "uncertain_face":
         payload.setdefault(
             "review_reason",

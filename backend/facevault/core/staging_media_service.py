@@ -52,10 +52,16 @@ class StagingMediaService:
                 face = self._face(item)
                 if face is not None and all(value is not None for value in (face.bbox_x, face.bbox_y, face.bbox_w, face.bbox_h)):
                     width, height = image.size
-                    left = max(0, int(face.bbox_x * width))
-                    top = max(0, int(face.bbox_y * height))
-                    right = min(width, int((face.bbox_x + face.bbox_w) * width))
-                    bottom = min(height, int((face.bbox_y + face.bbox_h) * height))
+                    if max(face.bbox_x, face.bbox_y, face.bbox_w, face.bbox_h) <= 1.0:
+                        bx, by, bw, bh = face.bbox_x * width, face.bbox_y * height, face.bbox_w * width, face.bbox_h * height
+                    else:
+                        bx, by, bw, bh = face.bbox_x, face.bbox_y, face.bbox_w, face.bbox_h
+                    margin_x = bw * 0.25
+                    margin_y = bh * 0.25
+                    left = max(0, int(bx - margin_x))
+                    top = max(0, int(by - margin_y))
+                    right = min(width, int(bx + bw + margin_x))
+                    bottom = min(height, int(by + bh + margin_y))
                     if right > left and bottom > top:
                         image = image.crop((left, top, right, bottom))
                 image.thumbnail((512, 512))
@@ -109,10 +115,59 @@ class StagingMediaService:
         return SourceResolution("replacement_attached", candidate)
 
     def _photo(self, item: StagingItem) -> Photo | None:
-        return self.session.get(Photo, item.photo_id) if item.photo_id is not None else None
+        if item.photo_id is not None:
+            photo = self.session.get(Photo, item.photo_id)
+            if photo is not None:
+                return photo
+        face = self._face(item)
+        if face is not None and face.photo_id is not None:
+            photo = self.session.get(Photo, face.photo_id)
+            if photo is not None:
+                return photo
+        payload = self._payload(item)
+        if payload.get("photo_id") is not None:
+            photo = self.session.get(Photo, payload.get("photo_id"))
+            if photo is not None:
+                return photo
+        if item.item_type == "suggested_person_merge":
+            from facevault.db.models import Subcluster, SubclusterMember
+            for person_id in (payload.get("person_id_1"), payload.get("person_id_2")):
+                subcluster = self.session.query(Subcluster).filter_by(person_id=person_id, status="active").first()
+                if subcluster is None:
+                    continue
+                member = self.session.query(SubclusterMember).filter_by(subcluster_id=subcluster.subcluster_id).first()
+                merge_face = self.session.get(Face, member.face_id) if member else None
+                photo = self.session.get(Photo, merge_face.photo_id) if merge_face else None
+                if photo is not None:
+                    return photo
+        return None
 
     def _face(self, item: StagingItem) -> Face | None:
-        return self.session.get(Face, item.representative_face_id) if item.representative_face_id is not None else None
+        if item.representative_face_id is not None:
+            face = self.session.get(Face, item.representative_face_id)
+            if face is not None:
+                return face
+        payload = self._payload(item)
+        face_id = payload.get("face_id")
+        if not face_id and payload.get("face_ids"):
+            face_id = payload["face_ids"][0]
+        if not face_id and item.item_type == "suggested_split":
+            groups = payload.get("proposed_clusters", [])
+            if groups and groups[0]:
+                face_id = groups[0][0]
+        if not face_id and item.item_type == "suggested_person_merge":
+            from facevault.db.models import Subcluster, SubclusterMember
+            for person_id in (payload.get("person_id_1"), payload.get("person_id_2")):
+                subcluster = self.session.query(Subcluster).filter_by(person_id=person_id, status="active").first()
+                if subcluster is None:
+                    continue
+                member = self.session.query(SubclusterMember).filter_by(subcluster_id=subcluster.subcluster_id).first()
+                if member:
+                    face_id = member.face_id
+                    break
+        if face_id is not None:
+            return self.session.get(Face, face_id)
+        return None
 
     def _preview_path(self, item: StagingItem) -> Path | None:
         if not item.preview_path:
