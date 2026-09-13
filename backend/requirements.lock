@@ -46,7 +46,7 @@ onemkl-sycl-rng==2026.0.0
 onemkl-sycl-sparse==2026.0.0
 onnx==1.22.0
 onnxruntime-directml==1.23.0
-opencv-python==5.0.0.93
+opencv-python==4.11.0.86
 packaging==26.3
 pillow==12.3.0
 platformdirs==4.10.0

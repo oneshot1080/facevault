@@ -55,3 +55,10 @@ def test_lock_file_pins_every_declared_runtime_package():
     assert "--extra-index-url https://download.pytorch.org/whl/xpu" in lock_lines
     assert all(re.match(r"^[A-Za-z0-9_.-]+==[^=\s]+(?:\s*;.+)?$", line) for line in package_lines)
     assert declared <= {_package_name(requirement) for requirement in package_lines}
+
+
+def test_opencv_pin_remains_compatible_with_the_numpy_runtime():
+    project = tomllib.loads((BACKEND / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+
+    assert "numpy==1.26.4" in project["dependencies"]
+    assert "opencv-python==4.11.0.86" in project["dependencies"]
