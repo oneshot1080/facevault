@@ -1,0 +1,57 @@
+"""Release dependency-manifest contracts."""
+from __future__ import annotations
+
+import re
+try:
+    import tomllib
+except ModuleNotFoundError:  # Python 3.10
+    import tomli as tomllib
+from pathlib import Path
+
+
+BACKEND = Path(__file__).resolve().parents[1]
+RUNTIME_PACKAGES = {
+    "click",
+    "insightface",
+    "numpy",
+    "onnxruntime-directml",
+    "opencv-python",
+    "pillow",
+    "rich",
+    "scikit-learn",
+    "sqlalchemy",
+    "sqlite-vec",
+    "textual",
+    "ultralytics",
+}
+
+
+def _package_name(requirement: str) -> str:
+    return re.split(r"[<>=!~; ]", requirement, maxsplit=1)[0].lower()
+
+
+def test_supported_backend_dependencies_install_from_project_metadata():
+    project = tomllib.loads((BACKEND / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+
+    declared = {_package_name(requirement) for requirement in project["dependencies"]}
+    assert RUNTIME_PACKAGES <= declared
+
+    dev = {_package_name(requirement) for requirement in project["optional-dependencies"]["dev"]}
+    assert {"pyinstaller", "pytest"} <= dev
+
+
+def test_lock_file_pins_every_declared_runtime_package():
+    project = tomllib.loads((BACKEND / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    declared = {_package_name(requirement) for requirement in project["dependencies"]}
+    lock_lines = [
+        line.strip()
+        for line in (BACKEND / "requirements.lock").read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.startswith("#")
+    ]
+
+    package_lines = [line for line in lock_lines if not line.startswith("--")]
+
+    assert lock_lines
+    assert "--extra-index-url https://download.pytorch.org/whl/xpu" in lock_lines
+    assert all(re.match(r"^[A-Za-z0-9_.-]+==[^=\s]+(?:\s*;.+)?$", line) for line in package_lines)
+    assert declared <= {_package_name(requirement) for requirement in package_lines}

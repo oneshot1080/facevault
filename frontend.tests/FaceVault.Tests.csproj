@@ -26,6 +26,7 @@
     <Compile Include="..\frontend\Services\UserActionCommands.cs" Link="Services\UserActionCommands.cs" />
     <Compile Include="..\frontend\Services\BackendRestartPolicy.cs" Link="Services\BackendRestartPolicy.cs" />
     <Compile Include="..\frontend\Services\BackendStartupCoordinator.cs" Link="Services\BackendStartupCoordinator.cs" />
+    <Compile Include="..\frontend\Services\BackendRuntimeResolution.cs" Link="Services\BackendRuntimeResolution.cs" />
     <Compile Include="..\frontend\Services\BackendLifecyclePolicy.cs" Link="Services\BackendLifecyclePolicy.cs" />
     <Compile Include="..\frontend\Services\StagingPreview.cs" Link="Services\StagingPreview.cs" />
     <Compile Include="..\frontend\Services\LocalMediaUriPolicy.cs" Link="Services\LocalMediaUriPolicy.cs" />

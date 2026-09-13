@@ -113,32 +113,16 @@ public sealed class BackendStartupCoordinator
         string? workingDir = null,
         string? customPythonPath = null)
     {
-        var pythonExe = customPythonPath;
-        if (string.IsNullOrWhiteSpace(pythonExe))
-        {
-            pythonExe = Environment.GetEnvironmentVariable("FACEVAULT_PYTHON_PATH");
-        }
-        if (string.IsNullOrWhiteSpace(pythonExe))
-        {
-            const string devCondaPath = @"C:\Users\Admin\miniconda3\envs\gpu_env\python.exe";
-            if (File.Exists(devCondaPath))
-                pythonExe = devCondaPath;
-            else
-                pythonExe = "python";
-        }
-
-        var resolvedWorkingDir = workingDir;
-        if (string.IsNullOrWhiteSpace(resolvedWorkingDir))
-        {
-            resolvedWorkingDir = Path.GetFullPath(
-                Path.Combine(AppDomain.CurrentDomain.BaseDirectory, @"..\..\..\..\..\..\backend"));
-        }
+        var pythonOverride = customPythonPath ?? Environment.GetEnvironmentVariable("FACEVAULT_PYTHON_PATH");
+        var runtime = BackendRuntimeResolution.Resolve(
+            workingDir ?? AppContext.BaseDirectory,
+            pythonOverride);
 
         var startInfo = new ProcessStartInfo
         {
-            FileName = pythonExe,
-            Arguments = "-m facevault.main run-http",
-            WorkingDirectory = resolvedWorkingDir,
+            FileName = runtime.Executable,
+            Arguments = runtime.IsPackaged ? "run-http" : "-m facevault.main run-http",
+            WorkingDirectory = runtime.WorkingDirectory,
             CreateNoWindow = true,
             UseShellExecute = false,
             RedirectStandardOutput = true,
