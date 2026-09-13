@@ -11,7 +11,6 @@ namespace FaceVault.Services;
 
 public class HttpBackendClient : IBackendClient
 {
-    private static readonly HttpClient s_defaultClient = new();
     private readonly HttpClient _client;
     private readonly Uri _baseUri;
     private readonly string _launchToken;
@@ -21,14 +20,6 @@ public class HttpBackendClient : IBackendClient
         _client = client ?? throw new ArgumentNullException(nameof(client));
         _baseUri = baseUri ?? throw new ArgumentNullException(nameof(baseUri));
         _launchToken = launchToken ?? string.Empty;
-    }
-
-    public HttpBackendClient()
-        : this(
-            s_defaultClient,
-            new Uri(Environment.GetEnvironmentVariable("FACEVAULT_HTTP_ENDPOINT") ?? "http://127.0.0.1:50051"),
-            Environment.GetEnvironmentVariable("FACEVAULT_LAUNCH_TOKEN") ?? string.Empty)
-    {
     }
 
     private Uri BuildUri(string relativePath, string? queryString = null)

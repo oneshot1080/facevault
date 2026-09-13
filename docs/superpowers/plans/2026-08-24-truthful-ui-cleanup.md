@@ -1,5 +1,8 @@
 # FaceVault Truthful UI and Dead-Code Cleanup Implementation Plan
 
+> [!NOTE]
+> **SUPERSEDED (Transport portions only):** The gRPC/protobuf transport references and Task 6 (build-owned protobuf generation) have been superseded by `docs/superpowers/plans/2026-09-04-local-http-transport.md`, which completely eliminated gRPC and protobuf in favor of JSON-over-HTTP. The nontransport cleanup and truthful UI tasks remain valid.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Remove unsupported behavior and ensure every dashboard, analytics, GPU, CLI, and build surface reports only real functionality.

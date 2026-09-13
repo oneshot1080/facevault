@@ -1,5 +1,8 @@
 # FaceVault Private Desktop Transport Implementation Plan
 
+> [!NOTE]
+> **SUPERSEDED:** This gRPC and Named Pipe transport privatization plan has been superseded by `docs/superpowers/plans/2026-09-04-local-http-transport.md`, which replaced gRPC, protobuf, and Windows Named Pipe desktop transport with an authenticated local HTTP loopback transport.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Make the Python backend reachable only through the owning WinUI application and reuse one authenticated gRPC channel for the frontend lifetime.

@@ -72,7 +72,7 @@ namespace FaceVault.Tests.Services
                 return JsonResponse(new HealthResponse("ok", "2026-09-06T00:00:00Z"));
             });
             var client = new HttpClient(handler);
-            var backend = new HttpBackendClient(client, new Uri("http://127.0.0.1:50051"), "secret-token");
+            var backend = new HttpBackendClient(client, new Uri("http://127.0.0.1:54321"), "secret-token");
 
             var result = await backend.PingAsync();
 
@@ -101,7 +101,7 @@ namespace FaceVault.Tests.Services
                 return JsonResponse(expected);
             });
             var client = new HttpClient(handler);
-            var backend = new HttpBackendClient(client, new Uri("http://127.0.0.1:50051"), "secret-token");
+            var backend = new HttpBackendClient(client, new Uri("http://127.0.0.1:54321"), "secret-token");
 
             var result = await backend.GetDashboardAsync();
 
@@ -140,7 +140,7 @@ namespace FaceVault.Tests.Services
                 return JsonResponse(expected);
             });
             var client = new HttpClient(handler);
-            var backend = new HttpBackendClient(client, new Uri("http://127.0.0.1:50051"), "secret-token");
+            var backend = new HttpBackendClient(client, new Uri("http://127.0.0.1:54321"), "secret-token");
 
             var result = await backend.GetStagingItemsAsync(
                 filterType: "low_confidence",
@@ -168,7 +168,7 @@ namespace FaceVault.Tests.Services
                 return JsonResponse(new ActionResult(true, "Person created"));
             });
             var client = new HttpClient(handler);
-            var backend = new HttpBackendClient(client, new Uri("http://127.0.0.1:50051"), "secret-token");
+            var backend = new HttpBackendClient(client, new Uri("http://127.0.0.1:54321"), "secret-token");
 
             var result = await backend.CreatePersonAsync("Alice", "C:/samples/alice.jpg");
 
@@ -191,7 +191,7 @@ namespace FaceVault.Tests.Services
                 return JsonResponse(new ActionResult(true, "Updated"));
             });
             var client = new HttpClient(handler);
-            var backend = new HttpBackendClient(client, new Uri("http://127.0.0.1:50051"), "secret-token");
+            var backend = new HttpBackendClient(client, new Uri("http://127.0.0.1:54321"), "secret-token");
 
             var result = await backend.UpdatePersonAsync(42, new PersonPatchRequest(Name: "Bob"));
 
@@ -211,7 +211,7 @@ namespace FaceVault.Tests.Services
                 return JsonResponse(new ActionResult(true, "Deleted"));
             });
             var client = new HttpClient(handler);
-            var backend = new HttpBackendClient(client, new Uri("http://127.0.0.1:50051"), "secret-token");
+            var backend = new HttpBackendClient(client, new Uri("http://127.0.0.1:54321"), "secret-token");
 
             var result = await backend.DeletePersonAsync(15);
 
@@ -225,7 +225,7 @@ namespace FaceVault.Tests.Services
             var handler = new TestHttpMessageHandler(_ =>
                 ErrorResponse("invalid_argument", "Person name cannot be empty", HttpStatusCode.BadRequest));
             var client = new HttpClient(handler);
-            var backend = new HttpBackendClient(client, new Uri("http://127.0.0.1:50051"), "secret-token");
+            var backend = new HttpBackendClient(client, new Uri("http://127.0.0.1:54321"), "secret-token");
 
             var act = async () => await backend.CreatePersonAsync("", "");
 
@@ -240,7 +240,7 @@ namespace FaceVault.Tests.Services
             var handler = new TestHttpMessageHandler(_ =>
                 ErrorResponse("unauthorized", "Invalid or missing launch token", HttpStatusCode.Unauthorized));
             var client = new HttpClient(handler);
-            var backend = new HttpBackendClient(client, new Uri("http://127.0.0.1:50051"), "bad-token");
+            var backend = new HttpBackendClient(client, new Uri("http://127.0.0.1:54321"), "bad-token");
 
             var act = async () => await backend.GetDashboardAsync();
 
@@ -259,7 +259,7 @@ namespace FaceVault.Tests.Services
                 return ErrorResponse("server_error", "Internal database error", HttpStatusCode.InternalServerError);
             });
             var client = new HttpClient(handler);
-            var backend = new HttpBackendClient(client, new Uri("http://127.0.0.1:50051"), "secret-token");
+            var backend = new HttpBackendClient(client, new Uri("http://127.0.0.1:54321"), "secret-token");
 
             var act = async () => await backend.CreatePersonAsync("Alice", "sample.jpg");
 

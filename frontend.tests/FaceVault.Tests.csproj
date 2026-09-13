@@ -17,8 +17,6 @@
     <PackageReference Include="NSubstitute" Version="5.1.0" />
     <PackageReference Include="MediatR" Version="12.2.0" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="8.0.1" />
-    <PackageReference Include="Google.Protobuf" Version="3.35.1" />
-    <PackageReference Include="Grpc.Net.Client" Version="2.80.0" />
   </ItemGroup>
 
   <ItemGroup>
@@ -43,7 +41,5 @@
     <Compile Include="..\frontend\Services\ScanPageDispatchPolicy.cs" Link="Services\ScanPageDispatchPolicy.cs" />
     <Compile Include="..\frontend\Services\IScanNotificationScheduler.cs" Link="Services\IScanNotificationScheduler.cs" />
     <Compile Include="..\frontend\Services\SystemScanNotificationScheduler.cs" Link="Services\SystemScanNotificationScheduler.cs" />
-    <Compile Include="..\frontend\Protos\Photomgmt.cs" Link="Protos\Photomgmt.cs" />
-    <Compile Include="..\frontend\Protos\PhotomgmtGrpc.cs" Link="Protos\PhotomgmtGrpc.cs" />
   </ItemGroup>
 </Project>
