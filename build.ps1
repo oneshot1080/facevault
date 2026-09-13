@@ -11,7 +11,6 @@ Write-Host "=============================================" -ForegroundColor Cyan
 $ProjectDir = Join-Path $PSScriptRoot "frontend"
 $ProjectFile = Join-Path $ProjectDir "FaceVault.csproj"
 $BackendDir = Join-Path $PSScriptRoot "backend"
-$RequirementsFile = Join-Path $BackendDir "requirements.lock"
 
 if ([string]::IsNullOrWhiteSpace($PythonExe)) {
     throw "Set FACEVAULT_PYTHON_PATH or pass -PythonExe with the Python 3.10 release environment."
@@ -24,13 +23,10 @@ Write-Host "Cleaning up previous build directories..." -ForegroundColor Yellow
 Remove-Item -Path (Join-Path $ProjectDir "bin") -Recurse -Force -ErrorAction SilentlyContinue
 Remove-Item -Path (Join-Path $ProjectDir "obj") -Recurse -Force -ErrorAction SilentlyContinue
 
-Write-Host "Installing locked backend runtime..." -ForegroundColor Yellow
-& $PythonExe -m pip install -r $RequirementsFile
-if ($LASTEXITCODE -ne 0) { throw "Backend runtime install failed with exit code $LASTEXITCODE" }
-& $PythonExe -m pip install PyInstaller==6.19.0
-if ($LASTEXITCODE -ne 0) { throw "PyInstaller install failed with exit code $LASTEXITCODE" }
+Write-Host "Using the selected pre-provisioned backend runtime..." -ForegroundColor Yellow
 
-$PackageRoot = Join-Path ([IO.Path]::GetTempPath()) ("facevault-package-" + [guid]::NewGuid().ToString("N"))
+$PackageRoot = Join-Path "C:\fv" ([guid]::NewGuid().ToString("N").Substring(0, 8))
+$env:YOLO_AUTOINSTALL = "False"
 $PyInstallerArgs = @(
     "-m", "PyInstaller", "--noconfirm", "--clean", "--onedir",
     "--name", "facevault-backend", "--paths", $BackendDir,

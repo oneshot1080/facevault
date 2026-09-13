@@ -112,13 +112,13 @@ def test_config_patch_returns_settings_and_rejects_invalid_fields(resource_serve
         resource_server,
         "PATCH",
         "/config",
-        {"settings": {"review_margin": "0.08"}},
+        {"settings": {"scan_depth": "3"}},
     )
-    assert (status, payload) == (200, {"settings": {"review_margin": "0.08"}})
+    assert (status, payload) == (200, {"settings": {"scan_depth": "3"}})
 
     status, payload = request(resource_server, "GET", "/config")
     assert status == 200
-    assert payload["settings"]["review_margin"] == "0.08"
+    assert payload["settings"]["scan_depth"] == "3"
 
     status, payload = request(resource_server, "PATCH", "/config", {"settings": []})
     assert status == 400
@@ -127,12 +127,10 @@ def test_config_patch_returns_settings_and_rejects_invalid_fields(resource_serve
     status, payload = request(
         resource_server,
         "PATCH",
-        "/config",
-        {"settings": {"not_a_setting": "x"}},
+        "/config", {"settings": {"review_margin": "0.08"}},
     )
     assert status == 400
-    assert set(payload) == {"code", "message"}
-    assert payload["code"] == "validation_error"
+    assert payload == {"code": "validation_error", "message": "Unsupported setting: review_margin"}
 
 
 def test_folder_patch_validates_paths_and_round_trips_camel_case(resource_server, tmp_path):

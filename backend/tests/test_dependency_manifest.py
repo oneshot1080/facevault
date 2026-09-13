@@ -62,3 +62,12 @@ def test_opencv_pin_remains_compatible_with_the_numpy_runtime():
 
     assert "numpy==1.26.4" in project["dependencies"]
     assert "opencv-python==4.11.0.86" in project["dependencies"]
+
+
+def test_release_build_does_not_mutate_the_selected_python_environment():
+    build_script = (BACKEND.parent / "build.ps1").read_text(encoding="utf-8")
+
+    assert "-m pip install" not in build_script
+    assert '$env:YOLO_AUTOINSTALL = "False"' in build_script
+    assert 'Join-Path "C:\\fv"' in build_script
+    assert "GetTempPath" not in build_script
