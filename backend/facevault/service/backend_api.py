@@ -20,10 +20,12 @@ from facevault.config import (
     Config,
     IMAGE_EXTENSIONS,
     VIDEO_EXTENSIONS,
+    normalized_path,
     validate_folder_sets,
     validate_setting,
 )
 from facevault.core.file_hash import sha256_file
+from facevault.core.library_paths import is_forbidden_path, managed_scan_exclusions
 from facevault.db.database import get_session
 from facevault.db.models import Person, Photo
 from facevault.service.inference_engine_cache import InferenceEngineCache
@@ -45,11 +47,12 @@ class InternalApiError(Exception):
     """A request failed for a reason that must not be disclosed."""
 
 
-def is_excluded(path: Path, exclude_paths: list[Path]) -> bool:
+def is_excluded(path: Path, exclude_paths: list[Path] | set[Path]) -> bool:
     try:
-        resolved_path = path.resolve()
+        resolved_path = normalized_path(path)
         for excluded in exclude_paths:
-            if resolved_path == excluded or resolved_path.is_relative_to(excluded):
+            resolved_excluded = normalized_path(excluded)
+            if resolved_path == resolved_excluded or resolved_path.is_relative_to(resolved_excluded):
                 return True
     except Exception:
         pass
@@ -1372,6 +1375,17 @@ class BackendApi:
             session.close()
 
     def start_scan(self, paths: list[str], force_reprocess: bool = False) -> dict:
+        session = self._session_factory()
+        try:
+            cfg = Config(session)
+            output_dir = cfg.output_dir
+        finally:
+            session.close()
+
+        for raw_path in paths:
+            if is_forbidden_path(raw_path, output_dir):
+                raise ValidationError(f"Cannot scan forbidden path: {raw_path}")
+
         with self._operations_lock:
             if self._active_scan_id is not None:
                 active_op = self._operations.get(self._active_scan_id)
@@ -1425,15 +1439,22 @@ class BackendApi:
             try:
                 cfg = Config(session)
                 exclude_str = cfg.get("exclude_folders") or ""
-                exclude_paths = [
-                    Path(value.strip()).resolve()
+                configured_excludes = {
+                    normalized_path(value.strip())
                     for value in exclude_str.split(",")
                     if value.strip()
-                ]
+                }
                 gpu_backend = cfg.gpu_backend
                 gpu_device_id = cfg.gpu_device_id
                 scan_depth = _parse_scan_depth(cfg.get("scan_depth"))
                 output_dir = cfg.output_dir
+                if force_reprocess:
+                    exclude_paths = list(configured_excludes | {normalized_path(output_dir) / "DoNot_Scan"})
+                else:
+                    exclude_paths = list(
+                        configured_excludes
+                        | {normalized_path(p) for p in managed_scan_exclusions(session, output_dir)}
+                    )
             finally:
                 session.close()
 

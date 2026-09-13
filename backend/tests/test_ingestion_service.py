@@ -10,6 +10,7 @@ from sqlalchemy.orm import sessionmaker
 from facevault.db.models import AppConfig, Base, Photo, Face, Body, Embedding, StagingItem, ModelVersion, EventLog
 from facevault.core.uow import UnitOfWork
 from facevault.core.ingestion_service import IngestionService, IngestDisposition, IngestResult
+from facevault.core.staging_allocation_service import StagingAllocationService
 from facevault.engine.face_engine import FaceResult
 
 @pytest.fixture
@@ -32,16 +33,26 @@ def test_ingest_duplicate_file_is_skipped(session_factory, tmp_path):
     assert isinstance(first, IngestResult)
     assert first.disposition is IngestDisposition.INGESTED
     assert first.photo is not None
-    
-    # Allocation moves the source into managed output; re-ingest that managed path.
-    managed_path = first.photo.file_path
-    assert managed_path != str(test_file)
-    assert Path(managed_path).is_file()
-    assert not test_file.exists()
-    second = svc.ingest_file(managed_path)
+    assert first.photo.file_path == str(test_file)
+    assert test_file.is_file()
+
+    # Re-ingest the same file path is skipped
+    second = svc.ingest_file(str(test_file))
     assert second.disposition is IngestDisposition.SKIPPED
     assert second.reason == "existing_path"
     assert second.photo is None
+
+
+def test_ingest_file_does_not_allocate_physical_file(session_factory, tmp_path):
+    uow = UnitOfWork(session_factory)
+    svc = IngestionService(uow)
+    source = tmp_path / "source.jpg"
+    cv2.imwrite(str(source), np.zeros((20, 20, 3), dtype=np.uint8))
+    result = svc.ingest_file(str(source))
+    assert result.disposition is IngestDisposition.INGESTED
+    assert result.photo is not None
+    assert source.is_file()
+    assert result.photo.file_path == str(source)
 
 
 def test_ingest_new_image_returns_ingested_result(session_factory, tmp_path):
@@ -380,7 +391,7 @@ def test_ingest_pairs_accepted_face_with_its_detector_after_low_confidence_rejec
 
     ingested = service.ingest_file(str(test_file))
     assert ingested.photo is not None
-    assert not test_file.exists()
+    assert test_file.exists()
 
     session = session_factory()
     ingested_photo = session.get(Photo, ingested.photo.photo_id)
@@ -506,6 +517,12 @@ def test_ingest_allocates_confirmed_photo_immediately(session_factory, tmp_path)
     result = IngestionService(UnitOfWork(session_factory), face_engine=MockFaceEngine([detected])).ingest_file(str(source))
 
     assert result.disposition is IngestDisposition.INGESTED
+    session = session_factory()
+    allocator = StagingAllocationService(session, tmp_path / "organized")
+    alloc_res = allocator.allocate_photo(result.photo.photo_id)
+    session.commit()
+    allocator.complete_allocations([alloc_res])
+    session.close()
     assert (tmp_path / "organized" / "Nhung" / "confirmed.jpg").is_file()
 
 
@@ -528,6 +545,12 @@ def test_ingest_allocates_confirmed_face_and_stages_unresolved_face(session_fact
                 MockFace((120, 20, 200, 100), .99, (0, 0, 0), unknown)]
     result = IngestionService(UnitOfWork(session_factory), face_engine=MockFaceEngine(detected)).ingest_file(str(source))
     assert result.disposition is IngestDisposition.INGESTED
+    session = session_factory()
+    allocator = StagingAllocationService(session, tmp_path / "organized")
+    alloc_res = allocator.allocate_photo(result.photo.photo_id)
+    session.commit()
+    allocator.complete_allocations([alloc_res])
+    session.close()
     assert (tmp_path / "organized" / "Nhung" / "mixed.jpg").is_file()
     session = session_factory()
     assert session.query(StagingItem).filter_by(item_type="unidentified_group", resolved_at=None).count() == 1

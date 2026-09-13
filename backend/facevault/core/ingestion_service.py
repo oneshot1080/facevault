@@ -16,7 +16,6 @@ from facevault.core.linker import link_faces_to_bodies, suppress_overlapping_fac
 from facevault.core.loader import load_active_subclusters_with_exemplars
 from facevault.core.assignment import assign_face_to_subclusters
 from facevault.core.rescan_service import remove_existing_photo, rebuild_subclusters, remap_staging_references
-from facevault.core.staging_allocation_service import StagingAllocationService
 from facevault.config import VIDEO_EXTENSIONS
 from facevault.core.file_hash import sha256_file
 
@@ -155,7 +154,6 @@ class IngestionService:
                 embedding=vector,
                 subclusters_with_exemplars=load_active_subclusters_with_exemplars(self.uow.session),
             )
-            StagingAllocationService(self.uow.session).allocate_photo(photo.photo_id)
             if removal is not None:
                 remap_staging_references(
                     self.uow.session,
@@ -409,7 +407,6 @@ class IngestionService:
                     )
                     assignments.append((face_record, assignment))
 
-            StagingAllocationService(self.uow.session).allocate_photo(photo.photo_id)
             if removal is not None:
                 replacement_face = replacement_assignment = None
                 if len(assignments) == 1:

@@ -11,7 +11,9 @@ import numpy as np
 import pytest
 
 from facevault.config import Config
+from facevault.core.library_paths import is_forbidden_path, managed_scan_exclusions
 from facevault.db.database import get_session, init_db
+from facevault.db.models import Person
 from facevault.service.backend_api import (
     BackendApi,
     _iter_scan_files,
@@ -419,3 +421,102 @@ def test_server_shutdown_cancels_running_operations(tmp_path):
         assert op["cancelled"] is True
     finally:
         IngestionService.ingest_file = original_ingest
+
+
+def test_normal_scan_excludes_managed_directories_at_all_depths(tmp_path):
+    init_db(tmp_path / "test.db")
+    session = get_session()
+    try:
+        person = Person(display_name="Nhung", status="active")
+        session.add(person)
+        session.commit()
+
+        library = tmp_path / "library"
+        (library / "Nhung").mkdir(parents=True)
+        (library / "Nhung" / "nhung.jpg").write_bytes(b"nhung")
+        (library / "Unknown").mkdir(parents=True)
+        (library / "Unknown" / "unknown.jpg").write_bytes(b"unknown")
+        (library / "No_Face").mkdir(parents=True)
+        (library / "No_Face" / "noface.jpg").write_bytes(b"noface")
+        (library / "DoNot_Scan").mkdir(parents=True)
+        (library / "DoNot_Scan" / "secret.jpg").write_bytes(b"secret")
+        (library / "root.jpg").write_bytes(b"root")
+
+        exclusions = managed_scan_exclusions(session, library)
+        files = list(_iter_scan_files([library], exclusions, None, None))
+        assert [p.name for p in files] == ["root.jpg"]
+    finally:
+        session.close()
+
+
+def test_normal_scan_never_opens_do_not_scan(tmp_path):
+    library = tmp_path / "library"
+    forbidden_file = library / "DoNot_Scan" / "secret.jpg"
+    forbidden_file.parent.mkdir(parents=True, exist_ok=True)
+    forbidden_file.write_bytes(b"secret")
+
+    files = list(_iter_scan_files([library], [library / "DoNot_Scan"], None, None))
+    assert files == []
+
+
+def test_start_scan_rejects_forbidden_path(operation_server, tmp_path):
+    output_dir = tmp_path / "output"
+    forbidden_dir = output_dir / "DoNot_Scan"
+    forbidden_dir.mkdir(parents=True, exist_ok=True)
+    (forbidden_dir / "secret.jpg").write_bytes(b"secret")
+
+    status, payload = request(
+        operation_server,
+        "POST",
+        "/operations/scan",
+        {"paths": [str(forbidden_dir)]},
+    )
+    assert status == 400
+    assert payload["code"] == "validation_error"
+    assert "forbidden" in payload["message"].lower() or "donot_scan" in payload["message"].lower()
+
+
+def test_scan_moves_no_face_media_to_no_face(operation_server, tmp_path):
+    scan_dir = tmp_path / "photos"
+    scan_dir.mkdir(parents=True, exist_ok=True)
+    cv2.imwrite(str(scan_dir / "plain.jpg"), np.zeros((100, 100, 3), dtype=np.uint8))
+
+    status, payload = request(
+        operation_server,
+        "POST",
+        "/operations/scan",
+        {"paths": [str(scan_dir)]},
+    )
+    assert status == 202
+    final = poll_operation(operation_server, payload["id"])
+    assert final["finished"] is True
+    assert final["errors"] == 0
+    assert final["ingested"] == 1
+    assert final["moved"] >= 1
+
+    output_dir = tmp_path / "output"
+    no_face_dest = output_dir / "No_Face" / "plain.jpg"
+    assert no_face_dest.is_file()
+
+
+def test_scan_excludes_managed_directories_end_to_end(operation_server, tmp_path):
+    output_dir = tmp_path / "output"
+    unknown_dir = output_dir / "Unknown"
+    unknown_dir.mkdir(parents=True, exist_ok=True)
+    cv2.imwrite(str(unknown_dir / "managed_photo.jpg"), np.zeros((100, 100, 3), dtype=np.uint8))
+
+    scan_dir = tmp_path / "incoming"
+    scan_dir.mkdir(parents=True, exist_ok=True)
+    cv2.imwrite(str(scan_dir / "incoming.jpg"), np.zeros((100, 100, 3), dtype=np.uint8))
+
+    status, payload = request(
+        operation_server,
+        "POST",
+        "/operations/scan",
+        {"paths": [str(tmp_path)]},
+    )
+    assert status == 202
+    final = poll_operation(operation_server, payload["id"])
+    assert final["finished"] is True
+    assert final["total"] == 1
+    assert final["ingested"] == 1
