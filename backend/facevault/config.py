@@ -39,9 +39,6 @@ DEFAULTS: dict[str, str] = {
     "threshold_preset":   "normal",
     "gpu_backend":        "directml",
     "gpu_device_id":      "0",
-    "max_history":        "50",
-    "scan_delay_secs":    "2",
-    "watch_enabled":      "false",
     "unknown_subdir":     "Unknown",
     "new_faces_subdir":   "New_Faces",
     "no_face_subdir":     "No_Face",
@@ -49,8 +46,8 @@ DEFAULTS: dict[str, str] = {
 }
 
 SETTING_KEYS = set(DEFAULTS) | {
-    "k_factor", "review_margin", "gpu_execution", "staging_preview_dir",
-    "watched_folders", "exclude_folders", "gpu_device_id", "scan_delay_secs",
+    "staging_preview_dir",
+    "watched_folders", "exclude_folders", "gpu_device_id",
 }
 
 
@@ -79,30 +76,13 @@ def validate_setting(key: str, value: Any) -> str:
         raise ValueError(f"threshold_preset must be one of: {', '.join(THRESHOLD_PRESETS)}")
     if key == "gpu_backend" and text not in GPU_BACKENDS:
         raise ValueError(f"gpu_backend must be one of: {', '.join(GPU_BACKENDS)}")
-    if key in {"max_history"}:
-        try:
-            if int(text) < 1: raise ValueError
-        except ValueError:
-            raise ValueError("max_history must be a positive integer") from None
     if key == "gpu_device_id":
         try:
             if int(text) < 0: raise ValueError
         except ValueError:
             raise ValueError("gpu_device_id must be a non-negative integer") from None
-    if key == "scan_delay_secs":
-        try:
-            if float(text) < 0: raise ValueError
-        except ValueError:
-            raise ValueError("scan_delay_secs must be non-negative") from None
     if key in {"scan_depth"} and text not in {"all", "top", "1", "2", "3"}:
         raise ValueError("scan_depth must be all, top, or an integer from 1 to 3")
-    if key in {"k_factor", "review_margin"}:
-        try:
-            number = float(text)
-        except ValueError:
-            raise ValueError(f"{key} must be numeric") from None
-        if not 0 <= number <= 1:
-            raise ValueError(f"{key} must be between 0 and 1")
     if key in {"watched_folders", "exclude_folders"}:
         paths = [p.strip() for p in text.split(",") if p.strip()]
         return ",".join(str(normalized_path(p)) for p in paths)
@@ -201,10 +181,6 @@ class Config:
     @property
     def max_history(self) -> int:
         return int(self.get("max_history", "50") or 50)
-
-    @property
-    def scan_delay(self) -> float:
-        return float(self.get("scan_delay_secs", "2") or 2)
 
     @property
     def unknown_subdir(self) -> str:

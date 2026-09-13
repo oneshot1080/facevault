@@ -2,7 +2,9 @@
 
 from types import SimpleNamespace
 
-from facevault.config import Config, DEFAULTS
+import pytest
+
+from facevault.config import Config, DEFAULTS, validate_setting
 
 
 class _Session:
@@ -30,3 +32,17 @@ def test_scan_depth_preserves_explicit_value():
     config = Config(_Session({"scan_depth": SimpleNamespace(value="0")}))
 
     assert config.scan_depth == "0"
+
+
+@pytest.mark.parametrize("key, value", [
+    ("refine_trigger_count", "200"),
+    ("person_merge_threshold", "0.32"),
+    ("k_factor", "0.5"),
+    ("review_margin", "0.08"),
+    ("gpu_execution", "true"),
+    ("max_history", "50"),
+    ("scan_delay_secs", "2"),
+])
+def test_removed_settings_are_not_accepted_by_the_backend(key, value):
+    with pytest.raises(ValueError, match="Unsupported setting"):
+        validate_setting(key, value)

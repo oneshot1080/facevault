@@ -119,7 +119,7 @@ namespace FaceVault.Views
                     await new ContentDialog
                     {
                         Title = "No source folders to scan",
-                        Content = "Add an existing source folder in Folders before repairing staging paths.",
+                        Content = "Add an existing source folder in Scan Sources before repairing staging paths.",
                         CloseButtonText = "Close",
                         XamlRoot = XamlRoot,
                     }.ShowAsync();

@@ -1,6 +1,5 @@
 // FaceVault/Views/DataPage.xaml.cs
 using System;
-using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
@@ -37,54 +36,8 @@ namespace FaceVault.Views
 
         private async void DataPage_Loaded(object sender, RoutedEventArgs e)
         {
-            PopulateScripts();
             await LoadAnalyticsAsync();
             await LoadPersonsAsync();
-        }
-
-        private string FindScriptsDirectory()
-        {
-            var dir = new System.IO.DirectoryInfo(System.AppDomain.CurrentDomain.BaseDirectory);
-            while (dir != null)
-            {
-                var target = System.IO.Path.Combine(dir.FullName, "scripts");
-                if (System.IO.Directory.Exists(target))
-                {
-                    return target;
-                }
-                dir = dir.Parent;
-            }
-            return System.IO.Path.GetFullPath(System.IO.Path.Combine(System.AppDomain.CurrentDomain.BaseDirectory, @"..\..\..\..\..\scripts"));
-        }
-
-        private void PopulateScripts()
-        {
-            try
-            {
-                var scriptsDir = FindScriptsDirectory();
-                if (System.IO.Directory.Exists(scriptsDir))
-                {
-                    var files = System.IO.Directory.GetFiles(scriptsDir, "*.py");
-                    var scriptNames = new List<string>();
-                    foreach (var file in files)
-                    {
-                        scriptNames.Add(System.IO.Path.GetFileName(file));
-                    }
-                    ScriptsComboBox.ItemsSource = scriptNames;
-                    if (scriptNames.Count > 0)
-                    {
-                        ScriptsComboBox.SelectedIndex = 0;
-                    }
-                }
-                else
-                {
-                    StatusText.Text = $"Scripts folder not found at: {scriptsDir}";
-                }
-            }
-            catch (Exception ex)
-            {
-                StatusText.Text = $"Error reading scripts folder: {ex.Message}";
-            }
         }
 
         private Task LoadAnalyticsAsync()
@@ -116,40 +69,6 @@ namespace FaceVault.Views
             catch (Exception ex)
             {
                 StatusText.Text = $"Error loading persons: {ex.Message}";
-            }
-        }
-
-        private void RunScriptButton_Click(object sender, RoutedEventArgs e)
-        {
-            var selectedScript = ScriptsComboBox.SelectedItem as string;
-            if (string.IsNullOrEmpty(selectedScript))
-            {
-                StatusText.Text = "Please select a script to run.";
-                return;
-            }
-
-            try
-            {
-                var pythonExe = @"C:\Users\Admin\miniconda3\envs\gpu_env\python.exe";
-                var scriptsDir = FindScriptsDirectory();
-                var scriptPath = System.IO.Path.Combine(scriptsDir, selectedScript);
-
-                StatusText.Text = $"Running {selectedScript}...";
-
-                var startInfo = new System.Diagnostics.ProcessStartInfo
-                {
-                    FileName = "cmd.exe",
-                    Arguments = $"/k \"\"{pythonExe}\" \"{scriptPath}\"\"",
-                    WorkingDirectory = scriptsDir,
-                    UseShellExecute = true
-                };
-
-                System.Diagnostics.Process.Start(startInfo);
-                StatusText.Text = $"Started {selectedScript} in new console window.";
-            }
-            catch (Exception ex)
-            {
-                StatusText.Text = $"Error running script: {ex.Message}";
             }
         }
 

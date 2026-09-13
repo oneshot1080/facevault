@@ -44,57 +44,6 @@
                     </StackPanel>
                 </Border>
 
-                <!-- Recognition Thresholds - k Factor -->
-                <Border Background="{ThemeResource PanelBackgroundBrush}" BorderBrush="{ThemeResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="16">
-                    <StackPanel Spacing="4">
-                        <Grid>
-                            <TextBlock Text="k Factor" Style="{ThemeResource BodyTextBlockStyle}" Foreground="{ThemeResource TextPrimaryBrush}"/>
-                            <TextBlock x:Name="KFactorValueText" HorizontalAlignment="Right" Foreground="{ThemeResource AccentLightPurpleBrush}" FontWeight="Bold"/>
-                        </Grid>
-                        <TextBlock Text="Multiplier for intra-cluster standard deviation (stricter matching)." Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextSecondaryBrush}"/>
-                        <Slider x:Name="KFactorSlider" Minimum="0.5" Maximum="5.0" StepFrequency="0.1" Value="1.5" ValueChanged="Slider_ValueChanged"/>
-                    </StackPanel>
-                </Border>
-
-                <!-- Recognition Thresholds - Review Margin -->
-                <Border Background="{ThemeResource PanelBackgroundBrush}" BorderBrush="{ThemeResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="16">
-                    <StackPanel Spacing="4">
-                        <Grid>
-                            <TextBlock Text="Review Margin" Style="{ThemeResource BodyTextBlockStyle}" Foreground="{ThemeResource TextPrimaryBrush}"/>
-                            <TextBlock x:Name="ReviewMarginValueText" HorizontalAlignment="Right" Foreground="{ThemeResource AccentLightPurpleBrush}" FontWeight="Bold"/>
-                        </Grid>
-                        <TextBlock Text="Distance margin within which faces are flagged for manual review." Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextSecondaryBrush}"/>
-                        <Slider x:Name="ReviewMarginSlider" Minimum="0.0" Maximum="0.5" StepFrequency="0.01" Value="0.08" ValueChanged="Slider_ValueChanged"/>
-                    </StackPanel>
-                </Border>
-
-                <!-- GPU Execution -->
-                <Border Background="{ThemeResource PanelBackgroundBrush}" BorderBrush="{ThemeResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="16">
-                    <Grid>
-                        <StackPanel Spacing="4" Margin="0,0,100,0">
-                            <TextBlock Text="Hardware Acceleration" Style="{ThemeResource SubtitleTextBlockStyle}" Foreground="{ThemeResource AccentLightPurpleBrush}" FontWeight="SemiBold"/>
-                            <TextBlock Text="Enables DirectML/GPU backend instead of CPU for inference." Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextSecondaryBrush}"/>
-                        </StackPanel>
-                        <ToggleSwitch x:Name="GpuExecutionToggle" HorizontalAlignment="Right" VerticalAlignment="Center"/>
-                    </Grid>
-                </Border>
-
-                <!-- Other Settings -->
-                <Border Background="{ThemeResource PanelBackgroundBrush}" BorderBrush="{ThemeResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="16">
-                    <StackPanel Spacing="8">
-                        <TextBlock Text="Max Undo History" Style="{ThemeResource SubtitleTextBlockStyle}" Foreground="{ThemeResource AccentLightPurpleBrush}" FontWeight="SemiBold"/>
-                        <TextBox x:Name="MaxHistoryTextBox" Width="150" HorizontalAlignment="Left" Background="#1A1A2E" Foreground="White" BorderBrush="{ThemeResource BorderBrush}"/>
-                    </StackPanel>
-                </Border>
-
-                <Border Background="{ThemeResource PanelBackgroundBrush}" BorderBrush="{ThemeResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="16">
-                    <StackPanel Spacing="8">
-                        <TextBlock Text="Refinement and Merge Controls" Style="{ThemeResource SubtitleTextBlockStyle}" Foreground="{ThemeResource AccentLightPurpleBrush}" FontWeight="SemiBold"/>
-                        <TextBox x:Name="RefineTriggerCountTextBox" PlaceholderText="Refinement trigger count" Width="220" HorizontalAlignment="Left" Background="#1A1A2E" Foreground="White" BorderBrush="{ThemeResource BorderBrush}"/>
-                        <TextBox x:Name="PersonMergeThresholdTextBox" PlaceholderText="Person merge threshold" Width="220" HorizontalAlignment="Left" Background="#1A1A2E" Foreground="White" BorderBrush="{ThemeResource BorderBrush}"/>
-                    </StackPanel>
-                </Border>
-
             </StackPanel>
         </ScrollViewer>
 

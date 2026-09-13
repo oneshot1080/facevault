@@ -18,15 +18,10 @@
         <!-- Header -->
         <TextBlock Grid.Row="0" Text="Data Analytics &amp; Thresholds" Style="{ThemeResource TitleTextBlockStyle}" Foreground="{ThemeResource AccentLightPurpleBrush}" Margin="0,0,0,24"/>
 
-        <!-- Analytics and Scripts Trigger -->
+        <!-- Analytics -->
         <Grid Grid.Row="1" ColumnSpacing="16" Margin="0,0,0,20">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="Auto"/>
-            </Grid.ColumnDefinitions>
-
             <!-- EER Display Card -->
-            <Border Grid.Column="0" Background="{ThemeResource PanelBackgroundBrush}" BorderBrush="{ThemeResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="16">
+            <Border Background="{ThemeResource PanelBackgroundBrush}" BorderBrush="{ThemeResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="16">
                 <Grid ColumnSpacing="12">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*"/>
@@ -48,14 +43,6 @@
                 </Grid>
             </Border>
 
-            <!-- Scripts Card -->
-            <Border Grid.Column="1" Background="{ThemeResource PanelBackgroundBrush}" BorderBrush="{ThemeResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="16" Width="280">
-                <StackPanel Spacing="8">
-                    <TextBlock Text="Scripts" Style="{ThemeResource BodyTextBlockStyle}" Foreground="{ThemeResource AccentLightPurpleBrush}" FontWeight="SemiBold"/>
-                    <ComboBox x:Name="ScriptsComboBox" PlaceholderText="Select a script" HorizontalAlignment="Stretch" Background="#1A1A2E" Foreground="White" BorderBrush="{ThemeResource BorderBrush}"/>
-                    <Button x:Name="RunScriptButton" Content="🚀 Run Script" Click="RunScriptButton_Click" Background="{ThemeResource AccentPurpleBrush}" Foreground="White" BorderBrush="Transparent" HorizontalAlignment="Stretch"/>
-                </StackPanel>
-            </Border>
         </Grid>
 
         <!-- Person-Level Custom Threshold Grid -->

@@ -15,16 +15,16 @@
         </Grid.RowDefinitions>
 
         <!-- Header -->
-        <TextBlock Grid.Row="0" Text="Folder Management" Style="{ThemeResource TitleTextBlockStyle}" Foreground="{ThemeResource AccentLightPurpleBrush}" Margin="0,0,0,24"/>
+        <TextBlock Grid.Row="0" Text="Scan Sources" Style="{ThemeResource TitleTextBlockStyle}" Foreground="{ThemeResource AccentLightPurpleBrush}" Margin="0,0,0,24"/>
 
-        <!-- Columns for Watched vs Excluded folders -->
+        <!-- Columns for source vs excluded folders -->
         <Grid Grid.Row="1" ColumnSpacing="24">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="*"/>
             </Grid.ColumnDefinitions>
 
-            <!-- Watched Folders Column -->
+            <!-- Source Folders Column -->
             <Border Grid.Column="0" Background="{ThemeResource PanelBackgroundBrush}" BorderBrush="{ThemeResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="16">
                 <Grid RowSpacing="12">
                     <Grid.RowDefinitions>
@@ -34,8 +34,8 @@
                         <RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
                     
-                    <TextBlock Grid.Row="0" Text="📂 Watched Folders" Style="{ThemeResource SubtitleTextBlockStyle}" Foreground="{ThemeResource AccentLightPurpleBrush}" FontWeight="SemiBold"/>
-                    <TextBlock Grid.Row="1" Text="Folders that are actively monitored and scanned for photos." Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextSecondaryBrush}"/>
+                    <TextBlock Grid.Row="0" Text="📂 Source Folders" Style="{ThemeResource SubtitleTextBlockStyle}" Foreground="{ThemeResource AccentLightPurpleBrush}" FontWeight="SemiBold"/>
+                    <TextBlock Grid.Row="1" Text="Folders used as inputs when Repair Scan checks staging paths." Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextSecondaryBrush}"/>
                     
                     <ListView Grid.Row="2" x:Name="WatchedListView" Background="#0C0C12" BorderBrush="{ThemeResource BorderBrush}" BorderThickness="1" CornerRadius="4" Margin="0,4">
                         <ListView.ItemTemplate>
@@ -48,7 +48,7 @@
                     </ListView>
 
                     <StackPanel Grid.Row="3" Orientation="Horizontal" Spacing="8">
-                        <Button x:Name="AddWatchedButton" Content="+ Add Folder" Click="AddWatchedButton_Click" Background="{ThemeResource AccentPurpleBrush}" Foreground="White" BorderBrush="Transparent"/>
+                        <Button x:Name="AddWatchedButton" Content="+ Add Source" Click="AddWatchedButton_Click" Background="{ThemeResource AccentPurpleBrush}" Foreground="White" BorderBrush="Transparent"/>
                         <Button x:Name="RemoveWatchedButton" Content="Remove Selected" Click="RemoveWatchedButton_Click" Background="#EF4444" Foreground="White" BorderBrush="Transparent"/>
                     </StackPanel>
                 </Grid>

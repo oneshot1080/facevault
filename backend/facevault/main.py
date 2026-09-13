@@ -43,45 +43,6 @@ def cli() -> None:
     """FaceVault — Face-recognition photo organiser for Intel Arc A370M."""
 
 
-@cli.command()
-def service() -> None:
-    """Run the background watcher service (foreground mode, no Windows Service install)."""
-    from facevault.db.database import init_db
-    from facevault.service.windows_service import run_foreground
-
-    init_db()
-    click.echo("Starting FaceVault watcher in foreground... (Ctrl+C to stop)")
-    run_foreground()
-
-
-@cli.command("install-service")
-def install_service() -> None:
-    """Install FaceVault as a Windows Service (requires admin + pywin32)."""
-    from facevault.service.windows_service import install_service as _install
-    _install()
-
-
-@cli.command("start-service")
-def start_service() -> None:
-    """Start the installed Windows Service."""
-    from facevault.service.windows_service import start_service as _start
-    _start()
-
-
-@cli.command("stop-service")
-def stop_service() -> None:
-    """Stop the Windows Service."""
-    from facevault.service.windows_service import stop_service as _stop
-    _stop()
-
-
-@cli.command("remove-service")
-def remove_service() -> None:
-    """Uninstall the Windows Service."""
-    from facevault.service.windows_service import remove_service as _remove
-    _remove()
-
-
 @cli.command("run-http")
 @click.option("--launch-token", envvar="FACEVAULT_LAUNCH_TOKEN", required=True)
 @click.option("--parent-pid", envvar="FACEVAULT_PARENT_PID", required=True, type=click.IntRange(min=1))

@@ -32,7 +32,7 @@
                 <NavigationViewItem Content="Staging Area" Tag="Staging" Icon="People" />
                 <NavigationViewItem Content="Identity Manager" Tag="Persons" Icon="Contact" />
                 <NavigationViewItem Content="Folder Scanner" Tag="Scan" Icon="Find" />
-                <NavigationViewItem Content="Folders" Tag="Folders" Icon="Folder" />
+                <NavigationViewItem Content="Scan Sources" Tag="Folders" Icon="Folder" />
                 <NavigationViewItem Content="Event Logs" Tag="History" Icon="Document" />
                 <NavigationViewItem Content="System Audit Logs" Tag="AuditLog" Icon="List" />
                 <NavigationViewItem Content="GPU Hardware &amp; Benchmark" Tag="GpuTest">

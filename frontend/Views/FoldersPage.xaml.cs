@@ -51,7 +51,7 @@ namespace FaceVault.Views
                     _excludedFolders.Add(folder);
                 }
 
-                StatusText.Text = $"Loaded {response.WatchedFolders.Count} watched and {response.ExcludeFolders.Count} excluded directories.";
+                StatusText.Text = $"Loaded {response.WatchedFolders.Count} source and {response.ExcludeFolders.Count} excluded directories.";
             }
             catch (Exception ex)
             {
