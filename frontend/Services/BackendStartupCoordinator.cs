@@ -15,7 +15,7 @@ public sealed class BackendStartupCoordinator
     public BackendStartupCoordinator(TimeSpan? pollInterval = null, TimeSpan? readyTimeout = null)
     {
         _pollInterval = pollInterval ?? TimeSpan.FromMilliseconds(250);
-        _readyTimeout = readyTimeout ?? TimeSpan.FromSeconds(10);
+        _readyTimeout = readyTimeout ?? TimeSpan.FromSeconds(60);
     }
 
     public async Task<bool> EnsureReadyAsync(Func<Task<bool>> ping, Func<Task> spawn)

@@ -30,14 +30,32 @@ namespace FaceVault
         [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
         private static extern int MessageBox(IntPtr hWnd, string text, string caption, uint type);
 
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern bool SetForegroundWindow(IntPtr hWnd);
+
         public App()
         {
+            var logPath = System.IO.Path.Combine(System.AppDomain.CurrentDomain.BaseDirectory, "frontend_startup.log");
+            AppDomain.CurrentDomain.UnhandledException += (s, e) =>
+            {
+                System.IO.File.AppendAllText(logPath, $"[FATAL] AppDomain UnhandledException: {e.ExceptionObject}\n");
+            };
+            TaskScheduler.UnobservedTaskException += (s, e) =>
+            {
+                System.IO.File.AppendAllText(logPath, $"[ERROR] TaskScheduler UnobservedTaskException: {e.Exception}\n");
+            };
+
             this.InitializeComponent();
             this.UnhandledException += App_UnhandledException;
         }
 
         private async void App_UnhandledException(object sender, Microsoft.UI.Xaml.UnhandledExceptionEventArgs e)
         {
+            var logPath = System.IO.Path.Combine(System.AppDomain.CurrentDomain.BaseDirectory, "frontend_startup.log");
+            System.IO.File.AppendAllText(logPath, $"[ERROR] Xaml UnhandledException: {e.Exception}\n");
             e.Handled = true;
             try
             {
@@ -60,15 +78,20 @@ namespace FaceVault
 
         protected override async void OnLaunched(LaunchActivatedEventArgs args)
         {
+            var logPath = System.IO.Path.Combine(System.AppDomain.CurrentDomain.BaseDirectory, "frontend_startup.log");
+            System.IO.File.AppendAllText(logPath, $"OnLaunched called at {DateTime.Now:O}\n");
             var mainInstance = Microsoft.Windows.AppLifecycle.AppInstance.FindOrRegisterForKey("FaceVault");
+            System.IO.File.AppendAllText(logPath, $"mainInstance.IsCurrent: {mainInstance.IsCurrent}\n");
             if (!mainInstance.IsCurrent)
             {
+                System.IO.File.AppendAllText(logPath, "Redirecting activation to existing instance and exiting.\n");
                 await mainInstance.RedirectActivationToAsync(Microsoft.Windows.AppLifecycle.AppInstance.GetCurrent().GetActivatedEventArgs());
                 Exit();
                 return;
             }
 
             var ready = await EnsureBackendReadyAsync();
+            System.IO.File.AppendAllText(logPath, $"EnsureBackendReadyAsync returned: {ready}\n");
             if (!ready)
             {
                 await ShowStartupFailureDialogAsync();
@@ -76,15 +99,43 @@ namespace FaceVault
                 return;
             }
 
-            ScanSession ??= ScanSessionRegistration.Create(
-                BackendClient,
-                AppDataChangeNotifier.PublishScanCompleted);
-            m_window = new MainWindow();
-            MainWindow = m_window;
-            _appWindow = m_window.AppWindow;
-            _appWindow.Closing += AppWindow_Closing;
-            StartHeartbeat();
-            m_window.Activate();
+            try
+            {
+                ScanSession ??= ScanSessionRegistration.Create(
+                    BackendClient,
+                    AppDataChangeNotifier.PublishScanCompleted);
+                System.IO.File.AppendAllText(logPath, "Creating MainWindow...\n");
+                m_window = new MainWindow();
+                MainWindow = m_window;
+                _appWindow = m_window.AppWindow;
+                _appWindow.Closing += AppWindow_Closing;
+
+                var hWnd = WinRT.Interop.WindowNative.GetWindowHandle(m_window);
+                System.IO.File.AppendAllText(logPath, $"MainWindow HWND: 0x{hWnd.ToInt64():X}\n");
+
+                if (_appWindow != null)
+                {
+                    _appWindow.Resize(new Windows.Graphics.SizeInt32(1280, 800));
+                    _appWindow.Show(true);
+                }
+
+                StartHeartbeat();
+                System.IO.File.AppendAllText(logPath, "Activating MainWindow...\n");
+                m_window.Activate();
+
+                if (hWnd != IntPtr.Zero)
+                {
+                    ShowWindow(hWnd, 9 /* SW_RESTORE */);
+                    SetForegroundWindow(hWnd);
+                }
+
+                System.IO.File.AppendAllText(logPath, $"MainWindow activated. IsVisible={_appWindow?.IsVisible}, Size={_appWindow?.Size.Width}x{_appWindow?.Size.Height}\n");
+            }
+            catch (Exception ex)
+            {
+                System.IO.File.AppendAllText(logPath, $"[ERROR] Failed during MainWindow creation/activation: {ex}\n");
+                throw;
+            }
         }
 
         private static Task ShowStartupFailureDialogAsync()
@@ -111,6 +162,10 @@ namespace FaceVault
             _heartbeatTimer.Start();
         }
 
+        private static bool IsHealthy(HealthResponse? health) =>
+            health != null && (string.Equals(health.Status, "ok", StringComparison.OrdinalIgnoreCase) ||
+                               string.Equals(health.Status, "healthy", StringComparison.OrdinalIgnoreCase));
+
         private async Task CheckBackendAsync()
         {
             try
@@ -122,7 +177,7 @@ namespace FaceVault
                 if (await Task.WhenAny(ping, Task.Delay(TimeSpan.FromSeconds(3))) != ping)
                     throw new TimeoutException("Backend heartbeat timed out");
                 var health = await ping;
-                if (health == null || !string.Equals(health.Status, "healthy", StringComparison.OrdinalIgnoreCase))
+                if (!IsHealthy(health))
                     throw new InvalidOperationException("Backend heartbeat returned non-healthy status.");
 
                 _restartPolicy.RecordHeartbeatSuccess();
@@ -179,7 +234,7 @@ namespace FaceVault
                 if (await Task.WhenAny(ping, Task.Delay(TimeSpan.FromSeconds(2))) != ping)
                     return false;
                 var health = await ping;
-                return health != null && string.Equals(health.Status, "healthy", StringComparison.OrdinalIgnoreCase);
+                return IsHealthy(health);
             }
             catch
             {
@@ -202,7 +257,7 @@ namespace FaceVault
                     token: token,
                     parentPid: Environment.ProcessId);
 
-                System.IO.File.WriteAllText(logPath, $"Starting backend...\nPython: {startInfo.FileName}\nWorking Dir: {startInfo.WorkingDirectory}\nParent PID: {Environment.ProcessId}\n");
+                System.IO.File.AppendAllText(logPath, $"Starting backend...\nPython: {startInfo.FileName}\nWorking Dir: {startInfo.WorkingDirectory}\nParent PID: {Environment.ProcessId}\n");
 
                 _backendProcess = Process.Start(startInfo);
                 if (_backendProcess == null)
@@ -213,7 +268,7 @@ namespace FaceVault
 
                 System.IO.File.AppendAllText(logPath, $"Backend started with PID: {_backendProcess.Id}\nWaiting for readiness on stdout...\n");
 
-                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
                 var port = await BackendStartupCoordinator.ReadReadinessPortAsync(_backendProcess.StandardOutput, cts.Token);
                 System.IO.File.AppendAllText(logPath, $"Backend ready on port: {port}\n");
 
@@ -222,7 +277,7 @@ namespace FaceVault
 
                 var health = await BackendClient.PingAsync();
                 System.IO.File.AppendAllText(logPath, $"Initial ping result: {health?.Status}\n");
-                if (health == null || !string.Equals(health.Status, "healthy", StringComparison.OrdinalIgnoreCase))
+                if (!IsHealthy(health))
                 {
                     throw new InvalidOperationException("Backend reported readiness but health ping was not acknowledged.");
                 }
