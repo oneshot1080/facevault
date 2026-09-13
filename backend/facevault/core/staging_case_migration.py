@@ -8,6 +8,7 @@ from pathlib import Path
 
 from sqlalchemy.orm import Session
 
+from facevault.core.library_paths import is_forbidden_path
 from facevault.db.models import Body, Face, Person, Photo, PhotoIdentityAssignment, StagingItem
 from facevault.core.staging_media_service import find_managed_hash
 
@@ -25,7 +26,10 @@ def normalize_unresolved_staging_cases(session: Session, output_dir: Path, previ
     output_dir = Path(output_dir).resolve()
     preview_root = Path(preview_root).resolve()
     counts = {"normalized": 0, "relinked": 0, "data_errors": 0, "unresolved": 0}
-    items = session.query(StagingItem).filter(StagingItem.resolution.is_(None)).order_by(StagingItem.staging_id)
+    items = session.query(StagingItem).filter(
+        StagingItem.resolution.is_(None),
+        StagingItem.review_state.is_(None),
+    ).order_by(StagingItem.staging_id)
     for item in items:
         try:
             payload = json.loads(item.payload_json)
@@ -113,6 +117,20 @@ def _preview_path(payload: dict, preview_root: Path) -> str | None:
 
 
 def _relink_by_hash(photo: Photo, output_dir: Path, preview_root: Path) -> Path | None:
+    if photo.file_path:
+        try:
+            candidate = Path(photo.file_path).resolve()
+            if (
+                candidate.is_file()
+                and not is_forbidden_path(candidate, output_dir)
+                and candidate.is_relative_to(output_dir)
+                and not candidate.is_relative_to(preview_root)
+            ):
+                from facevault.core.file_hash import sha256_file
+                if sha256_file(candidate) == photo.file_hash:
+                    return candidate
+        except OSError:
+            pass
     return find_managed_hash(output_dir, preview_root, photo.file_hash)
 
 

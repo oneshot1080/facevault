@@ -80,7 +80,15 @@ def init_db(db_path: Path | None = None) -> None:
             committed_operation_ids,
         )
         from facevault.core.location_migration import backfill_photo_locations
-        backfill_photo_locations(normalization_session, config.output_dir)
+        from facevault.db.models import Photo, PhotoLocation
+        has_unmigrated = (
+            normalization_session.query(Photo.photo_id)
+            .filter(~Photo.photo_id.in_(normalization_session.query(PhotoLocation.photo_id)))
+            .first()
+            is not None
+        )
+        if has_unmigrated:
+            backfill_photo_locations(normalization_session, config.output_dir)
         normalize_unresolved_staging_cases(
             normalization_session,
             config.output_dir,
