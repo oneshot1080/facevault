@@ -90,6 +90,27 @@ def test_schema_v4_moves_legacy_person_columns_into_the_versioned_upgrade(tmp_pa
         assert json.loads(conn.execute(text("SELECT embedding_centroids FROM persons WHERE person_id = 1")).scalar_one()) == [[0.25, 0.75]]
 
 
+def test_schema_v4_preserves_existing_embedding_centroids(tmp_path: Path):
+    engine = make_v2_database(tmp_path, photo_path="legacy.jpg", file_hash="hash-a")
+    with engine.begin() as conn:
+        conn.execute(text("ALTER TABLE persons ADD COLUMN embedding_mean TEXT"))
+        conn.execute(text("ALTER TABLE persons ADD COLUMN embedding_centroids TEXT"))
+        conn.execute(text(
+            "UPDATE persons SET embedding_mean = :mean, embedding_centroids = :centroids "
+            "WHERE person_id = 1"
+        ), {
+            "mean": "[0.25, 0.75]",
+            "centroids": "[[0.9, 0.1], [0.1, 0.9]]",
+        })
+
+    apply_migrations(engine)
+
+    with engine.connect() as conn:
+        assert json.loads(conn.execute(text(
+            "SELECT embedding_centroids FROM persons WHERE person_id = 1"
+        )).scalar_one()) == [[0.9, 0.1], [0.1, 0.9]]
+
+
 def test_backup_database_copies_existing_file(tmp_path: Path):
     db_path = tmp_path / "facevault.sqlite"
     db_path.write_bytes(b"sqlite-fixture")

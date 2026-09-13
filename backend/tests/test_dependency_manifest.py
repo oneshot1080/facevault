@@ -22,7 +22,6 @@ RUNTIME_PACKAGES = {
     "sqlalchemy",
     "sqlite-vec",
     "textual",
-    "ultralytics",
 }
 
 
@@ -35,6 +34,7 @@ def test_supported_backend_dependencies_install_from_project_metadata():
 
     declared = {_package_name(requirement) for requirement in project["dependencies"]}
     assert RUNTIME_PACKAGES <= declared
+    assert "ultralytics" not in declared
 
     dev = {_package_name(requirement) for requirement in project["optional-dependencies"]["dev"]}
     assert {"pyinstaller", "pytest"} <= dev
@@ -55,6 +55,7 @@ def test_lock_file_pins_every_declared_runtime_package():
     assert "--extra-index-url https://download.pytorch.org/whl/xpu" in lock_lines
     assert all(re.match(r"^[A-Za-z0-9_.-]+==[^=\s]+(?:\s*;.+)?$", line) for line in package_lines)
     assert declared <= {_package_name(requirement) for requirement in package_lines}
+    assert "ultralytics" not in {_package_name(requirement) for requirement in package_lines}
 
 
 def test_opencv_pin_remains_compatible_with_the_numpy_runtime():
@@ -71,3 +72,17 @@ def test_release_build_does_not_mutate_the_selected_python_environment():
     assert '$env:YOLO_AUTOINSTALL = "False"' in build_script
     assert 'Join-Path "C:\\fv"' in build_script
     assert "GetTempPath" not in build_script
+
+
+def test_release_build_contains_the_exported_yolo_model_and_self_contained_frontend():
+    build_script = (BACKEND.parent / "build.ps1").read_text(encoding="utf-8")
+
+    assert "yolov8n.onnx" in build_script
+    assert "--add-data" in build_script
+    assert "dotnet publish" in build_script
+    assert "--self-contained" in build_script
+    assert "true" in build_script
+    assert '"--collect-all", "insightface"' not in build_script
+    assert '"--collect-all", "onnxruntime"' not in build_script
+    assert '"--collect-all", "ultralytics"' not in build_script
+    assert '"--exclude-module", "torch"' in build_script

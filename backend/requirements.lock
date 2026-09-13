@@ -80,7 +80,5 @@ torchvision==0.28.0+xpu
 tqdm==4.68.3
 triton-xpu==3.7.2
 typing_extensions==4.16.0
-ultralytics==8.4.93
-ultralytics-thop==2.0.20
 umf==1.1.0
 urllib3==2.7.0

@@ -19,7 +19,6 @@ dependencies = [
     "SQLAlchemy==2.0.51",
     "sqlite-vec==0.1.9",
     "textual==8.2.8",
-    "ultralytics==8.4.93",
 ]
 
 [project.optional-dependencies]

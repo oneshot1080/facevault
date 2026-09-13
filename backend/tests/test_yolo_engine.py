@@ -15,24 +15,25 @@ def test_yolo_detects_pedestrians():
     assert len(bodies) == 0
 
 
-def test_yolo_initialization_tolerates_offline_model(monkeypatch):
-    monkeypatch.setattr(YoloEngine, "_model_path", staticmethod(lambda: Path("missing.onnx")))
-
-    def unavailable_model():
-        raise ConnectionError("offline")
-
-    monkeypatch.setattr(YoloEngine, "_export_onnx", staticmethod(unavailable_model))
+def test_yolo_initialization_tolerates_a_missing_model(monkeypatch, tmp_path):
+    monkeypatch.setattr(YoloEngine, "_model_path", staticmethod(lambda: tmp_path / "missing.onnx"))
     yolo = YoloEngine()
     yolo.initialize()
     assert yolo.detect_bodies(np.zeros((20, 20, 3), dtype=np.uint8)) == []
 
 
-def test_yolo_prefers_packaged_repo_weights(monkeypatch):
-    weights = YoloEngine._weights_path()
+def test_yolo_uses_the_packaged_exported_model():
+    weights = YoloEngine._model_path()
 
-    assert weights.name == "yolov8n.pt"
+    assert weights.name == "yolov8n.onnx"
     assert weights.is_absolute()
     assert weights.exists()
+
+
+def test_yolo_engine_has_no_runtime_ultralytics_export_path():
+    source = Path(yolo_module.__file__).read_text(encoding="utf-8")
+
+    assert "ultralytics" not in source
 
 
 def test_yolo_prefers_directml_onnx_session(monkeypatch, tmp_path):

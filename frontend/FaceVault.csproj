@@ -13,7 +13,6 @@
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <PublishProfile>win-x64</PublishProfile>
     <DefaultLanguage>en-US</DefaultLanguage>
   </PropertyGroup>
 

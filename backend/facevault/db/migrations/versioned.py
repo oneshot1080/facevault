@@ -206,7 +206,7 @@ def apply_migrations(engine: Engine) -> None:
             if person_identifier and "embedding_mean" in person_columns:
                 rows = conn.execute(text(
                     f"SELECT {person_identifier}, embedding_mean FROM persons "
-                    "WHERE embedding_mean IS NOT NULL"
+                    "WHERE embedding_mean IS NOT NULL AND embedding_centroids IS NULL"
                 ))
                 for person_id, embedding_mean in rows:
                     try:

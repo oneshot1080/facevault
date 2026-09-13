@@ -23,40 +23,14 @@ class YoloEngine:
         self._input_name: Optional[str] = None
 
     @staticmethod
-    def _weights_path() -> Path:
-        return Path(__file__).resolve().parents[2] / "yolov8n.pt"
-
-    @staticmethod
     def _model_path() -> Path:
         return Path(__file__).resolve().parents[2] / "yolov8n.onnx"
-
-    @classmethod
-    def _export_onnx(cls) -> Optional[Path]:
-        weights = cls._weights_path()
-        if not weights.exists():
-            return None
-        try:
-            from ultralytics import YOLO
-
-            exported = YOLO(str(weights)).export(
-                format="onnx", imgsz=cls.INPUT_SIZE, simplify=False, dynamic=False
-            )
-            path = Path(exported)
-            return path if path.exists() else None
-        except (ConnectionError, OSError, RuntimeError, ValueError):
-            return None
 
     def initialize(self):
         """Load packaged YOLO ONNX weights with DirectML, falling back to CPU."""
         model_path = self._model_path()
         if not model_path.exists():
-            try:
-                exported = self._export_onnx()
-            except (ConnectionError, OSError, RuntimeError, ValueError):
-                exported = None
-            if exported is None:
-                return
-            model_path = exported
+            return
 
         try:
             self.model = ort.InferenceSession(str(model_path), providers=self.PROVIDERS)

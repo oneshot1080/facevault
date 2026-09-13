@@ -26,6 +26,10 @@ Remove-Item -Path (Join-Path $ProjectDir "obj") -Recurse -Force -ErrorAction Sil
 Write-Host "Using the selected pre-provisioned backend runtime..." -ForegroundColor Yellow
 
 $PackageRoot = Join-Path "C:\fv" ([guid]::NewGuid().ToString("N").Substring(0, 8))
+$YoloModel = Join-Path $BackendDir "yolov8n.onnx"
+if (-not (Test-Path -LiteralPath $YoloModel)) {
+    throw "Exported YOLO model not found: $YoloModel"
+}
 $env:YOLO_AUTOINSTALL = "False"
 $PyInstallerArgs = @(
     "-m", "PyInstaller", "--noconfirm", "--clean", "--onedir",
@@ -33,8 +37,8 @@ $PyInstallerArgs = @(
     "--distpath", (Join-Path $PackageRoot "dist"),
     "--workpath", (Join-Path $PackageRoot "work"),
     "--specpath", (Join-Path $PackageRoot "spec"),
-    "--collect-all", "insightface", "--collect-all", "onnxruntime",
-    "--collect-all", "sqlite_vec", "--collect-all", "ultralytics",
+    "--collect-data", "insightface", "--collect-data", "onnxruntime",
+    "--collect-all", "sqlite_vec", "--exclude-module", "torch", "--add-data", "$YoloModel;.",
     (Join-Path $BackendDir "facevault\main.py")
 )
 
@@ -45,14 +49,14 @@ if ($LASTEXITCODE -ne 0) { throw "Backend packaging failed with exit code $LASTE
 Write-Host "Restoring packages..." -ForegroundColor Yellow
 dotnet restore $ProjectFile
 
-Write-Host "Compiling FaceVault Release binary (win-x64)..." -ForegroundColor Yellow
-dotnet build $ProjectFile -c Release -r win-x64 -p:Platform=x64
+Write-Host "Publishing self-contained FaceVault release (win-x64)..." -ForegroundColor Yellow
+dotnet publish $ProjectFile -c Release -r win-x64 --self-contained true -p:Platform=x64
 
 if ($LASTEXITCODE -eq 0) {
     Write-Host "=============================================" -ForegroundColor Green
     Write-Host " FaceVault Frontend Build Succeeded!         " -ForegroundColor Green
     Write-Host "=============================================" -ForegroundColor Green
-    $OutputDir = Join-Path $ProjectDir "bin\x64\Release\net8.0-windows10.0.19041.0\win-x64"
+    $OutputDir = Join-Path $ProjectDir "bin\x64\Release\net8.0-windows10.0.19041.0\win-x64\publish"
     $PackagedBackend = Join-Path $PackageRoot "dist\facevault-backend"
     $BackendOutput = Join-Path $OutputDir "backend"
     Copy-Item -LiteralPath $PackagedBackend -Destination $BackendOutput -Recurse -Force
