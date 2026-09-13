@@ -211,15 +211,15 @@ All paths below require `X-FaceVault-Token`, including health and shutdown. Requ
 - Modify: `.superpowers/sdd/2026-08-13-library-completion/progress.md`
 - Create if missing: `docs/superpowers/reviews/2026-09-04-local-http-transport-review.md`
 
-- [ ] **Step 1: Execute end-to-end acceptance in temporary data only.** Launch `run-http` as the desktop does, parse readiness, then use authenticated HTTP requests to configure temporary watched/output folders, run a small scan, poll it to terminal state, verify counters and event log, cancel a second scan, and shut down. Never point acceptance at a real user media library.
+- [x] **Step 1: Execute end-to-end acceptance in temporary data only.** Launch `run-http` as the desktop does, parse readiness, then use authenticated HTTP requests to configure temporary watched/output folders, run a small scan, poll it to terminal state, verify counters and event log, cancel a second scan, and shut down. Never point acceptance at a real user media library.
 
-- [ ] **Step 2: Run the full verification suite.** Run `pytest backend/tests -q --basetemp D:\tmp\pytest-facevault-http-full`, `dotnet test frontend.tests/FaceVault.Tests.csproj --no-restore`, and `dotnet build frontend/FaceVault.csproj -c Release -r win-x64 -p:Platform=x64 --no-restore`. Record exact pass/fail counts and warnings.
+- [x] **Step 2: Run the full verification suite.** Run `pytest backend/tests -q --basetemp D:\tmp\pytest-facevault-http-full`, `dotnet test frontend.tests/FaceVault.Tests.csproj --no-restore`, and `dotnet build frontend/FaceVault.csproj -c Release -r win-x64 -p:Platform=x64 --no-restore`. Record exact pass/fail counts and warnings.
 
-- [ ] **Step 3: Run final static transport checks.** Confirm `rg -n -i "grpc|protobuf|photomgmt|named.?pipe|run-grpc|50051|IGrpcService|GrpcService" backend frontend frontend.tests` produces no matches. Confirm the backend is only listening on `127.0.0.1`, tokenless `/health` is `401`, a wrong token is `401`, and the child exits after its parent PID disappears.
+- [x] **Step 3: Run final static transport checks.** Confirm `rg -n -i "grpc|protobuf|photomgmt|named.?pipe|run-grpc|50051|IGrpcService|GrpcService" backend frontend frontend.tests` produces no matches. Confirm the backend is only listening on `127.0.0.1`, tokenless `/health` is `401`, a wrong token is `401`, and the child exits after its parent PID disappears.
 
-- [ ] **Step 4: Review implementation and remaining library work.** Obtain a fresh scoped implementation review against the final migration diff, fix any findings under the subagent review protocol, and independently resume the interrupted Task 4 allocation-recovery re-review before claiming the earlier library plan complete.
+- [x] **Step 4: Review implementation and remaining library work.** Obtain a fresh scoped implementation review against the final migration diff, fix any findings under the subagent review protocol, and independently resume the interrupted Task 4 allocation-recovery re-review before claiming the earlier library plan complete.
 
-- [ ] **Step 5: Detect scope and commit acceptance evidence.** Run `detect_changes({scope:"compare", base_ref:"main"})` before the final commit; expected changed processes are local backend launch/HTTP routing, frontend backend calls, scan/refinement progress, and tests. Commit only plan/review evidence if it is not already included in the last implementation commit.
+- [x] **Step 5: Detect scope and commit acceptance evidence.** Run `detect_changes({scope:"compare", base_ref:"main"})` before the final commit; expected changed processes are local backend launch/HTTP routing, frontend backend calls, scan/refinement progress, and tests. Commit only plan/review evidence if it is not already included in the last implementation commit.
 
 ## Plan Self-Review
 
