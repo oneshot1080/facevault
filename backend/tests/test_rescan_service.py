@@ -5,7 +5,18 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from facevault.core.rescan_service import rebuild_subclusters, remove_existing_photo, remap_staging_references
-from facevault.db.models import Base, Embedding, Face, Person, Photo, StagingItem, Subcluster, SubclusterMember
+from facevault.db.models import (
+    Base,
+    Embedding,
+    Face,
+    Person,
+    Photo,
+    PhotoIdentityAssignment,
+    PhotoLocation,
+    StagingItem,
+    Subcluster,
+    SubclusterMember,
+)
 
 
 def session_factory():
@@ -43,7 +54,7 @@ def test_remove_existing_photo_deletes_only_target_graph():
     result = remove_existing_photo(session, "old.jpg", "old")
     session.commit()
     assert result.photo_id == old.photo_id
-    assert session.query(Photo).filter_by(file_path="old.jpg").count() == 0
+    assert session.query(Photo).filter_by(file_path="old.jpg").count() == 1
     assert session.query(Photo).filter_by(file_path="keep.jpg").count() == 1
     assert session.query(Face).filter_by(face_id=old_face_id).count() == 0
     assert session.query(Face).filter_by(face_id=keep_face_id).count() == 1
@@ -171,7 +182,7 @@ def test_remove_existing_photo_prefers_path_over_hash_fallback():
     result = remove_existing_photo(session, "target.jpg", "old-hash")
     session.commit()
     assert result.photo_id == path_match.photo_id
-    assert session.query(Photo).filter_by(file_path="target.jpg").count() == 0
+    assert session.query(Photo).filter_by(file_path="target.jpg").count() == 1
     assert session.query(Photo).filter_by(file_path="other.jpg").count() == 1
     session.close()
     engine.dispose()
@@ -237,3 +248,79 @@ def test_invalid_embedding_membership_keeps_cluster_active_and_count():
     assert json.loads(sub.exemplar_face_ids) == []
     session.close()
     engine.dispose()
+
+
+def test_remove_existing_photo_retains_photo_and_locations_and_converts_manual_membership():
+    engine, factory = session_factory()
+    session = factory()
+    person = Person(display_name="Nhung", status="active")
+    session.add(person)
+    session.flush()
+    sub = Subcluster(person_id=person.person_id, status="active", exemplar_face_ids="[]")
+    session.add(sub)
+    session.flush()
+    photo = Photo(file_path="photo.jpg", file_hash="hash-1")
+    session.add(photo)
+    session.flush()
+    location = PhotoLocation(
+        photo_id=photo.photo_id, path="photo.jpg", role="canonical",
+        person_id=person.person_id, content_hash="hash-1",
+    )
+    face = Face(photo_id=photo.photo_id)
+    session.add_all([location, face])
+    session.flush()
+    member = SubclusterMember(
+        subcluster_id=sub.subcluster_id, face_id=face.face_id, assignment_method="manual"
+    )
+    session.add(member)
+    session.commit()
+
+    result = remove_existing_photo(session, "photo.jpg", "hash-1")
+    session.commit()
+
+    assert result.photo_id == photo.photo_id
+    assert session.get(Photo, photo.photo_id) is not None
+    assert session.query(PhotoLocation).filter_by(photo_id=photo.photo_id).count() == 1
+    assert session.query(Face).filter_by(photo_id=photo.photo_id).count() == 0
+    assignment = session.query(PhotoIdentityAssignment).filter_by(
+        photo_id=photo.photo_id, person_id=person.person_id
+    ).one()
+    assert assignment.authority == "manual"
+    assert assignment.assignment_method == "user_confirmed"
+    session.close()
+    engine.dispose()
+
+
+def test_remove_existing_photo_preserves_existing_manual_assignment_and_removes_inferred():
+    engine, factory = session_factory()
+    session = factory()
+    p1 = Person(display_name="ManualPerson", status="active")
+    p2 = Person(display_name="InferredPerson", status="active")
+    session.add_all([p1, p2])
+    session.flush()
+    photo = Photo(file_path="mixed_assign.jpg", file_hash="hash-2")
+    session.add(photo)
+    session.flush()
+    manual_assign = PhotoIdentityAssignment(
+        photo_id=photo.photo_id, person_id=p1.person_id, evidence_type="face",
+        assignment_method="user_confirmed", authority="manual",
+    )
+    inferred_assign = PhotoIdentityAssignment(
+        photo_id=photo.photo_id, person_id=p2.person_id, evidence_type="face",
+        assignment_method="auto_cluster", authority="inferred",
+    )
+    session.add_all([manual_assign, inferred_assign])
+    session.commit()
+
+    remove_existing_photo(session, "mixed_assign.jpg", "hash-2")
+    session.commit()
+
+    assert session.query(PhotoIdentityAssignment).filter_by(
+        photo_id=photo.photo_id, person_id=p1.person_id
+    ).count() == 1
+    assert session.query(PhotoIdentityAssignment).filter_by(
+        photo_id=photo.photo_id, person_id=p2.person_id
+    ).count() == 0
+    session.close()
+    engine.dispose()
+

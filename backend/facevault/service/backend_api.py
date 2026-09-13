@@ -1483,6 +1483,46 @@ class BackendApi:
                 )
                 return
 
+            if force_reprocess:
+                from facevault.db.models import PhotoLocation
+                unique_files: list[Path] = []
+                seen_hashes: set[str] = set()
+                lookup_session = self._session_factory()
+                try:
+                    for file_path in files_to_ingest:
+                        if cancel_event.is_set():
+                            break
+                        try:
+                            fhash = sha256_file(file_path)
+                        except (OSError, IOError):
+                            unique_files.append(file_path)
+                            continue
+                        if fhash in seen_hashes:
+                            continue
+                        seen_hashes.add(fhash)
+                        canonical_loc = (
+                            lookup_session.query(PhotoLocation)
+                            .filter_by(content_hash=fhash, role="canonical")
+                            .first()
+                        )
+                        if canonical_loc and Path(canonical_loc.path).is_file():
+                            unique_files.append(Path(canonical_loc.path))
+                        else:
+                            unique_files.append(file_path)
+                finally:
+                    lookup_session.close()
+
+                if cancel_event.is_set():
+                    self._update_operation(
+                        op_id,
+                        running=False,
+                        finished=True,
+                        cancelled=True,
+                        statusMessage="Scan cancelled during discovery.",
+                    )
+                    return
+                files_to_ingest = unique_files
+
             total = len(files_to_ingest)
             if total == 0:
                 self._update_operation(

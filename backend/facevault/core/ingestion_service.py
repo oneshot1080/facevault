@@ -81,13 +81,20 @@ class IngestionService:
             if force_reprocess and (result is None or result.error):
                 self.uow.rollback()
                 return IngestResult(None, IngestDisposition.CORRUPT, "decoder_failed_preserved_existing")
-            photo = Photo(
-                file_path=file_path,
-                file_hash=file_hash,
-                import_batch_id=batch_id,
-                status="active" if result is not None and not result.error else "corrupt",
-            )
-            self.uow.session.add(photo)
+            if removal is not None:
+                photo = self.uow.session.get(Photo, removal.photo_id)
+                photo.file_path = file_path
+                photo.file_hash = file_hash
+                photo.import_batch_id = batch_id
+                photo.status = "active" if result is not None and not result.error else "corrupt"
+            else:
+                photo = Photo(
+                    file_path=file_path,
+                    file_hash=file_hash,
+                    import_batch_id=batch_id,
+                    status="active" if result is not None and not result.error else "corrupt",
+                )
+                self.uow.session.add(photo)
             self.uow.session.flush()
 
             if result is None or not result.has_face or result.embedding is None:
@@ -222,15 +229,24 @@ class IngestionService:
                 return IngestResult(photo, IngestDisposition.CORRUPT, "decoder_failed")
 
             h, w = image.shape[:2]
-            photo = Photo(
-                file_path=file_path,
-                file_hash=file_hash,
-                import_batch_id=batch_id,
-                status="active",
-                width=w,
-                height=h
-            )
-            self.uow.session.add(photo)
+            if removal is not None:
+                photo = self.uow.session.get(Photo, removal.photo_id)
+                photo.file_path = file_path
+                photo.file_hash = file_hash
+                photo.import_batch_id = batch_id
+                photo.status = "active"
+                photo.width = w
+                photo.height = h
+            else:
+                photo = Photo(
+                    file_path=file_path,
+                    file_hash=file_hash,
+                    import_batch_id=batch_id,
+                    status="active",
+                    width=w,
+                    height=h,
+                )
+                self.uow.session.add(photo)
             self.uow.session.flush()
 
             # Run Face detection

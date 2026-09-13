@@ -129,6 +129,7 @@ class PhotoIdentityAssignment(Base):
     body_id = Column(Integer, ForeignKey('bodies.body_id'), nullable=True)
     face_id = Column(Integer, ForeignKey('faces.face_id'), nullable=True)
     assignment_method = Column(Text, nullable=False)
+    authority = Column(Text, nullable=True, default="manual")
 
 class EventLog(Base):
     __tablename__ = 'event_log'

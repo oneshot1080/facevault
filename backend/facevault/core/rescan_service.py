@@ -10,7 +10,17 @@ from sqlalchemy.orm import Session
 
 from facevault.core.exemplars import cosine_distance
 from facevault.core.threshold import compute_accept_threshold
-from facevault.db.models import Body, Embedding, Face, Person, Photo, StagingItem, Subcluster, SubclusterMember
+from facevault.db.models import (
+    Body,
+    Embedding,
+    Face,
+    Person,
+    Photo,
+    PhotoIdentityAssignment,
+    StagingItem,
+    Subcluster,
+    SubclusterMember,
+)
 
 
 @dataclass(frozen=True)
@@ -47,8 +57,8 @@ def _payload_references(payload: str, face_ids: set[int], subcluster_ids: set[in
 
 
 def remove_existing_photo(session: Session, file_path: str, file_hash: str) -> RescanRemovalResult | None:
-    """Remove the matching photo and all recognition graph rows in the session transaction."""
-    # Prefer an exact path match.  Only fall back to hash when no path row
+    """Remove recognition graph rows and inferred assignments for rescan, preserving photo identity and manual authority."""
+    # Prefer an exact path match. Only fall back to hash when no path row
     # exists, preventing a stale hash from deleting an unrelated path.
     photo = session.query(Photo).filter_by(file_path=file_path).first()
     if photo is None:
@@ -56,6 +66,44 @@ def remove_existing_photo(session: Session, file_path: str, file_hash: str) -> R
     if photo is None:
         return None
     photo_id, original_path, original_hash = photo.photo_id, photo.file_path, photo.file_hash
+
+    manual_members = (
+        session.query(Subcluster.person_id)
+        .join(SubclusterMember, SubclusterMember.subcluster_id == Subcluster.subcluster_id)
+        .join(Face, Face.face_id == SubclusterMember.face_id)
+        .filter(
+            Face.photo_id == photo_id,
+            SubclusterMember.assignment_method == "manual",
+            Subcluster.person_id.is_not(None),
+        )
+        .distinct()
+        .all()
+    )
+    for (person_id,) in manual_members:
+        existing_assignment = (
+            session.query(PhotoIdentityAssignment)
+            .filter_by(photo_id=photo_id, person_id=person_id)
+            .first()
+        )
+        if existing_assignment is None:
+            session.add(
+                PhotoIdentityAssignment(
+                    photo_id=photo_id,
+                    person_id=person_id,
+                    evidence_type="face",
+                    face_id=None,
+                    assignment_method="user_confirmed",
+                    authority="manual",
+                )
+            )
+        else:
+            existing_assignment.authority = "manual"
+
+    session.query(PhotoIdentityAssignment).filter(
+        PhotoIdentityAssignment.photo_id == photo_id,
+        (PhotoIdentityAssignment.authority != "manual") | PhotoIdentityAssignment.authority.is_(None),
+    ).delete(synchronize_session=False)
+
     faces = session.query(Face).filter(Face.photo_id == photo_id).all()
     face_ids = {face.face_id for face in faces}
     memberships = session.query(SubclusterMember).filter(SubclusterMember.face_id.in_(face_ids)).all() if face_ids else []
@@ -70,7 +118,7 @@ def remove_existing_photo(session: Session, file_path: str, file_hash: str) -> R
         )
         if typed_reference or _payload_references(item.payload_json, face_ids, subcluster_ids):
             staging_item_ids.add(item.staging_id)
-            # A force rescan must not erase a pending user decision.  The
+            # A force rescan must not erase a pending user decision. The
             # replacement scan may later remap it; until then keep the case
             # open and make the changed evidence explicit.
             try:
@@ -87,7 +135,6 @@ def remove_existing_photo(session: Session, file_path: str, file_hash: str) -> R
     session.query(Body).filter(Body.photo_id == photo_id).delete(synchronize_session=False)
     embedding_ids = {face.embedding_id for face in faces if face.embedding_id is not None}
     session.query(Face).filter(Face.photo_id == photo_id).delete(synchronize_session=False)
-    session.delete(photo)
     session.flush()
     for embedding_id in embedding_ids:
         if session.query(Face).filter(Face.embedding_id == embedding_id).first() is None:

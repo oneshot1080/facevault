@@ -13,7 +13,7 @@ import pytest
 from facevault.config import Config
 from facevault.core.library_paths import is_forbidden_path, managed_scan_exclusions
 from facevault.db.database import get_session, init_db
-from facevault.db.models import Person
+from facevault.db.models import Person, Photo, PhotoIdentityAssignment, PhotoLocation
 from facevault.service.backend_api import (
     BackendApi,
     _iter_scan_files,
@@ -520,3 +520,82 @@ def test_scan_excludes_managed_directories_end_to_end(operation_server, tmp_path
     assert final["finished"] is True
     assert final["total"] == 1
     assert final["ingested"] == 1
+
+
+def test_force_rescan_same_hash_copies_run_once(operation_server, tmp_path, monkeypatch):
+    scan_dir = tmp_path / "photos"
+    scan_dir.mkdir(parents=True, exist_ok=True)
+    img = np.zeros((100, 100, 3), dtype=np.uint8)
+    first = scan_dir / "first.jpg"
+    second = scan_dir / "second.jpg"
+    cv2.imwrite(str(first), img)
+    cv2.imwrite(str(second), img)
+
+    from facevault.core.ingestion_service import IngestionService
+    ingested_hashes = []
+    original_ingest = IngestionService.ingest_file
+
+    def spy_ingest(self, file_path, batch_id=None, force_reprocess=False):
+        from facevault.core.file_hash import sha256_file
+        ingested_hashes.append(sha256_file(file_path))
+        return original_ingest(self, file_path, batch_id=batch_id, force_reprocess=force_reprocess)
+
+    monkeypatch.setattr(IngestionService, "ingest_file", spy_ingest)
+
+    status, payload = request(
+        operation_server,
+        "POST",
+        "/operations/scan",
+        {"paths": [str(scan_dir)], "forceReprocess": True},
+    )
+    assert status == 202
+    final = poll_operation(operation_server, payload["id"])
+    assert final["finished"] is True
+    assert final["errors"] == 0
+    assert len(ingested_hashes) == 1
+    assert final["total"] == 1
+
+
+def test_force_rescan_preserves_manual_assignment_and_reorganizes(operation_server, tmp_path):
+    output_dir = tmp_path / "output"
+    photo_file = output_dir / "Unknown" / "manual.jpg"
+    photo_file.parent.mkdir(parents=True, exist_ok=True)
+    cv2.imwrite(str(photo_file), np.zeros((100, 100, 3), dtype=np.uint8))
+    from facevault.core.file_hash import sha256_file
+    fhash = sha256_file(photo_file)
+
+    session = get_session()
+    try:
+        person = Person(display_name="Nhung", status="active")
+        session.add(person)
+        session.flush()
+        photo = Photo(file_path=str(photo_file), file_hash=fhash, status="active")
+        session.add(photo)
+        session.flush()
+        assignment = PhotoIdentityAssignment(
+            photo_id=photo.photo_id, person_id=person.person_id, evidence_type="manual",
+            assignment_method="user_confirmed", authority="manual",
+        )
+        location = PhotoLocation(
+            photo_id=photo.photo_id, path=str(photo_file), role="canonical",
+            content_hash=fhash,
+        )
+        session.add_all([assignment, location])
+        session.commit()
+    finally:
+        session.close()
+
+    status, payload = request(
+        operation_server,
+        "POST",
+        "/operations/scan",
+        {"paths": [str(photo_file)], "forceReprocess": True},
+    )
+    assert status == 202
+    final = poll_operation(operation_server, payload["id"])
+    assert final["finished"] is True
+    assert final["errors"] == 0
+
+    dest = output_dir / "Nhung" / "manual.jpg"
+    assert dest.is_file()
+

@@ -34,10 +34,12 @@ def apply_migrations(engine: Engine) -> None:
 
     with engine.begin() as conn:
         def add_missing_columns(table: str, columns: dict[str, str]) -> None:
+            if table not in inspect(conn).get_table_names():
+                return
             existing = {
                 column["name"]
                 for column in inspect(conn).get_columns(table)
-            } if table in inspect(conn).get_table_names() else set()
+            }
             for name, definition in columns.items():
                 if name not in existing:
                     conn.execute(text(
@@ -56,6 +58,13 @@ def apply_migrations(engine: Engine) -> None:
         add_missing_columns("embeddings", {
             "model_version_id": "INTEGER",
         })
+        add_missing_columns("photo_identity_assignments", {
+            "authority": "TEXT",
+        })
+        if "photo_identity_assignments" in inspect(conn).get_table_names():
+            conn.execute(text(
+                "UPDATE photo_identity_assignments SET authority = 'manual' WHERE authority IS NULL"
+            ))
 
         applied = {
             row[0]
@@ -118,7 +127,13 @@ def apply_migrations(engine: Engine) -> None:
                 "CREATE TABLE IF NOT EXISTS photo_identity_assignments ("
                 "assignment_id INTEGER PRIMARY KEY, photo_id INTEGER NOT NULL, "
                 "person_id INTEGER NOT NULL, evidence_type TEXT NOT NULL, body_id INTEGER, "
-                "face_id INTEGER, assignment_method TEXT NOT NULL)"
+                "face_id INTEGER, assignment_method TEXT NOT NULL, authority TEXT)"
+            ))
+            add_missing_columns("photo_identity_assignments", {
+                "authority": "TEXT",
+            })
+            conn.execute(text(
+                "UPDATE photo_identity_assignments SET authority = 'manual' WHERE authority IS NULL"
             ))
             conn.execute(text(
                 "CREATE INDEX IF NOT EXISTS ix_staging_unresolved_review "
