@@ -1415,6 +1415,10 @@ class BackendApi:
                 "ingested": 0,
                 "skipped": 0,
                 "moved": 0,
+                "copied": 0,
+                "unknown": 0,
+                "no_face": 0,
+                "noFace": 0,
                 "errors": 0,
                 "currentFile": "",
                 "statusMessage": "Discovering files...",
@@ -1443,7 +1447,7 @@ class BackendApi:
         from facevault.core.uow import UnitOfWork
         from facevault.core.ingestion_service import IngestionService, IngestDisposition
 
-        processed = ingested = skipped = moved = errors = 0
+        processed = ingested = skipped = moved = copied = unknown = no_face = errors = 0
         total = 0
         try:
             session = self._session_factory()
@@ -1568,6 +1572,10 @@ class BackendApi:
                         ingested=ingested,
                         skipped=skipped,
                         moved=moved,
+                        copied=copied,
+                        unknown=unknown,
+                        no_face=no_face,
+                        noFace=no_face,
                         errors=errors,
                         statusMessage="Scan cancelled.",
                     )
@@ -1612,7 +1620,12 @@ class BackendApi:
                                         errors += 1
                                         logger.error("Failed to commit organization")
                                     else:
-                                        moved += 1 + len(allocation.copied_destinations)
+                                        moved += 1
+                                        copied += len(allocation.copied_destinations)
+                                        if allocation.primary_destination and allocation.primary_destination.parent.name == "Unknown":
+                                            unknown += 1
+                                        elif allocation.primary_destination and allocation.primary_destination.parent.name == "No_Face":
+                                            no_face += 1
                             except Exception as exc:
                                 move_session.rollback()
                                 errors += 1
@@ -1631,6 +1644,10 @@ class BackendApi:
                         ingested=ingested,
                         skipped=skipped,
                         moved=moved,
+                        copied=copied,
+                        unknown=unknown,
+                        no_face=no_face,
+                        noFace=no_face,
                         errors=errors,
                         currentFile=file_path.name,
                         statusMessage=f"Ingesting file {processed}/{total}",
@@ -1645,11 +1662,15 @@ class BackendApi:
                 ingested=ingested,
                 skipped=skipped,
                 moved=moved,
+                copied=copied,
+                unknown=unknown,
+                no_face=no_face,
+                noFace=no_face,
                 errors=errors,
                 currentFile="",
                 statusMessage=(
-                    f"Scan completed: {ingested} ingested, {moved} moved, "
-                    f"{skipped} skipped, {errors} errors."
+                    f"Scan completed: {ingested} ingested, {moved} moved, {copied} copied, "
+                    f"{unknown} unknown, {no_face} no face, {skipped} skipped, {errors} errors."
                 ),
             )
         except Exception as exc:
@@ -1658,6 +1679,10 @@ class BackendApi:
                 op_id,
                 running=False,
                 finished=True,
+                copied=copied,
+                unknown=unknown,
+                no_face=no_face,
+                noFace=no_face,
                 errors=errors + 1 if errors == 0 else errors,
                 statusMessage="Scan failed due to an error.",
             )

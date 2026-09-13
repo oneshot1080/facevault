@@ -37,9 +37,24 @@ public sealed class ScanProgressPresenterTests
     {
         var update = new OperationDto(
             "op1", "scan", true, false, false,
-            20, 12, 8, 3, 7, 2, "test.jpg", "Scanning");
+            20, 12, 8, 3, 7, 2, "test.jpg", "Scanning",
+            Copied: 4, Unknown: 2, NoFace: 1);
 
-        Assert.Equal("Processed: 12 | Ingested: 8 | Moved: 7 | Skipped: 3 | Errors: 2",
+        Assert.Equal("Processed: 12 | Ingested: 8 | Moved: 7 | Copied: 4 | Unknown: 2 | No face: 1 | Skipped: 3 | Errors: 2",
             ScanProgressPresenter.FormatSummary(update));
+    }
+
+    [Fact]
+    public void FormatSummary_shows_move_copy_unknown_and_no_face()
+    {
+        var update = new OperationDto(
+            "op1", "scan", true, false, false,
+            10, 4, 0, 0, 1, 0, "", "",
+            Copied: 2, Unknown: 3, NoFace: 4);
+        var text = ScanProgressPresenter.FormatSummary(update);
+        Assert.Contains("Moved: 1", text);
+        Assert.Contains("Copied: 2", text);
+        Assert.Contains("Unknown: 3", text);
+        Assert.Contains("No face: 4", text);
     }
 }

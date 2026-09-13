@@ -35,6 +35,10 @@ REQUIRED_OPERATION_FIELDS = {
     "ingested",
     "skipped",
     "moved",
+    "copied",
+    "unknown",
+    "no_face",
+    "noFace",
     "errors",
     "currentFile",
     "statusMessage",
@@ -751,3 +755,24 @@ def test_case_only_rename_on_windows(operation_server, tmp_path):
         session.close()
 
 
+def test_scan_progress_tracks_distinct_placement_counters(operation_server, tmp_path):
+    scan_dir = tmp_path / "photos"
+    scan_dir.mkdir(parents=True, exist_ok=True)
+    img = np.zeros((100, 100, 3), dtype=np.uint8)
+    cv2.imwrite(str(scan_dir / "scenery.jpg"), img)
+
+    status, payload = request(
+        operation_server,
+        "POST",
+        "/operations/scan",
+        {"paths": [str(scan_dir)]},
+    )
+    assert status == 202
+    final = poll_operation(operation_server, payload["id"])
+    assert final["finished"] is True
+    assert final["errors"] == 0
+    assert final["moved"] == 1
+    assert final["no_face"] == 1
+    assert final["noFace"] == 1
+    assert final["copied"] == 0
+    assert final["unknown"] == 0

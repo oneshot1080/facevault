@@ -548,6 +548,7 @@ namespace FaceVault.Views
                     StatusText.Text = $"Successfully renamed to {newName}";
                     StatusText.Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(255, 16, 185, 129));
                     await LoadConsoleLogsAsync();
+                    await LoadPersonsAsync();
                 }
                 else
                 {

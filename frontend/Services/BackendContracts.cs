@@ -118,7 +118,10 @@ public sealed record OperationDto(
     int Moved,
     int Errors,
     string CurrentFile,
-    string StatusMessage);
+    string StatusMessage,
+    int Copied = 0,
+    int Unknown = 0,
+    [property: JsonPropertyName("no_face")] int NoFace = 0);
 
 public sealed record ScanStartRequest(IReadOnlyList<string> Paths, bool forceReprocess = false);
 

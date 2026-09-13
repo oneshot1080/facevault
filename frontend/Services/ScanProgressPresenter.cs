@@ -15,7 +15,7 @@ public sealed class ScanProgressPresenter
     public static string FormatSummary(OperationDto update)
     {
         ArgumentNullException.ThrowIfNull(update);
-        return $"Processed: {update.Processed} | Ingested: {update.Ingested} | Moved: {update.Moved} | Skipped: {update.Skipped} | Errors: {update.Errors}";
+        return $"Processed: {update.Processed} | Ingested: {update.Ingested} | Moved: {update.Moved} | Copied: {update.Copied} | Unknown: {update.Unknown} | No face: {update.NoFace} | Skipped: {update.Skipped} | Errors: {update.Errors}";
     }
 
     public void AppendLog(string line)
