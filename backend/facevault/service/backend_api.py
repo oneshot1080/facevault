@@ -339,10 +339,6 @@ class BackendApi:
                 "output_dir",
                 "threshold_preset",
                 "gpu_backend",
-                "max_history",
-                "k_factor",
-                "review_margin",
-                "gpu_execution",
                 "scan_depth",
             ]:
                 value = cfg.get(key)

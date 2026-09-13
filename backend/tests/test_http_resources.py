@@ -133,6 +133,21 @@ def test_config_patch_returns_settings_and_rejects_invalid_fields(resource_serve
     assert payload == {"code": "validation_error", "message": "Unsupported setting: review_margin"}
 
 
+def test_config_get_hides_removed_legacy_settings(resource_server):
+    session = get_session()
+    session.add_all([
+        AppConfig(key=key, value="legacy")
+        for key in ("max_history", "k_factor", "review_margin", "gpu_execution")
+    ])
+    session.commit()
+    session.close()
+
+    status, payload = request(resource_server, "GET", "/config")
+
+    assert status == 200
+    assert not ({"max_history", "k_factor", "review_margin", "gpu_execution"} & payload["settings"].keys())
+
+
 def test_folder_patch_validates_paths_and_round_trips_camel_case(resource_server, tmp_path):
     watched = tmp_path / "watched"
     excluded = tmp_path / "excluded"

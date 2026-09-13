@@ -26,6 +26,16 @@ public sealed class TransportAbsenceContractTests
     }
 
     [Fact]
+    public void FaceVaultCsproj_DoesNotReferenceAMissingPublishProfile()
+    {
+        var root = GetProjectRoot();
+        var csprojPath = Path.Combine(root, "frontend", "FaceVault.csproj");
+        var content = File.ReadAllText(csprojPath);
+
+        content.Should().NotContain("<PublishProfile>");
+    }
+
+    [Fact]
     public void FaceVaultTestsCsproj_ContainsNoGrpcOrProtobufReferences()
     {
         var root = GetProjectRoot();

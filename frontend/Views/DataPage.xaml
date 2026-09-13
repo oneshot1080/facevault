@@ -45,7 +45,7 @@
 
         </Grid>
 
-        <!-- Person-Level Custom Threshold Grid -->
+        <!-- Person-Level Threshold Metrics -->
         <Border Grid.Row="2" Background="{ThemeResource PanelBackgroundBrush}" BorderBrush="{ThemeResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="16">
             <Grid RowSpacing="12">
                 <Grid.RowDefinitions>
@@ -53,7 +53,7 @@
                     <RowDefinition Height="*"/>
                 </Grid.RowDefinitions>
 
-                <TextBlock Grid.Row="0" Text="Identity Threshold Tuner" Style="{ThemeResource SubtitleTextBlockStyle}" Foreground="{ThemeResource AccentLightPurpleBrush}" FontWeight="SemiBold"/>
+                <TextBlock Grid.Row="0" Text="Identity Threshold Metrics" Style="{ThemeResource SubtitleTextBlockStyle}" Foreground="{ThemeResource AccentLightPurpleBrush}" FontWeight="SemiBold"/>
 
                 <ListView Grid.Row="1" x:Name="PersonsThresholdListView" Background="Transparent" SelectionMode="None">
                     <ListView.HeaderTemplate>
@@ -64,13 +64,11 @@
                                     <ColumnDefinition Width="200"/>
                                     <ColumnDefinition Width="120"/>
                                     <ColumnDefinition Width="150"/>
-                                    <ColumnDefinition Width="*"/>
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Grid.Column="0" Text="ID" FontWeight="Bold" Foreground="{ThemeResource AccentLightPurpleBrush}"/>
                                 <TextBlock Grid.Column="1" Text="Name" FontWeight="Bold" Foreground="{ThemeResource AccentLightPurpleBrush}"/>
                                 <TextBlock Grid.Column="2" Text="Avg Sim" FontWeight="Bold" Foreground="{ThemeResource AccentLightPurpleBrush}"/>
                                 <TextBlock Grid.Column="3" Text="Dynamic Thresh" FontWeight="Bold" Foreground="{ThemeResource AccentLightPurpleBrush}"/>
-                                <TextBlock Grid.Column="4" Text="Custom Threshold Override" FontWeight="Bold" Foreground="{ThemeResource AccentLightPurpleBrush}"/>
                             </Grid>
                         </DataTemplate>
                     </ListView.HeaderTemplate>
@@ -82,16 +80,11 @@
                                     <ColumnDefinition Width="200"/>
                                     <ColumnDefinition Width="120"/>
                                     <ColumnDefinition Width="150"/>
-                                    <ColumnDefinition Width="100"/>
-                                    <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Grid.Column="0" Text="{Binding Id}" VerticalAlignment="Center" Foreground="{ThemeResource TextPrimaryBrush}"/>
                                 <TextBlock Grid.Column="1" Text="{Binding Name}" VerticalAlignment="Center" Foreground="{ThemeResource TextPrimaryBrush}" FontWeight="SemiBold"/>
                                 <TextBlock Grid.Column="2" Text="{Binding AverageSimilarityText}" VerticalAlignment="Center" Foreground="{ThemeResource TextSecondaryBrush}"/>
                                 <TextBlock Grid.Column="3" Text="{Binding DynamicThresholdText}" VerticalAlignment="Center" Foreground="{ThemeResource AccentLightPurpleBrush}" FontWeight="SemiBold"/>
-                                
-                                <TextBox Grid.Column="4" x:Name="CustomThresholdBox" Text="{Binding CustomThresholdText, Mode=TwoWay}" PlaceholderText="-1.0 (Auto)" Width="80" Background="#1A1A2E" Foreground="White" BorderBrush="{ThemeResource BorderBrush}" VerticalAlignment="Center"/>
-                                <Button Grid.Column="5" Content="Set" Click="SetThresholdButton_Click" DataContext="{Binding}" Background="{ThemeResource AccentPurpleBrush}" Foreground="White" BorderBrush="Transparent" Margin="8,0,0,0" VerticalAlignment="Center"/>
                             </Grid>
                         </DataTemplate>
                     </ListView.ItemTemplate>
