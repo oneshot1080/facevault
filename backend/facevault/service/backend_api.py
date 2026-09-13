@@ -106,23 +106,15 @@ def _iter_scan_files(
 
 
 def _validate_person_name(name: str, session, exclude_id: int | None = None) -> str | None:
-    value = (name or "").strip()
-    if not value:
-        return "Person name cannot be empty"
-    if len(value) > 200:
-        return "Person name is too long"
-    sanitized = re.sub(r'[<>:"/\\|?*]', "_", value).strip(" .")
-    if not sanitized:
-        return "Person name must contain a valid character"
     query = session.query(Person).filter(Person.status != "merged")
     if exclude_id is not None:
         query = query.filter(Person.person_id != exclude_id)
-    for existing in query.all():
-        existing_sanitized = re.sub(
-            r'[<>:"/\\|?*]', "_", (existing.display_name or "")
-        ).strip(" .")
-        if existing_sanitized.casefold() == sanitized.casefold():
-            return "Person name conflicts with an existing person"
+    existing_names = [p.display_name for p in query.all() if p.display_name]
+    try:
+        from facevault.core.library_paths import validate_person_directory_name
+        validate_person_directory_name(name, existing_names=existing_names)
+    except ValueError as exc:
+        return str(exc)
     return None
 
 
@@ -721,26 +713,45 @@ class BackendApi:
                     before_state={"custom_threshold": before_value},
                     after_state={"custom_threshold": person.custom_threshold},
                 )
-            if name is not None:
-                from facevault.db.models import EventLog
-
-                before = {"display_name": person.display_name}
-                person.display_name = name
-                session.add(EventLog(
-                    event_type="user_correction",
-                    actor="user",
-                    target_type="person",
-                    target_id=person.person_id,
-                    before_state=json.dumps(before),
-                    after_state=json.dumps({"display_name": name}),
-                    trigger_reason=json.dumps({"action": "rename"}),
-                ))
+            if name is not None and name != person.display_name:
+                from facevault.config import Config
+                from facevault.core.library_paths import rename_person_directory, validate_person_directory_name
+                try:
+                    output_dir = Config(session).output_dir
+                except Exception:
+                    output_dir = None
+                if output_dir:
+                    rename_person_directory(session, person, name, Path(output_dir))
+                else:
+                    existing_names = [
+                        p.display_name for p in session.query(Person).filter(
+                            Person.person_id != person.person_id,
+                            Person.status != "merged"
+                        ).all() if p.display_name
+                    ]
+                    valid_name = validate_person_directory_name(name, existing_names=existing_names)
+                    before = {"display_name": person.display_name}
+                    person.display_name = valid_name
+                    from facevault.core.event_log_repo import EventLogRepository
+                    EventLogRepository(session).add_log(
+                        "person_directory_renamed",
+                        "user",
+                        "person",
+                        person.person_id,
+                        {"reason": "rename_person_directory", "old": None, "new": valid_name},
+                        before_state=before,
+                        after_state={"display_name": valid_name},
+                    )
             session.commit()
             return {"success": True, "message": "Updated person successfully"}
         except (ValidationError, NotFoundError):
             session.rollback()
             raise
+        except ValueError as exc:
+            session.rollback()
+            raise ValidationError(str(exc)) from exc
         except Exception as exc:
+            logger.exception("update_person error: %s", exc)
             session.rollback()
             raise InternalApiError("Internal server error") from exc
         finally:

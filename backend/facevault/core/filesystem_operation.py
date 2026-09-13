@@ -26,6 +26,8 @@ class FilesystemOperation:
     desired_destinations: list[Path] = field(default_factory=list)
     content_hash: str | None = None
     completed: bool = False
+    operation_type: str = "allocation"
+    intermediate_path: Path | None = None
 
 
 class FilesystemOperationJournal:
@@ -51,7 +53,8 @@ class FilesystemOperationJournal:
 
     def record(self, source: Path | None, primary_destination: Path | None,
                copied_destinations=(), *, obsolete_locations=(), desired_destinations=(),
-               content_hash: str | None = None) -> FilesystemOperation:
+               content_hash: str | None = None, operation_type: str = "allocation",
+               intermediate_path: Path | None = None) -> FilesystemOperation:
         operation = FilesystemOperation(
             source=Path(source) if source is not None else None,
             primary_destination=Path(primary_destination) if primary_destination is not None else None,
@@ -59,6 +62,8 @@ class FilesystemOperationJournal:
             obsolete_locations=[Path(path) for path in obsolete_locations],
             desired_destinations=[Path(path) for path in desired_destinations],
             content_hash=content_hash,
+            operation_type=operation_type,
+            intermediate_path=Path(intermediate_path) if intermediate_path is not None else None,
         )
         self.operations.append(operation)
         self._persist()
@@ -127,11 +132,34 @@ class FilesystemOperationJournal:
         except OSError:
             return False
 
+
     def rollback(self, *, persist: bool = True) -> None:
         unresolved = []
         for operation in reversed(self.operations):
             if self._has_forbidden_path(operation):
                 unresolved.append(operation)
+                continue
+            if getattr(operation, "operation_type", "allocation") == "directory_rename":
+                old_dir = operation.source
+                new_dir = operation.primary_destination
+                inter = getattr(operation, "intermediate_path", None)
+                failed_rename = False
+                try:
+                    if inter is not None and inter.exists():
+                        if old_dir is not None and old_dir.exists():
+                            failed_rename = True
+                        elif old_dir is not None:
+                            inter.rename(old_dir)
+                    elif new_dir is not None and new_dir.exists():
+                        if inter is not None:
+                            new_dir.rename(inter)
+                            inter.rename(old_dir)
+                        elif old_dir is not None and not old_dir.exists():
+                            new_dir.rename(old_dir)
+                except OSError:
+                    failed_rename = True
+                if failed_rename:
+                    unresolved.append(operation)
                 continue
             failed_copy = False
             for copied in reversed(operation.copied_destinations):
@@ -167,8 +195,9 @@ class FilesystemOperationJournal:
     def _has_forbidden_path(self, operation: FilesystemOperation) -> bool:
         if self.journal_path is None:
             return False
+        extra = [operation.intermediate_path] if getattr(operation, "intermediate_path", None) else []
         return any(is_forbidden_path(path, self.journal_path.parent) for path in (
-            *(path for path in (operation.source, operation.primary_destination) if path is not None),
+            *(path for path in (operation.source, operation.primary_destination, *extra) if path is not None),
             *operation.copied_destinations,
             *operation.obsolete_locations,
             *operation.desired_destinations,
@@ -195,6 +224,9 @@ class FilesystemOperationJournal:
                     obsolete_locations=[Path(value) for value in entry.get("obsolete_locations", [])],
                     desired_destinations=[Path(value) for value in entry.get("desired_destinations", [])],
                     content_hash=entry.get("content_hash"),
+                    completed=bool(entry.get("completed", False)),
+                    operation_type=entry.get("operation_type", "allocation"),
+                    intermediate_path=Path(entry["intermediate_path"]) if entry.get("intermediate_path") else None,
                 )
                 (committed if operation.operation_id in committed_ids else pending).append(operation)
             all_operations = committed + pending
@@ -222,6 +254,8 @@ class FilesystemOperationJournal:
                 "desired_destinations": [str(path) for path in operation.desired_destinations],
                 "content_hash": operation.content_hash,
                 "completed": operation.completed,
+                "operation_type": getattr(operation, "operation_type", "allocation"),
+                "intermediate_path": str(operation.intermediate_path) if getattr(operation, "intermediate_path", None) else None,
             }
             for operation in self.operations
         ])

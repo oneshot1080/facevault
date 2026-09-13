@@ -599,3 +599,155 @@ def test_force_rescan_preserves_manual_assignment_and_reorganizes(operation_serv
     dest = output_dir / "Nhung" / "manual.jpg"
     assert dest.is_file()
 
+
+def test_rename_person_moves_folder_and_updates_all_locations(operation_server, tmp_path):
+    output_dir = tmp_path / "output"
+    person_dir = output_dir / "Nhung"
+    person_dir.mkdir(parents=True, exist_ok=True)
+    photo_file = person_dir / "photo.jpg"
+    cv2.imwrite(str(photo_file), np.zeros((100, 100, 3), dtype=np.uint8))
+    from facevault.core.file_hash import sha256_file
+    fhash = sha256_file(photo_file)
+
+    session = get_session()
+    try:
+        person = Person(display_name="Nhung", status="active")
+        session.add(person)
+        session.flush()
+        person_id = person.person_id
+        photo = Photo(file_path=str(photo_file), file_hash=fhash, status="active")
+        session.add(photo)
+        session.flush()
+        location = PhotoLocation(
+            photo_id=photo.photo_id, person_id=person.person_id, path=str(photo_file),
+            role="canonical", content_hash=fhash,
+        )
+        session.add(location)
+        session.commit()
+    finally:
+        session.close()
+
+    status, payload = request(
+        operation_server,
+        "PATCH",
+        f"/persons/{person_id}",
+        {"name": "Cẩm Nhung"},
+    )
+    assert status == 200
+    assert payload["success"] is True
+
+    assert not (output_dir / "Nhung").exists()
+    assert (output_dir / "Cẩm Nhung").is_dir()
+    assert (output_dir / "Cẩm Nhung" / "photo.jpg").is_file()
+
+    session = get_session()
+    try:
+        updated_person = session.get(Person, person_id)
+        assert updated_person.display_name == "Cẩm Nhung"
+        locs = session.query(PhotoLocation).filter_by(person_id=person_id).all()
+        assert len(locs) == 1
+        assert "Cẩm Nhung" in locs[0].path
+        assert not (output_dir / "Nhung" / "photo.jpg").exists()
+        photo_row = session.get(Photo, photo.photo_id)
+        assert "Cẩm Nhung" in photo_row.file_path
+    finally:
+        session.close()
+
+
+def test_rename_collision_rejects_without_partial_change(operation_server, tmp_path):
+    output_dir = tmp_path / "output"
+    nhung_dir = output_dir / "Nhung"
+    nhung_dir.mkdir(parents=True, exist_ok=True)
+    ha_dir = output_dir / "Ha"
+    ha_dir.mkdir(parents=True, exist_ok=True)
+
+    session = get_session()
+    try:
+        nhung = Person(display_name="Nhung", status="active")
+        session.add(nhung)
+        session.commit()
+        nhung_id = nhung.person_id
+    finally:
+        session.close()
+
+    status, payload = request(
+        operation_server,
+        "PATCH",
+        f"/persons/{nhung_id}",
+        {"name": "HA"},
+    )
+    assert status == 400
+    assert nhung_dir.is_dir()
+
+    session = get_session()
+    try:
+        assert session.get(Person, nhung_id).display_name == "Nhung"
+    finally:
+        session.close()
+
+
+def test_rename_reserved_or_invalid_names_rejected(operation_server, tmp_path):
+    session = get_session()
+    try:
+        person = Person(display_name="ValidPerson", status="active")
+        session.add(person)
+        session.commit()
+        pid = person.person_id
+    finally:
+        session.close()
+
+    for bad_name in ["CON", "AUX", "Unknown", "No_Face", "DoNot_Scan", "Bad*Name", "Bad/Name", ""]:
+        status, _ = request(
+            operation_server,
+            "PATCH",
+            f"/persons/{pid}",
+            {"name": bad_name},
+        )
+        assert status == 400
+
+
+def test_case_only_rename_on_windows(operation_server, tmp_path):
+    output_dir = tmp_path / "output"
+    person_dir = output_dir / "nhung"
+    person_dir.mkdir(parents=True, exist_ok=True)
+    photo_file = person_dir / "photo.jpg"
+    cv2.imwrite(str(photo_file), np.zeros((100, 100, 3), dtype=np.uint8))
+    from facevault.core.file_hash import sha256_file
+    fhash = sha256_file(photo_file)
+
+    session = get_session()
+    try:
+        person = Person(display_name="nhung", status="active")
+        session.add(person)
+        session.flush()
+        pid = person.person_id
+        photo = Photo(file_path=str(photo_file), file_hash=fhash, status="active")
+        session.add(photo)
+        session.flush()
+        loc = PhotoLocation(
+            photo_id=photo.photo_id, person_id=person.person_id, path=str(photo_file),
+            role="canonical", content_hash=fhash,
+        )
+        session.add(loc)
+        session.commit()
+    finally:
+        session.close()
+
+    status, payload = request(
+        operation_server,
+        "PATCH",
+        f"/persons/{pid}",
+        {"name": "Nhung"},
+    )
+    assert status == 200
+    assert payload["success"] is True
+
+    session = get_session()
+    try:
+        assert session.get(Person, pid).display_name == "Nhung"
+        loc = session.query(PhotoLocation).filter_by(person_id=pid).first()
+        assert "Nhung" in loc.path
+    finally:
+        session.close()
+
+

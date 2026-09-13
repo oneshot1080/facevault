@@ -799,3 +799,62 @@ def test_location_role_change_emits_truthful_removed_and_created_payloads(tmp_pa
     } >= {(bob_path, "canonical", bob.person_id, photo.file_hash, second.operation_id)}
     session.close()
     engine.dispose()
+
+
+def test_rename_person_directory_rollback_on_commit_failure(tmp_path):
+    from unittest.mock import patch
+    from facevault.core.library_paths import rename_person_directory
+
+    factory, engine = _session_factory()
+    session = factory()
+    nhung = Person(display_name="Nhung", status="active")
+    session.add(nhung)
+    session.commit()
+
+    nhung_dir = tmp_path / "Nhung"
+    nhung_dir.mkdir(parents=True, exist_ok=True)
+    (nhung_dir / "sample.jpg").write_bytes(b"test")
+
+    with patch.object(session, "commit", side_effect=RuntimeError("simulated commit failure")):
+        import pytest
+        with pytest.raises(RuntimeError, match="simulated commit failure"):
+            rename_person_directory(session, nhung, "Cẩm Nhung", tmp_path)
+
+    assert nhung_dir.is_dir()
+    assert (nhung_dir / "sample.jpg").is_file()
+    assert not (tmp_path / "Cẩm Nhung").exists()
+    session.close()
+    engine.dispose()
+
+
+def test_filesystem_operation_journal_reconcile_incomplete_directory_rename(tmp_path):
+    from facevault.core.filesystem_operation import FilesystemOperation, FilesystemOperationJournal
+
+    old_dir = tmp_path / "OldName"
+    new_dir = tmp_path / "NewName"
+    old_dir.mkdir(parents=True, exist_ok=True)
+    (old_dir / "file.txt").write_text("content")
+
+    # Simulate that directory was renamed on disk before the crash
+    old_dir.rename(new_dir)
+    assert not old_dir.exists()
+    assert new_dir.exists()
+
+    journal_path = tmp_path / ".fs_journal.json"
+    journal = FilesystemOperationJournal(journal_path)
+    journal.operations.append(FilesystemOperation(
+        source=old_dir,
+        primary_destination=new_dir,
+        operation_type="directory_rename",
+    ))
+    journal._persist()
+    assert journal_path.is_file()
+
+    # Reconcile uncommitted operations
+    FilesystemOperationJournal.reconcile_file(journal_path)
+
+    assert old_dir.is_dir()
+    assert (old_dir / "file.txt").is_file()
+    assert not new_dir.exists()
+    assert not journal_path.is_file()
+
