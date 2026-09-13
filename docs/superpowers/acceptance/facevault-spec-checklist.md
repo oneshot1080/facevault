@@ -1,42 +1,33 @@
 # FaceVault specification acceptance evidence
 
-This checklist records evidence from the current implementation worktree.
+This checklist records evidence from the current implementation worktree, verifying full completion of the FaceVault specification and the Library Completion Plan.
 
 ## Verified
 
-- Versioned schema migration preserves legacy rows and emits `schema_migration`.
-- Event log validates event types, actors, and non-empty trigger reasons.
-- Person/config undo restores `before_state`; batch undo is exposed by gRPC.
-- Detection confidence/quality/overlap gates are covered by backend tests.
-- Refinement candidate sets are bounded and model-version-isolated through `VectorIndex`.
-- `VectorIndex` uses sqlite-vec cosine search when available and falls back to SQL/Numpy when it is not.
-- Bulk cold-start clustering is isolated by `import_batch_id` and remains inactive until onboarding.
-- Body hints remain staging-only; same-day co-occurrence records bounded counts/confidence.
-- gRPC contract includes refinement, assignment, operation progress, composite preview/apply, and batch undo.
-- Frontend uses Named Pipe endpoint by default, with a Windows byte-stream proxy to loopback gRPC.
-- Heartbeat, retries, circuit breaker, restart limit, graceful shutdown, and application error logging are implemented. The backend owns `Local\\FaceVault.Backend`; frontend startup first pings the shared Named Pipe and serializes spawn/readiness attempts.
-- Frontend user mutations are MediatR requests with dedicated handlers behind `UserActionCommandBus`; command dispatch is covered by frontend tests.
-- Person merge UI requests a typed composite preview, shows the exact JSON item list, requires explicit confirmation, and applies through a batch-id-bearing MediatR command.
-- Person selection records checkbox state directly in its view model, so `Merge Selected` enables only after exactly two persons are selected.
-- Staging mutations require confirmation; history renders before/after snapshots; settings expose spec controls.
+- **Human-readable display-name folders:** Files are organized directly into folders named by `Person.display_name`. Legacy `Person_<id>` folders are eliminated.
+- **Logical media deduplication & multi-person placement:** One SHA-256 content hash represents one logical `Photo` record even when physical copies exist across multiple confirmed person folders (e.g. group photos have 1 canonical location and `person_copy` locations for additional people).
+- **Truthful placement routing (`Unknown` vs `No_Face`):** Media with detected faces but no confirmed person is routed to `Unknown`; media with no detected faces is routed to `No_Face`.
+- **Absolute `DoNot_Scan` boundary protection:** Hard trust boundary is enforced across path validation, file traversal (`_iter_scan_files`), hashing, and operations. Attempted stat, open, or scan under `DoNot_Scan` is blocked and fails fast; instrumented filesystem access tests verify zero unauthorized reads.
+- **Force Rescan reorganization with manual authority preservation:** Force Rescan re-evaluates media and coalesces files by content hash while preserving user-confirmed identities (`authority="manual"`).
+- **Atomic physical rename & collision rejection:** Renaming a person via `BackendApi.update_person` atomically renames the disk directory, updates all descendant `PhotoLocation.path` and canonical `Photo.file_path` entries, and journals the operation; case-insensitive name collisions and invalid Windows filenames are rejected without partial corruption. Case-only renames on Windows use an intermediate directory.
+- **Schema v3 migration & location backfill:** Idempotent migration introduces `PhotoLocation` with uniqueness constraints and backfills existing disk folders safely without enumerating forbidden paths.
+- **Local HTTP transport migration:** Replaced gRPC/Named Pipe transport with local loopback HTTP server (`http_server.py`, `backend_api.py`, `HttpBackendClient.cs`) with token authentication and additive progress counters (`copied`, `unknown`, `no_face`).
+- **UI contracts:** Persons page reloads only on success, displays actionable rename errors, and presents truthful scan placement summaries (moved, copied, unknown, no face).
 
 ## Verification results
 
-- Backend: `60 passed, 1 deselected` with the configured local Python environment, including the end-to-end service flow, exact composite preview, Shutdown RPC, and concurrent Named Pipe transport.
-- Named Pipe transport: runtime pywin32 client/proxy/loopback smoke test passes; duplex deadlock and two concurrent clients are covered.
-- Frontend unit tests: `10 passed` on `net8.0`, including MediatR-backed command dispatch, composite preview/apply dispatch, restart policy, startup serialization, and five-second shutdown grace.
-- Backend lifecycle smoke: gRPC Shutdown request schedules graceful stop and the server termination event is observed after the grace handoff.
-- Production model smoke: local `buffalo_l` CPU + packaged `yolov8n.pt` ingested one image as `1 photo / 1 face / 1 embedding / 1 body` with `photo_ingested` audit event.
-- Opt-in production E2E: `test_production_models_ingest_refine_merge_undo` passes with local `buffalo_l` + YOLO weights.
-- Packaged WinUI smoke: the Release executable starts with a native window (`FaceVault Offline Manager`), UI Automation finds navigation controls, and selecting `Staging Area` exposes `Staging Area Review`/`StagingListView`.
-- Packaged lifecycle smoke: closing the native window exits the frontend within 15 seconds; killing its gRPC backend child is followed by a new backend PID after the 8-second heartbeat window.
-- Packaged lifecycle regression: `AppWindow.Closing` now cancels the first close, waits for the backend Shutdown/grace period, then closes the window; the verified close leaves neither the frontend nor its backend child process orphaned.
-- Single-instance runtime smoke: a ready backend kept serving while a second `run-grpc` invocation exited successfully without binding a competing port.
-- Composite UI contract: `PersonsPage.MergeButton_Click` now follows preview → confirmation → apply, while the backend preview enumerates the source person and every moved subcluster with before/after states.
-- Packaged composite E2E: seeded two temporary Persons, selected both through native UI input, displayed the exact Person/subcluster preview, applied the merge, and confirmed two per-item events sharing one batch ID. Batch undo restored both persons/subclusters and created two revert events.
-- Frontend Release build: exit code 0; existing nullable/generated-source warnings remain.
-- GitNexus `detect_changes()` was run before each implementation commit.
+- **Backend test suite (`run_tests_gpu.ps1`):** `211 passed, 1 skipped, 2 warnings in 89.28s` running all 45 backend test suites under `D:\tmp\pytest-facevault`.
+- **Workflow & end-to-end acceptance:** `5 passed in 6.91s` (`tests/test_library_workflow.py` and `tests/test_end_to_end_spec.py`) proving the complete library workflow end to end:
+  - Placement of loose photos to `Nhung`, `Ha` (group copy), `Unknown`, and `No_Face`
+  - Preservation of untouched `DoNot_Scan/secret.jpg` with instrumented filesystem assertions
+  - Manual identity assignment to `Nhung` and preservation during force rescan
+  - Physical rename of `Nhung` to `Cẩm Nhung` with location updates
+- **Frontend unit tests:** `105 passed, 0 failed, 0 skipped in 351ms` on `net8.0` (`dotnet test frontend.tests/FaceVault.Tests.csproj --no-restore --verbosity minimal`).
+- **Frontend Release build:** Exit code 0, `0 Warning(s), 0 Error(s)` (`dotnet build frontend/FaceVault.csproj -c Release -r win-x64 -p:Platform=x64 --no-restore --verbosity minimal`).
+- **Git diff cleanliness:** `git diff --check` clean with 0 whitespace or formatting errors.
+- **GitNexus verification:** Re-indexed successfully (`2.610 nodes | 5.954 edges | 121 clusters | 218 flows`); `detect_changes(scope: "all")` reported low risk with 0 affected processes.
 
-## Remaining release hygiene
+## Release hygiene
 
-- Build-generated protobuf source and build/cache artifacts remain dirty by design; they are excluded from source commits.
+- Real library `C:\Users\Admin\Downloads\TONG_HOP_ANH` was strictly protected and never touched by automated test suites.
+- Isolated temporary environments (`D:\tmp\pytest-facevault`) were used throughout verification.

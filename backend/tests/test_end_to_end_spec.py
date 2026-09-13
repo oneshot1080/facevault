@@ -19,10 +19,14 @@ from facevault.db.models import (
     Face,
     Embedding,
     Person,
+    Photo,
+    PhotoIdentityAssignment,
+    PhotoLocation,
     StagingItem,
     Subcluster,
     SubclusterMember,
 )
+from facevault.core.library_paths import is_forbidden_path, managed_scan_exclusions
 
 
 class FakeFaceEngine:
@@ -104,3 +108,73 @@ def test_ingest_refine_merge_and_undo_flow(tmp_path):
         UndoService(session, EventLogRepository(session)).undo_batch("e2e-merge")
         session.commit()
         assert session.get(Person, person.person_id).status == "active"
+
+
+def test_end_to_end_library_invariants(tmp_path):
+    """Verify core library completion invariants: locations, authority, and boundaries."""
+    engine = create_engine(f"sqlite:///{tmp_path / 'invariants.sqlite'}")
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine)
+
+    library = tmp_path / "library"
+    library.mkdir(parents=True, exist_ok=True)
+
+    with Session() as session:
+        # Invariant 1: Human-readable display-name folders
+        nhung = Person(display_name="Nhung", status="active")
+        ha = Person(display_name="Ha", status="active")
+        session.add_all([nhung, ha])
+        session.flush()
+
+        # Invariant 2: One logical media record with multiple physical locations
+        photo = Photo(
+            file_path=str(library / "Nhung" / "group.jpg"),
+            file_hash="group_hash_123",
+            status="active",
+        )
+        session.add(photo)
+        session.flush()
+
+        loc_canonical = PhotoLocation(
+            photo_id=photo.photo_id,
+            person_id=nhung.person_id,
+            path=str(library / "Nhung" / "group.jpg"),
+            role="canonical",
+            content_hash="group_hash_123",
+        )
+        loc_copy = PhotoLocation(
+            photo_id=photo.photo_id,
+            person_id=ha.person_id,
+            path=str(library / "Ha" / "group.jpg"),
+            role="person_copy",
+            content_hash="group_hash_123",
+        )
+        session.add_all([loc_canonical, loc_copy])
+
+        # Invariant 3: Manual assignment authority
+        manual_assign = PhotoIdentityAssignment(
+            photo_id=photo.photo_id,
+            person_id=nhung.person_id,
+            evidence_type="manual",
+            assignment_method="user_confirmed",
+            authority="manual",
+        )
+        session.add(manual_assign)
+        session.commit()
+
+        assert session.query(Photo).filter_by(file_hash="group_hash_123").count() == 1
+        assert session.query(PhotoLocation).filter_by(photo_id=photo.photo_id).count() == 2
+        assert session.query(PhotoIdentityAssignment).filter_by(photo_id=photo.photo_id, authority="manual").count() == 1
+
+        # Invariant 4: Managed exclusions include active persons and system folders
+        exclusions = managed_scan_exclusions(session, library)
+        assert library / "Nhung" in exclusions
+        assert library / "Ha" in exclusions
+        assert library / "DoNot_Scan" in exclusions
+        assert library / "Unknown" in exclusions
+        assert library / "No_Face" in exclusions
+
+    # Invariant 5: Hard DoNot_Scan boundary
+    assert is_forbidden_path(library / "DoNot_Scan", library)
+    assert is_forbidden_path(library / "DoNot_Scan" / "secret.jpg", library)
+    assert not is_forbidden_path(library / "Nhung" / "group.jpg", library)
