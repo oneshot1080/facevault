@@ -42,6 +42,7 @@ public interface IBackendClient
     Task<ActionResult> ResolveStagingItemsAsync(IReadOnlyList<int> stagingIds, string resolution);
     Task<StagingReplacementCheck> CheckStagingReplacementAsync(int stagingId, string replacementPath);
     Task<ActionResult> AttachStagingReplacementAsync(int stagingId, string replacementPath, bool confirmed);
+    Task<AutoClassifyResult> AutoClassifyStagingAsync();
 
     Task<EventLogListResponse> GetEventLogAsync(string filterActor = "all", int limit = 100, int offset = 0);
     Task<EventLogListResponse> GetAuditLogsAsync(int limit = 100, int offset = 0);

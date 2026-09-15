@@ -23,6 +23,8 @@ namespace FaceVault.Views
             
             WatchedListView.ItemsSource = _watchedFolders;
             ExcludedListView.ItemsSource = _excludedFolders;
+            MouseWheelScrollHelper.Attach(WatchedListView);
+            MouseWheelScrollHelper.Attach(ExcludedListView);
 
             this.Loaded += FoldersPage_Loaded;
         }

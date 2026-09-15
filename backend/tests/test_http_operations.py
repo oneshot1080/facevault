@@ -43,6 +43,7 @@ REQUIRED_OPERATION_FIELDS = {
     "currentFile",
     "statusMessage",
 }
+SCAN_OPERATION_FIELDS = REQUIRED_OPERATION_FIELDS | {"fileLogs"}
 
 
 def request(server, method, path, body=_NO_BODY):
@@ -110,7 +111,7 @@ def test_post_scan_returns_202_and_polls_to_completion(operation_server, tmp_pat
     )
 
     assert status == 202
-    assert set(payload.keys()) == REQUIRED_OPERATION_FIELDS
+    assert set(payload.keys()) == SCAN_OPERATION_FIELDS
     assert payload["kind"] == "scan"
     assert payload["running"] is True
     assert payload["finished"] is False
@@ -118,7 +119,7 @@ def test_post_scan_returns_202_and_polls_to_completion(operation_server, tmp_pat
     assert isinstance(payload["id"], str) and len(payload["id"]) > 0
 
     final = poll_operation(operation_server, payload["id"])
-    assert set(final.keys()) == REQUIRED_OPERATION_FIELDS
+    assert set(final.keys()) == SCAN_OPERATION_FIELDS
     assert final["running"] is False
     assert final["finished"] is True
     assert final["cancelled"] is False
@@ -126,6 +127,7 @@ def test_post_scan_returns_202_and_polls_to_completion(operation_server, tmp_pat
     assert final["processed"] == 1
     assert final["ingested"] == 1
     assert final["errors"] == 0
+    assert final["fileLogs"] == ["sample.jpg → No_Face"]
     assert "Scan completed" in final["statusMessage"]
 
 

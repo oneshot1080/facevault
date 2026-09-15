@@ -173,6 +173,9 @@ public class HttpBackendClient : IBackendClient
     public Task<ActionResult> AttachStagingReplacementAsync(int stagingId, string replacementPath, bool confirmed) =>
         SendAsync<ActionResult>(HttpMethod.Post, $"/staging/{stagingId}/replacement", new StagingReplacementAttachRequest(replacementPath, confirmed));
 
+    public Task<AutoClassifyResult> AutoClassifyStagingAsync() =>
+        SendAsync<AutoClassifyResult>(HttpMethod.Post, "/staging/auto-classify", new object());
+
     public Task<EventLogListResponse> GetEventLogAsync(string filterActor = "all", int limit = 100, int offset = 0)
     {
         var actor = string.IsNullOrWhiteSpace(filterActor) ? "all" : filterActor.ToLowerInvariant();

@@ -37,29 +37,56 @@ class VectorIndex:
                 # Keep the interface usable on unsupported SQLite builds or
                 # databases containing mixed embedding dimensions.
                 self._sqlite_vec = None
-        query = self.session.query(Face, Embedding).join(
+        query = self.session.query(Face.face_id, Embedding.vector).join(
             Embedding, Face.embedding_id == Embedding.embedding_id
         ).filter(Face.model_version_id == model_version_id)
+        rows = query.all()
+        if not rows:
+            return []
+
         normalized = self._normalize(vector)
-        candidates = []
-        for face, embedding in query.all():
-            stored = np.frombuffer(embedding.vector, dtype=np.float32)
-            if stored.size != normalized.size:
+        valid_face_ids = []
+        valid_vecs = []
+        expected_size = normalized.size
+        for fid, raw_bytes in rows:
+            if not raw_bytes:
                 continue
-            distance = float(1.0 - np.dot(normalized, self._normalize(stored)))
-            candidates.append(VectorCandidate(face.face_id, distance, model_version_id))
-        return sorted(candidates, key=lambda item: item.distance)[:max(0, top_k)]
+            arr = np.frombuffer(raw_bytes, dtype=np.float32)
+            if arr.size == expected_size:
+                valid_face_ids.append(fid)
+                valid_vecs.append(arr)
+
+        if not valid_vecs:
+            return []
+
+        mat = np.stack(valid_vecs, axis=0)
+        norms = np.linalg.norm(mat, axis=1, keepdims=True)
+        norms[norms == 0] = 1.0
+        mat_norm = mat / norms
+        sims = np.dot(mat_norm, normalized)
+        dists = 1.0 - sims
+
+        if len(dists) > top_k:
+            top_indices = np.argpartition(dists, top_k)[:top_k]
+            top_indices = top_indices[np.argsort(dists[top_indices])]
+        else:
+            top_indices = np.argsort(dists)
+
+        return [
+            VectorCandidate(valid_face_ids[i], float(dists[i]), model_version_id)
+            for i in top_indices
+        ]
 
     def _search_sqlite_vec(self, vector: np.ndarray, top_k: int,
                            model_version_id: int) -> list[VectorCandidate]:
         value = np.asarray(vector, dtype=np.float32)
-        rows = self.session.query(Face, Embedding).join(
+        rows = self.session.query(Face.face_id, Embedding.vector).join(
             Embedding, Face.embedding_id == Embedding.embedding_id
         ).filter(Face.model_version_id == model_version_id).all()
         valid = [
-            (face.face_id, np.frombuffer(embedding.vector, dtype=np.float32))
-            for face, embedding in rows
-            if np.frombuffer(embedding.vector, dtype=np.float32).size == value.size
+            (face_id, np.frombuffer(raw_bytes, dtype=np.float32))
+            for face_id, raw_bytes in rows
+            if raw_bytes and np.frombuffer(raw_bytes, dtype=np.float32).size == value.size
         ]
         if not valid:
             return []

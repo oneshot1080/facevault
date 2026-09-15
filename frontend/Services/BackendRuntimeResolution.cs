@@ -17,8 +17,44 @@ public static class BackendRuntimeResolution
 
         var sourceBackend = FindSourceBackend(baseDirectory)
             ?? throw new FileNotFoundException("FaceVault backend was not found beside the app or in this source checkout.");
-        var python = string.IsNullOrWhiteSpace(pythonOverride) ? "python.exe" : pythonOverride;
+        var python = string.IsNullOrWhiteSpace(pythonOverride) ? FindDefaultPython(sourceBackend) : pythonOverride;
         return new BackendRuntime(python, sourceBackend, IsPackaged: false);
+    }
+
+    public static string FindDefaultPython(string? sourceBackend = null)
+    {
+        var envPython = Environment.GetEnvironmentVariable("FACEVAULT_PYTHON_PATH");
+        if (!string.IsNullOrWhiteSpace(envPython) && File.Exists(envPython))
+        {
+            return Path.GetFullPath(envPython);
+        }
+
+        var userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var candidates = new[]
+        {
+            Path.Combine(userProfile, "miniconda3", "envs", "gpu_env", "python.exe"),
+            Path.Combine(userProfile, "anaconda3", "envs", "gpu_env", "python.exe"),
+            !string.IsNullOrWhiteSpace(sourceBackend) ? Path.Combine(sourceBackend, "..", ".venv", "Scripts", "python.exe") : null,
+            !string.IsNullOrWhiteSpace(sourceBackend) ? Path.Combine(sourceBackend, ".venv", "Scripts", "python.exe") : null,
+        };
+
+        foreach (var candidate in candidates)
+        {
+            if (string.IsNullOrWhiteSpace(candidate))
+                continue;
+
+            try
+            {
+                if (File.Exists(candidate))
+                    return Path.GetFullPath(candidate);
+            }
+            catch
+            {
+                // ignore path errors
+            }
+        }
+
+        return "python.exe";
     }
 
     private static string? FindSourceBackend(string startDirectory)

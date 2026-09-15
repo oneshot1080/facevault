@@ -88,9 +88,10 @@ public class ScanSessionCoordinatorTests
         int moved = 0,
         int errors = 0,
         string currentFile = "",
-        string statusMessage = "")
+        string statusMessage = "",
+        IReadOnlyList<string>? fileLogs = null)
     {
-        return new OperationDto(id, kind, running, finished, cancelled, total, processed, ingested, skipped, moved, errors, currentFile, statusMessage);
+        return new OperationDto(id, kind, running, finished, cancelled, total, processed, ingested, skipped, moved, errors, currentFile, statusMessage, FileLogs: fileLogs);
     }
 
     private static (IBackendClient Backend, Channel<OperationDto> Updates) CreateControlledBackend(
@@ -561,6 +562,34 @@ public class ScanSessionCoordinatorTests
         lines.Should().HaveCount(200);
         lines[0].Should().Contain("line 5");
         lines[^1].Should().Contain("line 204");
+    }
+
+    [Fact]
+    public async Task ProgressUpdate_ShowsEveryBackendFileAssignment()
+    {
+        var (backend, updates) = CreateControlledBackend(
+            startResponse: CreateOp(id: "op-1", running: true, statusMessage: "", currentFile: ""));
+        var coordinator = new ScanSessionCoordinator(backend, () => { }, new ImmediateScanNotificationScheduler());
+        var running = coordinator.StartAsync("x");
+
+        await updates.Writer.WriteAsync(CreateOp(
+            running: false,
+            finished: true,
+            total: 3,
+            processed: 3,
+            fileLogs: new[]
+            {
+                "one.jpg → Alice",
+                "two.jpg → Bob, Carol",
+                "three.jpg → Unknown",
+            }));
+        await running;
+
+        coordinator.Current.LogText.Should().Be(string.Join(
+            Environment.NewLine,
+            "one.jpg → Alice",
+            "two.jpg → Bob, Carol",
+            "three.jpg → Unknown"));
     }
 
     [Fact]

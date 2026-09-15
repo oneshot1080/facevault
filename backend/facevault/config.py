@@ -15,6 +15,8 @@ from sqlalchemy.orm import Session
 
 DEFAULT_OUTPUT_DIR: str = str(Path.home() / "Downloads" / "TONG_HOP_ANH")
 DEFAULT_STAGING_PREVIEW_DIR: Path = Path.home() / ".facevault" / "staging-previews"
+DEFAULT_MAX_EXEMPLARS: int = 16
+DEFAULT_SUBCLUSTER_SPLIT_THRESHOLD: float = 0.44
 
 THRESHOLD_PRESETS: dict[str, float] = {
     "strict": 0.65,
@@ -35,14 +37,16 @@ VIDEO_EXTENSIONS: set[str] = {
 }
 
 DEFAULTS: dict[str, str] = {
-    "output_dir":         DEFAULT_OUTPUT_DIR,
-    "threshold_preset":   "normal",
-    "gpu_backend":        "directml",
-    "gpu_device_id":      "0",
-    "unknown_subdir":     "Unknown",
-    "new_faces_subdir":   "New_Faces",
-    "no_face_subdir":     "No_Face",
-    "scan_depth":         "all",
+    "output_dir":                 DEFAULT_OUTPUT_DIR,
+    "threshold_preset":           "normal",
+    "gpu_backend":                "directml",
+    "gpu_device_id":              "0",
+    "unknown_subdir":             "Unknown",
+    "new_faces_subdir":           "New_Faces",
+    "no_face_subdir":             "No_Face",
+    "scan_depth":                 "all",
+    "max_exemplars":              "16",
+    "subcluster_split_threshold": "0.44",
 }
 
 SETTING_KEYS = set(DEFAULTS) | {
@@ -53,7 +57,12 @@ SETTING_KEYS = set(DEFAULTS) | {
 
 def normalized_path(value: str | os.PathLike[str]) -> Path:
     """Return a comparable absolute path without requiring it to exist."""
-    return Path(value).expanduser().resolve(strict=False)
+    s = os.fspath(value)
+    if s.startswith("\\\\?\\UNC\\"):
+        s = "\\\\" + s[8:]
+    elif s.startswith("\\\\?\\"):
+        s = s[4:]
+    return Path(s).expanduser().resolve(strict=False)
 
 
 def paths_overlap(left: str | os.PathLike[str], right: str | os.PathLike[str]) -> bool:
@@ -86,6 +95,20 @@ def validate_setting(key: str, value: Any) -> str:
     if key in {"watched_folders", "exclude_folders"}:
         paths = [p.strip() for p in text.split(",") if p.strip()]
         return ",".join(str(normalized_path(p)) for p in paths)
+    if key == "max_exemplars":
+        try:
+            val = int(text)
+            if not 4 <= val <= 64: raise ValueError
+        except ValueError:
+            raise ValueError("max_exemplars must be an integer between 4 and 64") from None
+        return str(val)
+    if key == "subcluster_split_threshold":
+        try:
+            f_val = float(text)
+            if not 0.20 <= f_val <= 0.60: raise ValueError
+        except ValueError:
+            raise ValueError("subcluster_split_threshold must be a float between 0.20 and 0.60") from None
+        return str(f_val)
     return text
 
 
@@ -163,19 +186,6 @@ class Config:
         except Exception:
             device_id = 0
             
-        # If it is set to default 0, check if we have multiple GPUs and one is Intel Arc.
-        # Intel Arc is typically device 1 in DirectML if Iris Xe is present.
-        if device_id == 0:
-            try:
-                import subprocess
-                cmd = "powershell.exe -Command \"Get-CimInstance Win32_VideoController | Select-Object -ExpandProperty Name\""
-                res = subprocess.run(cmd, shell=True, capture_output=True, text=True, check=False)
-                devices = [line.strip().lower() for line in res.stdout.splitlines() if line.strip()]
-                if len(devices) >= 2:
-                    if any("arc" in dev for dev in devices):
-                        return 1
-            except Exception:
-                pass
         return device_id
 
     @property
@@ -197,6 +207,22 @@ class Config:
     @property
     def scan_depth(self) -> str:
         return self.get("scan_depth", "all") or "all"
+
+    @property
+    def max_exemplars(self) -> int:
+        val = self.get("max_exemplars", str(DEFAULT_MAX_EXEMPLARS))
+        try:
+            return int(val or DEFAULT_MAX_EXEMPLARS)
+        except Exception:
+            return DEFAULT_MAX_EXEMPLARS
+
+    @property
+    def subcluster_split_threshold(self) -> float:
+        val = self.get("subcluster_split_threshold", str(DEFAULT_SUBCLUSTER_SPLIT_THRESHOLD))
+        try:
+            return float(val or DEFAULT_SUBCLUSTER_SPLIT_THRESHOLD)
+        except Exception:
+            return DEFAULT_SUBCLUSTER_SPLIT_THRESHOLD
 
     def ensure_output_dirs(self) -> None:
         """Create all output sub-directories."""

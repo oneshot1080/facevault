@@ -49,6 +49,7 @@ def test_end_to_end_http_acceptance(tmp_path):
     environment = os.environ.copy()
     environment["USERPROFILE"] = str(home_dir)
     environment["LOCALAPPDATA"] = str(home_dir / "AppData" / "Local")
+    environment["PYTHONUNBUFFERED"] = "1"
 
     process = subprocess.Popen(
         [
@@ -68,12 +69,22 @@ def test_end_to_end_http_acceptance(tmp_path):
         text=True,
     )
 
-    lines = queue.Queue()
-    reader = threading.Thread(target=lambda: lines.put(process.stdout.readline()), daemon=True)
-    reader.start()
+    stdout_lines = queue.Queue()
+    all_stderr = []
+    all_stdout = []
+
+    def _drain_stream(stream, q=None, acc=None):
+        for line in iter(stream.readline, ""):
+            if acc is not None:
+                acc.append(line)
+            if q is not None:
+                q.put(line)
+
+    threading.Thread(target=_drain_stream, args=(process.stdout, stdout_lines, all_stdout), daemon=True).start()
+    threading.Thread(target=_drain_stream, args=(process.stderr, None, all_stderr), daemon=True).start()
 
     try:
-        readiness_line = lines.get(timeout=25)
+        readiness_line = stdout_lines.get(timeout=25)
         readiness = json.loads(readiness_line)
         assert readiness["status"] == "ready"
         port = readiness["port"]
@@ -181,6 +192,12 @@ def test_end_to_end_http_acceptance(tmp_path):
         process.wait(timeout=10)
         assert process.returncode == 0
     finally:
-        if process.poll() is None:
-            process.terminate()
-            process.wait(timeout=5)
+        if process.poll() is None or process.poll() != 0:
+            log_file = home_dir / ".facevault" / "facevault.log"
+            if log_file.exists():
+                print("\n--- FACEVAULT LOG ---\n", log_file.read_text(encoding="utf-8", errors="replace"))
+            print("\n--- PROCESS STDOUT ---\n", "".join(all_stdout))
+            print("\n--- PROCESS STDERR ---\n", "".join(all_stderr))
+            if process.poll() is None:
+                process.terminate()
+                process.wait(timeout=5)

@@ -436,6 +436,29 @@ def test_staging_filters_tags_and_pages_with_total_before_limit(resource_server)
     assert payload == {"code": "validation_error", "message": "limit must be an integer"}
 
 
+def test_staging_get_handles_unidentified_group_without_name_error(resource_server):
+    session = get_session()
+    subcluster = Subcluster(status="unidentified", member_count=2)
+    session.add(subcluster)
+    session.flush()
+    item = StagingItem(
+        item_type="unidentified_group",
+        subcluster_id=subcluster.subcluster_id,
+        payload_json=json.dumps({"subcluster_id": subcluster.subcluster_id}),
+        source_state="available",
+        review_state="open",
+    )
+    session.add(item)
+    session.commit()
+    item_id = item.staging_id
+    session.close()
+
+    status, payload = request(resource_server, "GET", "/staging")
+    assert status == 200
+    assert any(it["id"] == item_id for it in payload["items"])
+
+
+
 def test_staging_resolution_allocates_media_without_joining_a_cluster(resource_server, tmp_path):
     source = tmp_path / "source.jpg"
     source.write_bytes(b"image-data")
@@ -811,6 +834,71 @@ def test_boundary_and_internal_failures_use_standard_error_objects(resource_serv
     finally:
         broken.shutdown()
         broken.wait_closed(timeout=2)
+
+
+def test_delete_person_and_merge_persons_lifecycle(resource_server):
+    session = get_session()
+    p1 = Person(display_name="PersonToDelete", status="active")
+    p2 = Person(display_name="PersonMergeSource", status="active")
+    p3 = Person(display_name="PersonMergeTarget", status="active")
+    session.add_all([p1, p2, p3])
+    session.commit()
+    p1_id, p2_id, p3_id = p1.person_id, p2.person_id, p3.person_id
+
+    sub1 = Subcluster(person_id=p1_id, status="active", exemplar_face_ids="[]")
+    sub2 = Subcluster(person_id=p2_id, status="active", exemplar_face_ids="[]")
+    session.add_all([sub1, sub2])
+    session.commit()
+    sub1_id, sub2_id = sub1.subcluster_id, sub2.subcluster_id
+    session.close()
+
+    # 1. Test DELETE /persons/{id}
+    status, payload = request(resource_server, "DELETE", f"/persons/{p1_id}")
+    assert status == 200
+    assert payload == {"success": True, "message": "Deleted person successfully"}
+
+    session = get_session()
+    deleted_person = session.get(Person, p1_id)
+    assert deleted_person.status == "deleted"
+    unlinked_sub = session.get(Subcluster, sub1_id)
+    assert unlinked_sub.person_id is None
+    delete_event = session.query(EventLog).filter_by(event_type="face_deleted", target_id=p1_id).first()
+    assert delete_event is not None
+    session.close()
+
+    # Verify GET /persons no longer lists p1
+    status, payload = request(resource_server, "GET", "/persons")
+    assert status == 200
+    listed_ids = [item["id"] for item in payload["items"]]
+    assert p1_id not in listed_ids
+    assert p2_id in listed_ids
+    assert p3_id in listed_ids
+
+    # 2. Test POST /persons/merge
+    status, payload = request(
+        resource_server,
+        "POST",
+        "/persons/merge",
+        {"sourcePersonId": p2_id, "targetPersonId": p3_id, "batchId": "test-merge"},
+    )
+    assert status == 200
+    assert payload == {"success": True, "message": "Merged persons successfully"}
+
+    session = get_session()
+    merged_source = session.get(Person, p2_id)
+    assert merged_source.status == "merged"
+    surviving_target = session.get(Person, p3_id)
+    assert surviving_target.status == "active"
+    moved_sub = session.get(Subcluster, sub2_id)
+    assert moved_sub.person_id == p3_id
+    session.close()
+
+    # Verify GET /persons no longer lists merged source p2, but lists target p3
+    status, payload = request(resource_server, "GET", "/persons")
+    assert status == 200
+    listed_ids = [item["id"] for item in payload["items"]]
+    assert p2_id not in listed_ids
+    assert p3_id in listed_ids
 
 
 def test_shutdown_resource_returns_before_graceful_stop(resource_server):

@@ -25,3 +25,36 @@ def test_exemplar_replacement_by_diversity():
     assert len(updated) == 3
     # Check that ex3 remains (it is the distinct outlier)
     assert any(np.allclose(x, ex3) for x in updated)
+
+
+def test_update_exemplar_pairs_preserves_ids():
+    from facevault.core.exemplars import update_exemplar_pairs
+
+    # All initial exemplars are tightly clustered around [1, 0]
+    pairs = [
+        (101, np.array([1.0, 0.0])),
+        (102, np.array([0.99, 0.01])),
+        (103, np.array([0.98, 0.02])),
+    ]
+    # New vector is an orthogonal outlier [0, 1] which vastly increases diversity
+    new_pair = (200, np.array([0.0, 1.0]))
+
+    updated = update_exemplar_pairs(pairs, new_pair[0], new_pair[1], max_exemplars=3)
+    assert len(updated) == 3
+    retained_ids = [p[0] for p in updated]
+    # New face 200 must be included because it vastly expands the subspace
+    assert 200 in retained_ids
+    # Exactly one redundant face was replaced
+    assert len(set(retained_ids) & {101, 102, 103}) == 2
+
+
+def test_default_max_exemplars_is_16():
+    from facevault.core.exemplars import update_exemplar_pairs
+
+    pairs = [(i, np.random.randn(512).astype(np.float32)) for i in range(1, 16)]
+    # 15 existing pairs
+    assert len(pairs) == 15
+    new_pair = (16, np.random.randn(512).astype(np.float32))
+    updated = update_exemplar_pairs(pairs, new_pair[0], new_pair[1])
+    assert len(updated) == 16  # Can hold 16 exemplars now
+

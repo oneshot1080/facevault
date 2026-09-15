@@ -17,7 +17,9 @@ class YoloEngine:
     NMS_THRESHOLD = 0.45
     PROVIDERS = ["DmlExecutionProvider", "CPUExecutionProvider"]
 
-    def __init__(self):
+    def __init__(self, backend: str = "directml", device_id: int = 0):
+        self.backend = (backend or "directml").lower()
+        self.device_id = device_id
         self.model: Optional[ort.InferenceSession] = None
         self.active_provider: Optional[str] = None
         self._input_name: Optional[str] = None
@@ -27,13 +29,38 @@ class YoloEngine:
         return Path(__file__).resolve().parents[2] / "yolov8n.onnx"
 
     def initialize(self):
-        """Load packaged YOLO ONNX weights with DirectML, falling back to CPU."""
+        """Load packaged YOLO ONNX weights with DirectML or CPU as configured."""
         model_path = self._model_path()
         if not model_path.exists():
             return
 
+        if self.backend == "cpu":
+            providers = ["CPUExecutionProvider"]
+            provider_options = None
+        else:
+            providers = list(self.PROVIDERS)
+            provider_options = [{"device_id": str(self.device_id)}, {}]
+
         try:
-            self.model = ort.InferenceSession(str(model_path), providers=self.PROVIDERS)
+            try:
+                opts = ort.SessionOptions()
+                opts.intra_op_num_threads = 2
+                opts.inter_op_num_threads = 1
+                if provider_options:
+                    self.model = ort.InferenceSession(
+                        str(model_path),
+                        sess_options=opts,
+                        providers=providers,
+                        provider_options=provider_options,
+                    )
+                else:
+                    self.model = ort.InferenceSession(
+                        str(model_path),
+                        sess_options=opts,
+                        providers=providers,
+                    )
+            except (TypeError, AttributeError):
+                self.model = ort.InferenceSession(str(model_path), providers=providers)
             providers = self.model.get_providers()
             self.active_provider = providers[0] if providers else None
             self._input_name = self.model.get_inputs()[0].name

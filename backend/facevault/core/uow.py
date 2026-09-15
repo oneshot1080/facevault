@@ -21,4 +21,5 @@ class UnitOfWork:
         self.session.commit()
 
     def rollback(self):
-        self.session.rollback()
+        if self.session is not None:
+            self.session.rollback()

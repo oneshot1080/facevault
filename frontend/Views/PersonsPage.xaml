@@ -42,15 +42,6 @@
             <Button x:Name="MergeButton" Content="Merge Selected" Click="MergeButton_Click" 
                     IsEnabled="False" Background="{ThemeResource AccentPurpleBrush}" Foreground="White" BorderBrush="Transparent" HorizontalAlignment="Stretch"/>
             <TextBlock x:Name="StatusText" VerticalAlignment="Center" Foreground="#10B981" FontWeight="SemiBold" TextWrapping="Wrap"/>
-            <Expander Header="Scan Activity" IsExpanded="True">
-                <ListView x:Name="ScanActivityList" MaxHeight="160" SelectionMode="None" Background="Transparent">
-                    <ListView.ItemTemplate>
-                        <DataTemplate x:DataType="local:ScanActivityItem">
-                            <TextBlock Text="{x:Bind Text}" TextWrapping="Wrap" Foreground="{ThemeResource TextSecondaryBrush}" Margin="0,3"/>
-                        </DataTemplate>
-                    </ListView.ItemTemplate>
-                </ListView>
-            </Expander>
         </StackPanel>
 
         <!-- Left: Persons List -->
@@ -106,7 +97,10 @@
                         <StackPanel Spacing="12">
                             <!-- Avatar Image Container -->
                             <Border CornerRadius="40" BorderThickness="2" BorderBrush="{ThemeResource AccentPurpleBrush}" Background="#12121C" Width="80" Height="80" HorizontalAlignment="Center" Margin="0,0,0,8">
-                                <Image x:Name="PersonAvatarImage" Stretch="UniformToFill" Width="80" Height="80"/>
+                                <Grid>
+                                    <FontIcon Glyph="&#xE77B;" FontSize="36" Foreground="{ThemeResource TextSecondaryBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    <Image x:Name="PersonAvatarImage" Stretch="UniformToFill" Width="80" Height="80"/>
+                                </Grid>
                             </Border>
  
                             <TextBlock x:Name="SelectedPersonNameText" Text="Select a person" Foreground="{ThemeResource TextPrimaryBrush}" FontSize="18" FontWeight="Bold" HorizontalAlignment="Center"/>
@@ -150,7 +144,7 @@
                     <GridView Grid.Row="1" x:Name="PersonPhotosGridView" SelectionMode="None" ScrollViewer.VerticalScrollBarVisibility="Auto">
                         <GridView.ItemTemplate>
                             <DataTemplate x:DataType="local:PhotoItemViewModel">
-                                <Border Margin="6" Background="#12121C" BorderBrush="{ThemeResource BorderBrush}" BorderThickness="1" CornerRadius="6" Width="120" Height="140" Padding="4" IsDoubleTapEnabled="True" DoubleTapped="PhotoItem_DoubleTapped">
+                                <Border Margin="6" Background="#12121C" BorderBrush="{ThemeResource BorderBrush}" BorderThickness="1" CornerRadius="6" Width="120" Height="140" Padding="4" IsDoubleTapEnabled="True" DoubleTapped="PhotoItem_DoubleTapped" ToolTipService.ToolTip="{x:Bind FilePath}">
                                     <Grid>
                                         <Grid.RowDefinitions>
                                             <RowDefinition Height="100"/>
@@ -159,13 +153,21 @@
                                         <Border Grid.Row="0" CornerRadius="4" Background="#0F0F14">
                                             <Grid>
                                                 <!-- Photo View -->
-                                                <Image Source="{x:Bind FilePath}" Visibility="{x:Bind PhotoVisibility}" Stretch="UniformToFill" Width="112" Height="100"/>
+                                                <Image Source="{x:Bind PreviewSource}" Visibility="{x:Bind PhotoVisibility}" Stretch="UniformToFill" Width="112" Height="100"/>
                                                 
                                                 <!-- Video View -->
                                                 <Grid Visibility="{x:Bind VideoVisibility}" HorizontalAlignment="Center" VerticalAlignment="Center">
                                                     <StackPanel Spacing="4">
                                                         <FontIcon Glyph="&#xE102;" FontSize="32" Foreground="{ThemeResource AccentLightPurpleBrush}"/>
                                                         <TextBlock Text="VIDEO" FontSize="9" FontWeight="Bold" Foreground="{ThemeResource TextSecondaryBrush}" HorizontalAlignment="Center"/>
+                                                    </StackPanel>
+                                                </Grid>
+
+                                                <!-- Missing / Fallback View -->
+                                                <Grid Visibility="{x:Bind FallbackVisibility}" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                    <StackPanel Spacing="2">
+                                                        <FontIcon Glyph="&#xEB9F;" FontSize="28" Foreground="{ThemeResource TextSecondaryBrush}" HorizontalAlignment="Center"/>
+                                                        <TextBlock Text="Unavailable" FontSize="8" Foreground="{ThemeResource TextSecondaryBrush}" HorizontalAlignment="Center"/>
                                                     </StackPanel>
                                                 </Grid>
                                             </Grid>
@@ -181,14 +183,14 @@
         </Grid>
 
         <!-- Preview Overlay -->
-        <Grid x:Name="PreviewOverlay" Visibility="Collapsed" Background="#F50A0A14" Grid.Row="0" Grid.RowSpan="4" Grid.Column="0" Grid.ColumnSpan="2" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Canvas.ZIndex="999">
+        <Grid x:Name="PreviewOverlay" Visibility="Collapsed" Background="#F50A0A14" Grid.Row="0" Grid.RowSpan="4" Grid.Column="0" Grid.ColumnSpan="2" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Canvas.ZIndex="999" Tapped="PreviewOverlay_Tapped">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="*"/>
             </Grid.RowDefinitions>
             
             <Grid Grid.Row="0" Margin="24">
-                <TextBlock x:Name="PreviewTitle" Text="Preview" FontSize="18" FontWeight="Bold" Foreground="White" VerticalAlignment="Center" HorizontalAlignment="Left"/>
+                <TextBlock x:Name="PreviewTitle" Text="Preview" FontSize="18" FontWeight="Bold" Foreground="White" VerticalAlignment="Center" HorizontalAlignment="Left" TextTrimming="CharacterEllipsis" MaxWidth="800"/>
                 <Button Content="✕ Close" Click="ClosePreview_Click" Background="#ef4444" Foreground="White" BorderBrush="Transparent" CornerRadius="4" HorizontalAlignment="Right" Padding="12,6"/>
             </Grid>
             

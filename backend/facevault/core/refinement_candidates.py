@@ -16,10 +16,10 @@ def build_candidate_set(
     candidates = set()
     
     # 1. Unresolved staging item faces
-    staged = session.query(StagingItem).filter(StagingItem.resolution == None).all()
-    for item in staged:
+    staged = session.query(StagingItem.payload_json).filter(StagingItem.resolution.is_(None)).all()
+    for (payload_json,) in staged:
         try:
-            payload = json.loads(item.payload_json)
+            payload = json.loads(payload_json)
             if "face_id" in payload:
                 candidates.add(int(payload["face_id"]))
         except Exception:
@@ -34,13 +34,17 @@ def build_candidate_set(
         )
             
     # 3. Members of high-variance subclusters (>90th percentile of intra_std)
-    all_stds = [sub.intra_std for sub in session.query(Subcluster).filter(Subcluster.intra_std != None).all()]
+    all_stds = [std for (std,) in session.query(Subcluster.intra_std).filter(Subcluster.intra_std.isnot(None)).all()]
     if all_stds:
         p90 = np.percentile(all_stds, 90)
-        high_var_subs = session.query(Subcluster).filter(Subcluster.intra_std >= p90, Subcluster.status == "active").all()
-        for sub in high_var_subs:
+        high_var_subs = (
+            session.query(Subcluster.exemplar_face_ids)
+            .filter(Subcluster.intra_std >= p90, Subcluster.status == "active")
+            .all()
+        )
+        for (exemplar_face_ids,) in high_var_subs:
             try:
-                ids = json.loads(sub.exemplar_face_ids or "[]")
+                ids = json.loads(exemplar_face_ids or "[]")
                 for fid in ids:
                     candidates.add(int(fid))
             except Exception:
@@ -48,16 +52,21 @@ def build_candidate_set(
 
     # 4. ANN neighbors are optional so this core function remains usable in
     # unit tests and with alternative local indexes.
-    if vector_index is not None:
+    if vector_index is not None and candidates and model_version_id is not None:
         seed_ids = list(candidates)
-        for face_id in seed_ids:
-            embedding = session.query(Embedding).join(Face, Face.embedding_id == Embedding.embedding_id).filter(Face.face_id == face_id).first()
-            if embedding is None:
-                continue
-            vector = np.frombuffer(embedding.vector, dtype=np.float32)
-            if model_version_id is None:
-                continue
-            candidates.update(vector_index.search_ids(vector, top_k=k_neighbors, model_version_id=model_version_id))
+        for i in range(0, len(seed_ids), 500):
+            batch_ids = seed_ids[i:i + 500]
+            rows = (
+                session.query(Embedding.vector)
+                .join(Face, Face.embedding_id == Embedding.embedding_id)
+                .filter(Face.face_id.in_(batch_ids))
+                .all()
+            )
+            for (vector_bytes,) in rows:
+                if not vector_bytes:
+                    continue
+                vector = np.frombuffer(vector_bytes, dtype=np.float32)
+                candidates.update(vector_index.search_ids(vector, top_k=k_neighbors, model_version_id=model_version_id))
 
     # Cap to max_batch
     return set(list(candidates)[:max_batch])

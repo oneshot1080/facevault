@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from facevault.core.file_hash import sha256_file
-from facevault.core.library_paths import is_forbidden_path
+from facevault.core.library_paths import is_forbidden_path, to_extended_path
 
 
 @dataclass
@@ -164,16 +164,16 @@ class FilesystemOperationJournal:
             failed_copy = False
             for copied in reversed(operation.copied_destinations):
                 try:
-                    if copied.is_file():
+                    if to_extended_path(copied).is_file():
                         if not operation.content_hash or sha256_file(copied) != operation.content_hash:
                             failed_copy = True
                         else:
-                            copied.unlink()
+                            to_extended_path(copied).unlink()
                 except OSError:
                     failed_copy = True
             source = operation.source
             destination = operation.primary_destination
-            if source is None or destination is None or source.exists() or not destination.exists():
+            if source is None or destination is None or to_extended_path(source).exists() or not to_extended_path(destination).exists():
                 if failed_copy:
                     unresolved.append(operation)
                 continue
@@ -181,8 +181,8 @@ class FilesystemOperationJournal:
                 if operation.content_hash and sha256_file(destination) != operation.content_hash:
                     failed_copy = True
                 else:
-                    source.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.move(str(destination), str(source))
+                    to_extended_path(source.parent).mkdir(parents=True, exist_ok=True)
+                    shutil.move(str(to_extended_path(destination)), str(to_extended_path(source)))
             except OSError:
                 # Leave the journal operation unresolved for a later repair.
                 failed_copy = True

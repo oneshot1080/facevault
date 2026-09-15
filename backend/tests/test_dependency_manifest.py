@@ -86,3 +86,10 @@ def test_release_build_contains_the_exported_yolo_model_and_self_contained_front
     assert '"--collect-all", "onnxruntime"' not in build_script
     assert '"--collect-all", "ultralytics"' not in build_script
     assert '"--exclude-module", "torch"' in build_script
+
+
+def test_release_build_places_insightface_pose_data_at_its_frozen_lookup_path():
+    build_script = (BACKEND.parent / "build.ps1").read_text(encoding="utf-8")
+
+    assert 'meanshape_68.pkl"' in build_script
+    assert '$InsightFacePoseData;objects' in build_script

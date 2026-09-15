@@ -12,8 +12,8 @@ from sqlalchemy.orm import Session
 
 from facevault.config import Config
 from facevault.core.event_log_repo import EventLogRepository
-from facevault.core.library_paths import is_forbidden_path
-from facevault.db.models import Face, Photo, StagingItem
+from facevault.core.library_paths import is_forbidden_path, strip_extended_prefix, to_extended_path
+from facevault.db.models import Face, Photo, PhotoLocation, StagingItem
 
 
 @dataclass(frozen=True)
@@ -56,8 +56,8 @@ class StagingMediaService:
                         bx, by, bw, bh = face.bbox_x * width, face.bbox_y * height, face.bbox_w * width, face.bbox_h * height
                     else:
                         bx, by, bw, bh = face.bbox_x, face.bbox_y, face.bbox_w, face.bbox_h
-                    margin_x = bw * 0.25
-                    margin_y = bh * 0.25
+                    margin_x = bw * 0.40
+                    margin_y = bh * 0.40
                     left = max(0, int(bx - margin_x))
                     top = max(0, int(by - margin_y))
                     right = min(width, int(bx + bw + margin_x))
@@ -81,6 +81,12 @@ class StagingMediaService:
         if current is not None:
             item.source_state = "available"
             return SourceResolution("available", current)
+        for loc in self.session.query(PhotoLocation).filter_by(photo_id=photo.photo_id).all():
+            loc_path = self._existing_path(loc.path)
+            if loc_path is not None:
+                photo.file_path = str(loc_path)
+                item.source_state = "available"
+                return SourceResolution("available", loc_path)
         relinked = find_managed_hash(self.config.output_dir, self.config.staging_preview_dir, photo.file_hash)
         if relinked is None:
             item.source_state = "missing"
@@ -165,6 +171,13 @@ class StagingMediaService:
                 if member:
                     face_id = member.face_id
                     break
+        if not face_id and (item.item_type == "unidentified_group" or item.subcluster_id is not None or payload.get("subcluster_id")):
+            from facevault.db.models import SubclusterMember
+            sub_id = item.subcluster_id or payload.get("subcluster_id")
+            if sub_id:
+                member = self.session.query(SubclusterMember).filter_by(subcluster_id=sub_id).first()
+                if member:
+                    face_id = member.face_id
         if face_id is not None:
             return self.session.get(Face, face_id)
         return None
@@ -183,8 +196,8 @@ class StagingMediaService:
     @staticmethod
     def _existing_path(value: str | Path) -> Path | None:
         try:
-            path = Path(value).resolve()
-            return path if path.is_file() else None
+            path = Path(strip_extended_prefix(value)).resolve()
+            return path if to_extended_path(path).is_file() else None
         except OSError:
             return None
 
@@ -198,17 +211,35 @@ class StagingMediaService:
 
     @staticmethod
     def _preview_image(path: Path) -> Image.Image:
-        if path.suffix.lower() not in {".mp4", ".avi", ".mov", ".mkv", ".flv"}:
-            return Image.open(path)
+        video_exts = {".mp4", ".avi", ".mov", ".mkv", ".flv", ".webm", ".wmv", ".m4v", ".3gp", ".mpg", ".mpeg"}
+        if path.suffix.lower() not in video_exts:
+            return Image.open(to_extended_path(path))
         import cv2
 
-        capture = cv2.VideoCapture(str(path))
+        path_str = str(strip_extended_prefix(path))
+        capture = cv2.VideoCapture(path_str)
+        frame = None
         try:
-            ok, frame = capture.read()
+            total_frames = int(capture.get(cv2.CAP_PROP_FRAME_COUNT))
+            if total_frames > 0:
+                sample_ratios = [0.05, 0.1, 0.2, 0.3, 0.5, 0.0]
+                for r in sample_ratios:
+                    idx = int(total_frames * r)
+                    capture.set(cv2.CAP_PROP_POS_FRAMES, idx)
+                    ok, f = capture.read()
+                    if ok and f is not None and f.size > 0:
+                        if f.mean() > 8:
+                            frame = f
+                            break
+                        if frame is None:
+                            frame = f
+            if frame is None:
+                capture.set(cv2.CAP_PROP_POS_FRAMES, 0)
+                ok, frame = capture.read()
         finally:
             capture.release()
-        if not ok:
-            raise OSError(f"Unable to read first video frame: {path}")
+        if frame is None:
+            raise OSError(f"Unable to read video frame: {path}")
         return Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
 
     @staticmethod
@@ -255,7 +286,7 @@ def find_managed_hash(output_dir: Path, preview_dir: Path, file_hash: str) -> Pa
 
 def _sha256(path: Path) -> str:
     digest = hashlib.sha256()
-    with path.open("rb") as source:
+    with to_extended_path(path).open("rb") as source:
         for chunk in iter(lambda: source.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()

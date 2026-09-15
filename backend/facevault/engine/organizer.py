@@ -12,7 +12,7 @@ from typing import Optional
 from sqlalchemy.orm import Session
 
 from facevault.core.file_hash import sha256_file
-from facevault.core.library_paths import is_forbidden_path
+from facevault.core.library_paths import is_forbidden_path, to_extended_path
 from facevault.db.models import EventLog, Photo, PhotoLocation
 try:  # Legacy undo support; current schema has no OperationHistory table.
     from facevault.db.models import OperationHistory
@@ -58,13 +58,13 @@ class FileOrganizer:
     ) -> Optional[Path]:
         """Move *src* into *dest_dir*, handle filename collisions."""
         self._last_move_error = None
-        if not src.exists():
+        if not to_extended_path(src).exists():
             logger.warning("move_file: source does not exist: %s", src)
             self._last_move_error = "source_missing"
             return None
 
         try:
-            dest_dir.mkdir(parents=True, exist_ok=True)
+            to_extended_path(dest_dir).mkdir(parents=True, exist_ok=True)
         except Exception as exc:
             self._last_move_error = str(exc)
             logger.error("Failed to create destination %s: %s", dest_dir, exc)
@@ -72,15 +72,15 @@ class FileOrganizer:
         dest = dest_dir / src.name
 
         # Resolve collision
-        if dest.exists() and dest.resolve() != src.resolve():
+        if to_extended_path(dest).exists() and dest.resolve() != src.resolve():
             stem, suffix = src.stem, src.suffix
             counter = 1
-            while dest.exists():
+            while to_extended_path(dest).exists():
                 dest = dest_dir / f"{stem}_{counter}{suffix}"
                 counter += 1
 
         try:
-            shutil.move(str(src), str(dest))
+            shutil.move(str(to_extended_path(src)), str(to_extended_path(dest)))
             logger.debug("Moved %s → %s", src, dest)
             return dest
         except Exception as exc:
@@ -123,10 +123,10 @@ class FileOrganizer:
             return MoveResult(True, source, destination)
         except Exception as exc:
             # Best-effort rollback of a move if preparing the DB change failed.
-            if destination is not None and destination.exists() and not source.exists():
+            if destination is not None and to_extended_path(destination).exists() and not to_extended_path(source).exists():
                 try:
-                    source.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.move(str(destination), str(source))
+                    to_extended_path(source.parent).mkdir(parents=True, exist_ok=True)
+                    shutil.move(str(to_extended_path(destination)), str(to_extended_path(source)))
                 except Exception:
                     logger.exception("Failed to restore source after move error")
             photo.file_path = str(source)
@@ -156,7 +156,7 @@ class FileOrganizer:
             *(Path(row.path) for row in existing_rows),
         )):
             return OrganizationResult(None, (), False, 0, "forbidden_path")
-        if not source.is_file():
+        if not to_extended_path(source).is_file():
             return OrganizationResult(None, (), False, 0, "source_missing")
         try:
             physical_hash = sha256_file(source)
@@ -285,23 +285,23 @@ class FileOrganizer:
         try:
             self._ensure_allowed(source)
             self._ensure_allowed(destination_dir)
-            destination_dir.mkdir(parents=True, exist_ok=True)
+            to_extended_path(destination_dir).mkdir(parents=True, exist_ok=True)
             destination = exact_destination or destination_dir / source.name
             self._ensure_allowed(destination)
             if exact_destination is not None:
-                if destination.exists():
+                if to_extended_path(destination).exists():
                     self._last_move_error = "destination_exists"
                     return None
-                shutil.copy2(source, destination)
+                shutil.copy2(str(to_extended_path(source)), str(to_extended_path(destination)))
                 return destination
             counter = 1
-            while destination.exists():
+            while to_extended_path(destination).exists():
                 if self._same_hash(destination, sha256_file(source)):
                     return destination
                 destination = destination_dir / f"{source.stem}_{counter}{source.suffix}"
                 self._ensure_allowed(destination)
                 counter += 1
-            shutil.copy2(source, destination)
+            shutil.copy2(str(to_extended_path(source)), str(to_extended_path(destination)))
             return destination
         except Exception as exc:
             self._last_move_error = str(exc)
@@ -319,7 +319,7 @@ class FileOrganizer:
     def _same_hash(self, path: Path, content_hash: str) -> bool:
         self._ensure_allowed(path)
         try:
-            return path.is_file() and sha256_file(path) == content_hash
+            return to_extended_path(path).is_file() and sha256_file(path) == content_hash
         except OSError:
             return False
 
@@ -336,7 +336,7 @@ class FileOrganizer:
         destination = directory / source_name.name
         counter = 1
         self._ensure_allowed(destination)
-        while destination.exists() and not self._same_hash(destination, content_hash):
+        while to_extended_path(destination).exists() and not self._same_hash(destination, content_hash):
             destination = directory / f"{source_name.stem}_{counter}{source_name.suffix}"
             self._ensure_allowed(destination)
             counter += 1
@@ -411,14 +411,14 @@ class FileOrganizer:
         """Best-effort filesystem rollback when the caller cannot commit."""
         for copied_path in result.copied_destinations:
             try:
-                if copied_path.exists():
-                    copied_path.unlink()
+                if to_extended_path(copied_path).exists():
+                    to_extended_path(copied_path).unlink()
             except Exception:
                 logger.exception("Failed to remove copied file after rollback: %s", copied_path)
-        if result.primary_destination is not None and result.primary_destination.exists() and not source.exists():
+        if result.primary_destination is not None and to_extended_path(result.primary_destination).exists() and not to_extended_path(source).exists():
             try:
-                source.parent.mkdir(parents=True, exist_ok=True)
-                shutil.move(str(result.primary_destination), str(source))
+                to_extended_path(source.parent).mkdir(parents=True, exist_ok=True)
+                shutil.move(str(to_extended_path(result.primary_destination)), str(to_extended_path(source)))
             except Exception:
                 logger.exception("Failed to restore moved file after rollback: %s", source)
 
@@ -464,11 +464,11 @@ class FileOrganizer:
             if op.op_type == "move_photo":
                 dest_path     = Path(details["dest_path"])
                 original_path = Path(details["original_path"])
-                if not dest_path.exists():
+                if not to_extended_path(dest_path).exists():
                     logger.error("undo: file no longer at %s", dest_path)
                     return False
-                original_path.parent.mkdir(parents=True, exist_ok=True)
-                shutil.move(str(dest_path), str(original_path))
+                to_extended_path(original_path.parent).mkdir(parents=True, exist_ok=True)
+                shutil.move(str(to_extended_path(dest_path)), str(to_extended_path(original_path)))
 
                 # Update Photo row
                 photo = session.get(Photo, details.get("photo_id"))

@@ -153,11 +153,14 @@ class FaceEngine:
             else:
                 nparr = np.fromfile(str(p), dtype=np.uint8)
                 bgr = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
+                del nparr
                 if bgr is None:
                     return FaceResult(has_face=False, error="cv2 could not read image")
                 rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+                del bgr
 
             faces = self._app.get(rgb)
+            del rgb
             if not faces:
                 return FaceResult(has_face=False, face_count=0)
 
@@ -374,20 +377,21 @@ class FaceEngine:
         frame_indices = [int(total_frames * r) for r in ratios]
         
         all_detected_faces = []
-        
-        for idx in frame_indices:
-            cap.set(cv2.CAP_PROP_POS_FRAMES, idx)
-            ret, frame = cap.read()
-            if not ret or frame is None:
-                continue
-            
-            rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-            faces = self._app.get(rgb)
-            if faces:
-                for f in faces:
-                    all_detected_faces.append(f)
-                    
-        cap.release()
+        try:
+            for idx in frame_indices:
+                cap.set(cv2.CAP_PROP_POS_FRAMES, idx)
+                ret, frame = cap.read()
+                if not ret or frame is None:
+                    continue
+                
+                rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+                faces = self._app.get(rgb)
+                del rgb
+                if faces:
+                    for f in faces:
+                        all_detected_faces.append(f)
+        finally:
+            cap.release()
         
         if not all_detected_faces:
             return FaceResult(has_face=False, face_count=0)
@@ -420,17 +424,19 @@ class FaceEngine:
         frame_indices = [int(total_frames * r) for r in ratios]
         
         embeddings = []
-        for idx in frame_indices:
-            cap.set(cv2.CAP_PROP_POS_FRAMES, idx)
-            ret, frame = cap.read()
-            if not ret or frame is None:
-                continue
-            
-            rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-            faces = self._app.get(rgb)
-            if faces:
-                for f in faces:
-                    embeddings.append(f.embedding)
-                    
-        cap.release()
+        try:
+            for idx in frame_indices:
+                cap.set(cv2.CAP_PROP_POS_FRAMES, idx)
+                ret, frame = cap.read()
+                if not ret or frame is None:
+                    continue
+                
+                rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+                faces = self._app.get(rgb)
+                del rgb
+                if faces:
+                    for f in faces:
+                        embeddings.append(f.embedding)
+        finally:
+            cap.release()
         return embeddings

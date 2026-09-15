@@ -121,7 +121,8 @@ public sealed record OperationDto(
     string StatusMessage,
     int Copied = 0,
     int Unknown = 0,
-    [property: JsonPropertyName("no_face")] int NoFace = 0);
+    [property: JsonPropertyName("no_face")] int NoFace = 0,
+    IReadOnlyList<string>? FileLogs = null);
 
 public sealed record ScanStartRequest(IReadOnlyList<string> Paths, bool forceReprocess = false);
 
@@ -152,6 +153,12 @@ public sealed record GpuBenchmarkResponse(
     string DeviceName,
     double IterationsPerSecond,
     string BackendUsed);
+
+public sealed record AutoClassifyResult(
+    bool Success,
+    int ClassifiedCount,
+    int RemainingCount,
+    string Message);
 
 public sealed record ApiErrorResponse(string Code, string Message);
 

@@ -220,6 +220,29 @@ namespace FaceVault.Tests.Services
         }
 
         [Fact]
+        public async Task MergePersonsAsync_SendsPostMethod()
+        {
+            string? capturedBody = null;
+            var handler = new TestHttpMessageHandler(async req =>
+            {
+                req.Method.Should().Be(HttpMethod.Post);
+                req.RequestUri!.AbsolutePath.Should().Be("/persons/merge");
+                capturedBody = await req.Content!.ReadAsStringAsync();
+                return JsonResponse(new ActionResult(true, "Merged"));
+            });
+            var client = new HttpClient(handler);
+            var backend = new HttpBackendClient(client, new Uri("http://127.0.0.1:54321"), "secret-token");
+
+            var result = await backend.MergePersonsAsync(10, 20, "batch-xyz");
+
+            result.Success.Should().BeTrue();
+            handler.CallCount.Should().Be(1);
+            capturedBody.Should().Contain("\"sourcePersonId\":10");
+            capturedBody.Should().Contain("\"targetPersonId\":20");
+            capturedBody.Should().Contain("\"batchId\":\"batch-xyz\"");
+        }
+
+        [Fact]
         public async Task ErrorResponse_400WithApiErrorResponse_ThrowsBackendExceptionWithCodeAndMessage()
         {
             var handler = new TestHttpMessageHandler(_ =>

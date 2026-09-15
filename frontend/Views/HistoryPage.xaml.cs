@@ -21,6 +21,7 @@ namespace FaceVault.Views
             this.InitializeComponent();
             _backendClient = App.BackendClient;
             HistoryListView.ItemsSource = _filteredEvents;
+            MouseWheelScrollHelper.Attach(HistoryListView);
             this.Loaded += HistoryPage_Loaded;
             this.Unloaded += HistoryPage_Unloaded;
         }

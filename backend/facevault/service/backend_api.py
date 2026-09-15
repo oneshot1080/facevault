@@ -25,9 +25,9 @@ from facevault.config import (
     validate_setting,
 )
 from facevault.core.file_hash import sha256_file
-from facevault.core.library_paths import is_forbidden_path, managed_scan_exclusions
+from facevault.core.library_paths import is_forbidden_path, managed_scan_exclusions, to_extended_path
 from facevault.db.database import get_session
-from facevault.db.models import Person, Photo
+from facevault.db.models import Person, Photo, Subcluster
 from facevault.service.inference_engine_cache import InferenceEngineCache
 
 
@@ -153,8 +153,16 @@ def _staging_payload_for_display(session, item) -> dict:
         face_ids = payload.get("face_ids") or []
         if face_ids:
             face_id = face_ids[0]
+    if face_id is None and item.representative_face_id:
+        face_id = item.representative_face_id
+    if face_id is None and (item.item_type == "unidentified_group" or item.subcluster_id is not None or payload.get("subcluster_id")):
+        sub_id = item.subcluster_id or payload.get("subcluster_id")
+        if sub_id:
+            member = session.query(SubclusterMember).filter_by(subcluster_id=sub_id).first()
+            if member:
+                face_id = member.face_id
     face = session.get(Face, face_id) if face_id else None
-    photo_id = face.photo_id if face else payload.get("photo_id")
+    photo_id = face.photo_id if face else (item.photo_id or payload.get("photo_id"))
     photo = session.get(Photo, photo_id) if photo_id is not None else None
     if photo is None and item.item_type == "suggested_person_merge":
         for person_id in (payload.get("person_id_1"), payload.get("person_id_2")):
@@ -166,10 +174,27 @@ def _staging_payload_for_display(session, item) -> dict:
             photo = session.get(Photo, merge_face.photo_id) if merge_face else None
             if photo is not None:
                 break
+    original_path = ""
+    is_video = False
+    video_exts = {".mp4", ".avi", ".mov", ".mkv", ".flv", ".webm", ".wmv", ".m4v", ".3gp", ".mpg", ".mpeg"}
+    if photo is not None:
+        raw_path = photo.file_path
+        if not Path(raw_path).is_file():
+            from facevault.db.models import PhotoLocation
+            for loc in session.query(PhotoLocation).filter_by(photo_id=photo.photo_id).all():
+                if Path(loc.path).is_file():
+                    raw_path = loc.path
+                    photo.file_path = loc.path
+                    break
+        original_path = raw_path
+        is_video = Path(original_path).suffix.lower() in video_exts
+
     preview_path = ""
     if item.preview_path and Path(item.preview_path).is_file():
-        preview_path = item.preview_path
-    else:
+        if Path(item.preview_path).suffix.lower() not in video_exts:
+            preview_path = item.preview_path
+
+    if not preview_path:
         try:
             from facevault.core.staging_media_service import StagingMediaService
             from facevault.config import Config
@@ -177,13 +202,19 @@ def _staging_payload_for_display(session, item) -> dict:
             generated = service.ensure_preview(item)
             if generated and generated.is_file():
                 preview_path = str(generated)
+                item.preview_path = preview_path
         except Exception:
             pass
 
     if not preview_path and photo is not None:
         file_path_str = photo.file_path
-        if Path(file_path_str).suffix.lower() not in {".mp4", ".avi", ".mov", ".mkv", ".flv", ".webm", ".wmv"}:
+        if Path(file_path_str).is_file() and Path(file_path_str).suffix.lower() not in video_exts:
             preview_path = file_path_str
+
+    payload["original_path"] = original_path
+    payload["is_video"] = is_video
+    if face is not None and all(v is not None for v in (face.bbox_x, face.bbox_y, face.bbox_w, face.bbox_h)):
+        payload["face_bbox"] = [face.bbox_x, face.bbox_y, face.bbox_w, face.bbox_h]
 
     payload["preview_path"] = preview_path
     payload["preview_unavailable"] = not (preview_path and Path(preview_path).is_file())
@@ -193,8 +224,9 @@ def _staging_payload_for_display(session, item) -> dict:
             "low_quality_face" if payload.get("quality_score") is not None else "ambiguous_identity_match",
         )
     if item.item_type == "unidentified_group":
-        subcluster = session.get(Subcluster, payload.get("subcluster_id"))
-        payload["member_count"] = subcluster.member_count if subcluster else 0
+        sub_id = item.subcluster_id or payload.get("subcluster_id")
+        subcluster = session.get(Subcluster, sub_id) if sub_id else None
+        payload["member_count"] = subcluster.member_count if subcluster else payload.get("member_count", 0)
     return payload
 
 
@@ -444,7 +476,7 @@ class BackendApi:
     ) -> dict:
         session = self._session_factory()
         try:
-            from facevault.db.models import StagingItem
+            from facevault.db.models import StagingItem, Subcluster
 
             query = session.query(StagingItem).filter(StagingItem.resolution == None)
             if filter_type not in {"all", ""}:
@@ -470,6 +502,24 @@ class BackendApi:
                 )
             result = []
             for item in items:
+                if item.item_type == "unidentified_group":
+                    try:
+                        p_data = json.loads(item.payload_json) if item.payload_json else {}
+                    except Exception:
+                        p_data = {}
+                    sub_id = item.subcluster_id or p_data.get("subcluster_id")
+                    sub = session.get(Subcluster, sub_id) if sub_id else None
+                    if sub is None or (sub.member_count or 0) == 0:
+                        item.resolution = "orphaned"
+                        item.resolved_at = datetime.utcnow()
+                        item.review_state = "resolved"
+                        continue
+                    if sub.person_id is not None and sub.status == "active":
+                        item.resolution = f"auto_assigned:{sub.person_id}"
+                        item.resolved_at = datetime.utcnow()
+                        item.review_state = "resolved"
+                        continue
+
                 display = _staging_payload_for_display(session, item)
                 display["source_state"] = item.source_state or display.get("source_state", "")
                 display["tags"] = _staging_tags(item.tags_json)
@@ -485,6 +535,11 @@ class BackendApi:
                     "tags": display["tags"],
                     "reviewState": item.review_state or "",
                 })
+            if session.dirty:
+                try:
+                    session.commit()
+                except Exception:
+                    session.rollback()
             return {"items": result, "limit": limit, "offset": offset, "total": total}
         finally:
             session.close()
@@ -503,6 +558,11 @@ class BackendApi:
                     continue
                 if resolution in {"dismiss", "ignored", "rejected"}:
                     _delete_staging_preview(session, item)
+                    sub_id = item.subcluster_id or _staging_payload(item).get("subcluster_id")
+                    if sub_id:
+                        subcluster = session.get(Subcluster, sub_id)
+                        if subcluster is not None:
+                            subcluster.status = "dismissed"
                 else:
                     payload = _staging_payload(item)
                     person = _resolution_person(session, resolution)
@@ -513,18 +573,34 @@ class BackendApi:
                                 face = session.get(Face, face_id)
                                 if face is not None:
                                     allocation_results.append(planner.allocate_photo(face.photo_id))
-                    elif item.item_type == "unidentified_group" and person is not None:
-                        subcluster = session.get(Subcluster, item.subcluster_id or payload.get("subcluster_id"))
-                        if subcluster is None or subcluster.status != "unidentified":
-                            raise ValueError("Unidentified group is unavailable")
-                        subcluster.person_id, subcluster.status = person.person_id, "active"
-                        if person.primary_subcluster_id is None:
-                            person.primary_subcluster_id = subcluster.subcluster_id
-                        results = planner.allocate_group(subcluster.subcluster_id, person.person_id)
-                        allocation_results.extend(results)
-                        errors = [result.error for result in results if result.error]
-                        if errors:
-                            raise ValueError(errors[0])
+                    elif item.item_type == "unidentified_group":
+                        sub_id = item.subcluster_id or payload.get("subcluster_id")
+                        subcluster = session.get(Subcluster, sub_id) if sub_id else None
+                        if subcluster is None:
+                            item.resolution = "orphaned"
+                            item.resolved_at = datetime.utcnow()
+                            item.review_state = "resolved"
+                            continue
+                        if subcluster.status == "inactive" or (subcluster.member_count or 0) == 0:
+                            item.resolution = "inactive"
+                            item.resolved_at = datetime.utcnow()
+                            item.review_state = "resolved"
+                            continue
+                        if person is not None:
+                            subcluster.person_id, subcluster.status = person.person_id, "active"
+                            if person.primary_subcluster_id is None:
+                                person.primary_subcluster_id = subcluster.subcluster_id
+                            results = planner.allocate_group(subcluster.subcluster_id, person.person_id)
+                            allocation_results.extend(results)
+                            errors = [result.error for result in results if result.error]
+                            if errors:
+                                raise ValueError(errors[0])
+                        elif resolution in {"accepted"} and subcluster.person_id:
+                            results = planner.allocate_group(subcluster.subcluster_id, subcluster.person_id)
+                            allocation_results.extend(results)
+                            errors = [result.error for result in results if result.error]
+                            if errors:
+                                raise ValueError(errors[0])
                     elif person is not None and item.item_type in {"body_hint", "uncertain_face"}:
                         photo_id = item.photo_id or payload.get("photo_id")
                         face_id = item.representative_face_id or payload.get("face_id")
@@ -547,6 +623,23 @@ class BackendApi:
                                 face_id=face_id,
                                 assignment_method="staging_resolution",
                             ))
+                        if item.item_type == "uncertain_face" and face_id:
+                            f = session.get(Face, face_id)
+                            if f and f.embedding_id:
+                                from facevault.db.models import Embedding
+                                emb_row = session.get(Embedding, f.embedding_id)
+                                if emb_row and emb_row.vector:
+                                    emb_v = np.frombuffer(emb_row.vector, dtype=np.float32)
+                                    from facevault.core.assignment import assign_face_to_person_subclusters
+                                    cfg = Config(session)
+                                    assign_face_to_person_subclusters(
+                                        session,
+                                        person,
+                                        f,
+                                        emb_v,
+                                        max_exemplars=cfg.max_exemplars,
+                                        split_threshold=cfg.subcluster_split_threshold,
+                                    )
                         result = planner.allocate_photo(photo_id)
                         allocation_results.append(result)
                         if result.error:
@@ -554,7 +647,10 @@ class BackendApi:
                     elif person is not None and item.item_type == "bulk_import_onboarding":
                         subcluster = session.get(Subcluster, item.subcluster_id or payload.get("subcluster_id"))
                         if subcluster is None:
-                            raise ValueError("Bulk-import subcluster is unavailable")
+                            item.resolution = "orphaned"
+                            item.resolved_at = datetime.utcnow()
+                            item.review_state = "resolved"
+                            continue
                         subcluster.person_id, subcluster.status = person.person_id, "active"
                         results = planner.allocate_group(subcluster.subcluster_id, person.person_id)
                         allocation_results.extend(results)
@@ -562,6 +658,7 @@ class BackendApi:
                         if errors:
                             raise ValueError(errors[0])
                 item.resolution, item.resolved_at = resolution, datetime.utcnow()
+                item.review_state = "resolved"
             session.commit()
             planner.complete_allocations(allocation_results)
             return {"success": True, "message": "Resolved staging items successfully."}
@@ -575,6 +672,140 @@ class BackendApi:
             raise InternalApiError("Internal server error") from exc
         finally:
             session.close()
+
+    def auto_classify_staging(self) -> dict:
+        session = self._session_factory()
+        try:
+            from facevault.db.models import StagingItem, Subcluster, SubclusterMember, Face, Embedding
+            from facevault.core.exemplars import cosine_distance
+            from facevault.core.threshold import DEFAULT_THRESHOLD, compute_accept_threshold
+            from facevault.core.loader import load_active_subclusters_with_exemplars
+
+            active_subs = load_active_subclusters_with_exemplars(session)
+            person_subs = [
+                (sub, exs) for sub, exs in active_subs
+                if sub.person_id is not None and exs
+            ]
+
+            sub_thresholds = {}
+            for sub, exs in person_subs:
+                sub_thresholds[sub.subcluster_id] = compute_accept_threshold(
+                    sub.member_count or len(exs),
+                    sub.intra_mean or DEFAULT_THRESHOLD,
+                    sub.intra_std or 0.0,
+                    k=1.5,
+                )
+
+            unresolved = (
+                session.query(StagingItem)
+                .filter(StagingItem.resolution.is_(None))
+                .order_by(StagingItem.created_at, StagingItem.staging_id)
+                .all()
+            )
+
+            if not unresolved:
+                return {
+                    "success": True,
+                    "classifiedCount": 0,
+                    "remainingCount": 0,
+                    "message": "No unresolved staging items found.",
+                }
+
+            if not person_subs:
+                return {
+                    "success": True,
+                    "classifiedCount": 0,
+                    "remainingCount": len(unresolved),
+                    "message": "No active persons with exemplars found to match against.",
+                }
+
+            matched_by_person: dict[int, list[int]] = {}
+
+            for item in unresolved:
+                payload = _staging_payload(item)
+                target_person_id = None
+
+                if item.item_type in {"uncertain_face", "body_hint"}:
+                    face_id = item.representative_face_id or payload.get("face_id")
+                    if face_id:
+                        face = session.get(Face, face_id)
+                        if face and face.embedding_id:
+                            emb_record = session.get(Embedding, face.embedding_id)
+                            if emb_record and emb_record.vector:
+                                emb = np.frombuffer(emb_record.vector, dtype=np.float32)
+                                best_dist = 1.0
+                                best_sub = None
+                                for sub, exs in person_subs:
+                                    for ex in exs:
+                                        d = cosine_distance(emb, ex)
+                                        if d < best_dist:
+                                            best_dist = d
+                                            best_sub = sub
+                                if best_sub and best_dist <= sub_thresholds.get(best_sub.subcluster_id, DEFAULT_THRESHOLD):
+                                    target_person_id = best_sub.person_id
+
+                elif item.item_type in {"unidentified_group", "bulk_import_onboarding"}:
+                    sub_id = item.subcluster_id or payload.get("subcluster_id")
+                    if sub_id:
+                        group_sub = session.get(Subcluster, sub_id)
+                        if group_sub and (group_sub.status != "inactive"):
+                            members = session.query(SubclusterMember).filter_by(subcluster_id=sub_id).all()
+                            group_embs = []
+                            for m in members:
+                                f = session.get(Face, m.face_id)
+                                if f and f.embedding_id:
+                                    rec = session.get(Embedding, f.embedding_id)
+                                    if rec and rec.vector:
+                                        group_embs.append(np.frombuffer(rec.vector, dtype=np.float32))
+
+                            if group_embs:
+                                best_match_count = 0
+                                best_sub = None
+                                best_avg_dist = 1.0
+
+                                for sub, exs in person_subs:
+                                    thresh = sub_thresholds.get(sub.subcluster_id, DEFAULT_THRESHOLD)
+                                    dists = [min(cosine_distance(g_emb, ex) for ex in exs) for g_emb in group_embs]
+                                    matching_faces = sum(1 for d in dists if d <= thresh)
+                                    avg_dist = float(np.mean(dists))
+
+                                    if matching_faces >= max(1, len(group_embs) * 0.6) and avg_dist <= thresh:
+                                        if matching_faces > best_match_count or (matching_faces == best_match_count and avg_dist < best_avg_dist):
+                                            best_match_count = matching_faces
+                                            best_avg_dist = avg_dist
+                                            best_sub = sub
+
+                                if best_sub is not None:
+                                    target_person_id = best_sub.person_id
+
+                if target_person_id is not None:
+                    matched_by_person.setdefault(target_person_id, []).append(item.staging_id)
+
+        finally:
+            session.close()
+
+        total_classified = 0
+        for person_id, staging_ids in matched_by_person.items():
+            try:
+                res = self.resolve_staging_items(staging_ids, f"assign:{person_id}")
+                if res.get("success"):
+                    total_classified += len(staging_ids)
+            except Exception as exc:
+                logger.warning("Failed to auto-resolve items for person %d: %s", person_id, exc)
+
+        session2 = self._session_factory()
+        try:
+            from facevault.db.models import StagingItem
+            remaining = session2.query(StagingItem).filter(StagingItem.resolution.is_(None)).count()
+        finally:
+            session2.close()
+
+        return {
+            "success": True,
+            "classifiedCount": total_classified,
+            "remainingCount": remaining,
+            "message": f"Successfully auto-classified {total_classified} item(s) to known persons. {remaining} item(s) remaining.",
+        }
 
     def check_staging_replacement(self, staging_id: int, replacement_path: str) -> dict:
         session = self._session_factory()
@@ -652,8 +883,34 @@ class BackendApi:
                         db_faces = session.query(Face).filter(Face.face_id.in_(face_ids)).all()
                         photo_ids = [face.photo_id for face in db_faces]
                         db_photos = session.query(Photo).filter(Photo.photo_id.in_(photo_ids)).all()
-                        photo_map = {photo.photo_id: photo.file_path for photo in db_photos}
-                        photo_paths = list(photo_map.values())
+                        photo_map = {}
+                        from facevault.db.models import PhotoLocation
+                        for photo in db_photos:
+                            p_path = photo.file_path
+                            if not p_path or not Path(p_path).is_file():
+                                for loc in session.query(PhotoLocation).filter_by(photo_id=photo.photo_id).all():
+                                    if loc.path and Path(loc.path).is_file():
+                                        p_path = loc.path
+                                        photo.file_path = loc.path
+                                        break
+                            photo_map[photo.photo_id] = p_path or photo.file_path
+
+                        video_exts = {".mp4", ".avi", ".mov", ".mkv", ".flv", ".webm", ".wmv", ".m4v", ".mpg", ".mpeg", ".3gp"}
+                        def _path_sort_key(p: str) -> tuple:
+                            if not p:
+                                return (3, 0)
+                            p_obj = Path(p)
+                            exists = p_obj.is_file()
+                            is_vid = p_obj.suffix.lower() in video_exts
+                            if exists and not is_vid:
+                                return (0, 0)
+                            if exists and is_vid:
+                                return (1, 0)
+                            if not is_vid:
+                                return (2, 0)
+                            return (2, 1)
+
+                        photo_paths = sorted(list(photo_map.values()), key=_path_sort_key)
                         for face in db_faces:
                             path = photo_map.get(face.photo_id, "")
                             if path:
@@ -811,6 +1068,13 @@ class BackendApi:
                 after_state={"person_id": source.person_id, "status": "merged"},
                 batch_id=batch_id or None,
             )
+            try:
+                from facevault.config import Config
+                from facevault.core.library_paths import merge_person_directory
+                output_dir = Config(session).output_dir
+                merge_person_directory(session, source, target, output_dir)
+            except Exception as e:
+                logger.warning(f"Failed to synchronize merge directory on disk: {e}")
             session.commit()
             return {"success": True, "message": "Merged persons successfully"}
         except (NotFoundError, ValidationError):
@@ -840,13 +1104,13 @@ class BackendApi:
                     "status": person.status,
                 }
                 if sample_path:
-                    if not os.path.isfile(sample_path):
+                    if not to_extended_path(sample_path).is_file():
                         raise ValidationError("Sample path does not exist")
                     source = Path(sample_path)
                     destination_dir = Path.home() / ".facevault" / "samples" / str(person.person_id)
-                    destination_dir.mkdir(parents=True, exist_ok=True)
+                    to_extended_path(destination_dir).mkdir(parents=True, exist_ok=True)
                     copied_sample = destination_dir / source.name
-                    shutil.copy2(source, copied_sample)
+                    shutil.copy2(str(to_extended_path(source)), str(to_extended_path(copied_sample)))
                     after_state["sample_copied"] = str(copied_sample)
                     cfg = Config(uow.session)
                     face_engine, _ = self._get_engines(cfg.gpu_backend, cfg.gpu_device_id)
@@ -942,12 +1206,12 @@ class BackendApi:
                 person = uow.session.get(Person, person_id)
                 if person is None:
                     raise NotFoundError("Person not found")
-                if not sample_path or not os.path.exists(sample_path):
+                if not sample_path or not to_extended_path(sample_path).is_file():
                     raise ValidationError("Sample path does not exist")
                 destination_dir = Path.home() / ".facevault" / "samples" / str(person.person_id)
-                destination_dir.mkdir(parents=True, exist_ok=True)
+                to_extended_path(destination_dir).mkdir(parents=True, exist_ok=True)
                 copied_sample = destination_dir / Path(sample_path).name
-                shutil.copy2(sample_path, copied_sample)
+                shutil.copy2(str(to_extended_path(sample_path)), str(to_extended_path(copied_sample)))
                 cfg = Config(uow.session)
                 face_engine, _ = self._get_engines(cfg.gpu_backend, cfg.gpu_device_id)
                 result = face_engine.analyze_image(str(copied_sample))
@@ -986,61 +1250,17 @@ class BackendApi:
                 )
                 uow.session.add(face)
                 uow.session.flush()
-                subcluster = uow.session.get(Subcluster, person.primary_subcluster_id) if person.primary_subcluster_id else None
-                if subcluster is None:
-                    subcluster = uow.session.query(Subcluster).filter_by(person_id=person.person_id).first()
                 before_state = None
-                if subcluster is None:
-                    subcluster = Subcluster(
-                        person_id=person.person_id,
-                        exemplar_face_ids="[]",
-                        centroid_vector=result.embedding.astype(np.float32).tobytes(),
-                        member_count=0,
-                        intra_mean=0.0,
-                        intra_std=0.0,
-                        status="active",
-                    )
-                    uow.session.add(subcluster)
-                    uow.session.flush()
-                    person.primary_subcluster_id = subcluster.subcluster_id
-                else:
-                    before_state = {
-                        "subcluster_id": subcluster.subcluster_id,
-                        "exemplar_face_ids": subcluster.exemplar_face_ids,
-                        "member_count": subcluster.member_count,
-                        "intra_mean": subcluster.intra_mean,
-                        "intra_std": subcluster.intra_std,
-                    }
-                uow.session.add(SubclusterMember(
-                    subcluster_id=subcluster.subcluster_id,
-                    face_id=face.face_id,
-                    distance_to_nearest_exemplar=0.0,
-                    assignment_method="manual",
-                ))
-                exemplar_ids = json.loads(subcluster.exemplar_face_ids) if subcluster.exemplar_face_ids else []
-                vectors = []
-                for face_id in exemplar_ids:
-                    face_record = uow.session.get(Face, face_id)
-                    if face_record and face_record.embedding_id:
-                        exemplar = uow.session.get(Embedding, face_record.embedding_id)
-                        if exemplar:
-                            vectors.append(np.frombuffer(exemplar.vector, dtype=np.float32))
-                updated = update_exemplars(vectors, result.embedding.astype(np.float32))
-                distances = [
-                    cosine_distance(left, right)
-                    for left in updated
-                    for right in updated
-                    if not np.array_equal(left, right)
-                ]
-                subcluster.member_count = (subcluster.member_count or 0) + 1
-                subcluster.intra_mean = float(np.mean(distances)) if distances else 0.0
-                subcluster.intra_std = float(np.std(distances)) if distances else 0.0
-                exemplar_ids = (
-                    exemplar_ids + [face.face_id]
-                    if len(exemplar_ids) < 8
-                    else exemplar_ids[1:] + [face.face_id]
+                from facevault.core.assignment import assign_face_to_person_subclusters
+                cfg = Config(uow.session)
+                subcluster = assign_face_to_person_subclusters(
+                    uow.session,
+                    person,
+                    face,
+                    result.embedding.astype(np.float32),
+                    max_exemplars=cfg.max_exemplars,
+                    split_threshold=cfg.subcluster_split_threshold,
                 )
-                subcluster.exemplar_face_ids = json.dumps(exemplar_ids)
                 after_state = {
                     "subcluster_id": subcluster.subcluster_id,
                     "exemplar_face_ids": subcluster.exemplar_face_ids,
@@ -1095,6 +1315,13 @@ class BackendApi:
                 before_state=before,
                 after_state={**before, "status": "deleted", "unlinked_subclusters": unlinked},
             )
+            try:
+                from facevault.config import Config
+                from facevault.core.library_paths import delete_person_directory
+                output_dir = Config(uow.session).output_dir
+                delete_person_directory(uow.session, person, output_dir)
+            except Exception as e:
+                logger.warning(f"Failed to synchronize delete directory on disk: {e}")
             try:
                 uow.commit()
             except Exception as exc:
@@ -1214,29 +1441,47 @@ class BackendApi:
         del request_id
         session = self._session_factory()
         try:
-            from facevault.db.models import Face, Subcluster, SubclusterMember
+            from facevault.db.models import Face, Subcluster, SubclusterMember, Person, Embedding
+            from facevault.core.assignment import assign_face_to_person_subclusters
 
+            cfg = Config(session)
+            person = session.get(Person, person_id) if person_id else None
             subcluster = session.get(Subcluster, subcluster_id) if subcluster_id else None
-            if subcluster is None and person_id:
-                subcluster = session.query(Subcluster).filter_by(person_id=person_id, status="active").first()
-            if subcluster is None:
-                raise NotFoundError("Target subcluster not found")
+            if subcluster is None and person is not None:
+                subcluster = session.query(Subcluster).filter_by(person_id=person.person_id, status="active").first()
+            if subcluster is None and person is None:
+                raise NotFoundError("Target subcluster or person not found")
+
             assigned = 0
             for face_id in face_ids:
-                if session.get(Face, face_id) is None:
+                face = session.get(Face, face_id)
+                if face is None:
                     continue
-                exists = session.query(SubclusterMember).filter_by(
-                    subcluster_id=subcluster.subcluster_id, face_id=face_id
-                ).first()
-                if exists is None:
-                    session.add(SubclusterMember(
-                        subcluster_id=subcluster.subcluster_id,
-                        face_id=face_id,
-                        distance_to_nearest_exemplar=0.0,
-                        assignment_method="manual",
-                    ))
+                emb_row = session.get(Embedding, face.embedding_id) if face.embedding_id else None
+                if person is not None and emb_row and emb_row.vector:
+                    emb_v = np.frombuffer(emb_row.vector, dtype=np.float32)
+                    assign_face_to_person_subclusters(
+                        session,
+                        person,
+                        face,
+                        emb_v,
+                        max_exemplars=cfg.max_exemplars,
+                        split_threshold=cfg.subcluster_split_threshold,
+                    )
                     assigned += 1
-            subcluster.member_count = (subcluster.member_count or 0) + assigned
+                elif subcluster is not None:
+                    exists = session.query(SubclusterMember).filter_by(
+                        subcluster_id=subcluster.subcluster_id, face_id=face_id
+                    ).first()
+                    if exists is None:
+                        session.add(SubclusterMember(
+                            subcluster_id=subcluster.subcluster_id,
+                            face_id=face_id,
+                            distance_to_nearest_exemplar=0.0,
+                            assignment_method="manual",
+                        ))
+                        assigned += 1
+                        subcluster.member_count = (subcluster.member_count or 0) + 1
             session.commit()
             return {"success": True, "message": f"Assigned {assigned} face(s)"}
         except NotFoundError:
@@ -1433,6 +1678,7 @@ class BackendApi:
                 "errors": 0,
                 "currentFile": "",
                 "statusMessage": "Discovering files...",
+                "fileLogs": [],
             }
             self._operations[op_id] = record
             self._cancel_events[op_id] = cancel_event
@@ -1459,6 +1705,7 @@ class BackendApi:
         from facevault.core.ingestion_service import IngestionService, IngestDisposition
 
         processed = ingested = skipped = moved = copied = unknown = no_face = errors = 0
+        file_logs: list[str] = []
         total = 0
         try:
             session = self._session_factory()
@@ -1566,12 +1813,16 @@ class BackendApi:
                 statusMessage=f"Discovered {total} images.",
             )
 
-            uow = UnitOfWork(self._session_factory)
+            logger.info("Scan worker: obtaining engines...")
             face_engine, yolo_engine = self._get_engines(gpu_backend, gpu_device_id)
+            logger.info("Scan worker: engines obtained, creating IngestionService...")
+            uow = UnitOfWork(self._session_factory)
             service = IngestionService(uow, face_engine=face_engine, yolo_engine=yolo_engine)
             batch_id = uuid.uuid4().hex
+            logger.info("Scan worker: starting ingestion of %d files...", len(files_to_ingest))
 
             for file_path in files_to_ingest:
+                file_result = "Error"
                 if cancel_event.is_set():
                     self._update_operation(
                         op_id,
@@ -1592,18 +1843,25 @@ class BackendApi:
                     )
                     return
                 try:
+                    logger.info("Scan worker: ingesting file %s...", file_path)
                     result = service.ingest_file(
                         str(file_path),
                         batch_id=batch_id,
                         force_reprocess=bool(force_reprocess),
                     )
+                    logger.info("Scan worker: ingest_file finished with disposition %s", result.disposition)
                     if result.disposition is IngestDisposition.SKIPPED:
                         skipped += 1
+                        file_result = "Skipped"
                     elif result.disposition is IngestDisposition.CORRUPT:
                         errors += 1
+                        file_result = "Corrupt"
                     elif result.disposition is IngestDisposition.INGESTED:
                         ingested += 1
+                        file_result = "Ingested"
                         if result.photo is not None and result.photo.status == "active":
+                            file_result = "Organization error"
+                            logger.info("Scan worker: starting photo organization...")
                             move_session = self._session_factory()
                             try:
                                 from facevault.db.models import Photo
@@ -1633,6 +1891,8 @@ class BackendApi:
                                     else:
                                         moved += 1
                                         copied += len(allocation.copied_destinations)
+                                        destinations = (allocation.primary_destination, *allocation.copied_destinations)
+                                        file_result = ", ".join(dict.fromkeys(path.parent.name for path in destinations))
                                         if allocation.primary_destination and allocation.primary_destination.parent.name == "Unknown":
                                             unknown += 1
                                         elif allocation.primary_destination and allocation.primary_destination.parent.name == "No_Face":
@@ -1646,8 +1906,19 @@ class BackendApi:
                 except Exception as exc:
                     errors += 1
                     logger.error("Error ingesting media: %s", type(exc).__name__)
+                    try:
+                        uow.rollback()
+                    except Exception:
+                        pass
+                    uow = UnitOfWork(self._session_factory)
+                    service = IngestionService(uow, face_engine=face_engine, yolo_engine=yolo_engine)
                 finally:
                     processed += 1
+                    file_logs.append(f"{file_path.name} → {file_result}")
+                    file_logs = file_logs[-200:]
+                    if processed % 100 == 0:
+                        import gc
+                        gc.collect()
                     self._update_operation(
                         op_id,
                         total=total,
@@ -1662,7 +1933,11 @@ class BackendApi:
                         errors=errors,
                         currentFile=file_path.name,
                         statusMessage=f"Ingesting file {processed}/{total}",
+                        fileLogs=list(file_logs),
                     )
+
+            import gc
+            gc.collect()
 
             self._update_operation(
                 op_id,
@@ -1791,15 +2066,20 @@ class BackendApi:
                     model_version_id=active_model.model_version_id if active_model else None,
                 )
                 embeddings = {}
-                for face_id in candidate_ids:
+                candidate_list = list(candidate_ids)
+                for i in range(0, len(candidate_list), 500):
                     if cancel_event.is_set():
                         break
-                    face = session.get(Face, face_id)
-                    if face is None or face.embedding_id is None:
-                        continue
-                    embedding = session.get(Embedding, face.embedding_id)
-                    if embedding is not None:
-                        embeddings[face_id] = np.frombuffer(embedding.vector, dtype=np.float32)
+                    batch_ids = candidate_list[i:i + 500]
+                    rows = (
+                        session.query(Face.face_id, Embedding.vector)
+                        .join(Embedding, Face.embedding_id == Embedding.embedding_id)
+                        .filter(Face.face_id.in_(batch_ids))
+                        .all()
+                    )
+                    for fid, raw_bytes in rows:
+                        if raw_bytes:
+                            embeddings[fid] = np.frombuffer(raw_bytes, dtype=np.float32)
             finally:
                 session.close()
 
@@ -1835,6 +2115,9 @@ class BackendApi:
 
             service = RefinementService(self._session_factory)
             job_id = service.run(embeddings, request_id=request_id or None)
+            del embeddings
+            import gc
+            gc.collect()
             self._update_operation(
                 op_id,
                 running=False,

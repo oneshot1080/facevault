@@ -18,6 +18,7 @@ namespace FaceVault.Views
             this.InitializeComponent();
             _backendClient = App.BackendClient;
             LogsListView.ItemsSource = _logs;
+            MouseWheelScrollHelper.Attach(LogsListView);
 
             this.Loaded += AuditLogPage_Loaded;
         }

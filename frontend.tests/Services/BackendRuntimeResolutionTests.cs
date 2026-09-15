@@ -55,6 +55,30 @@ public sealed class BackendRuntimeResolutionTests
         }
     }
 
+    [Fact]
+    public void Resolve_FindsDefaultPythonWhenOverrideIsNull()
+    {
+        var root = CreateDirectory();
+        try
+        {
+            var appBase = Path.Combine(root, "frontend", "bin");
+            var backend = Path.Combine(root, "backend");
+            Directory.CreateDirectory(appBase);
+            Directory.CreateDirectory(backend);
+            File.WriteAllText(Path.Combine(backend, "pyproject.toml"), "[project]");
+
+            var runtime = BackendRuntimeResolution.Resolve(appBase, pythonOverride: null);
+
+            runtime.IsPackaged.Should().BeFalse();
+            runtime.Executable.Should().NotBeNullOrWhiteSpace();
+            runtime.WorkingDirectory.Should().Be(backend);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
     private static string CreateDirectory()
     {
         var path = Path.Combine(Path.GetTempPath(), "facevault-tests", Guid.NewGuid().ToString("N"));

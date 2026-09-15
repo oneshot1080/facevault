@@ -27,8 +27,12 @@ Write-Host "Using the selected pre-provisioned backend runtime..." -ForegroundCo
 
 $PackageRoot = Join-Path "C:\fv" ([guid]::NewGuid().ToString("N").Substring(0, 8))
 $YoloModel = Join-Path $BackendDir "yolov8n.onnx"
+$InsightFacePoseData = Join-Path (Split-Path $PythonExe -Parent) "Lib\site-packages\insightface\data\objects\meanshape_68.pkl"
 if (-not (Test-Path -LiteralPath $YoloModel)) {
     throw "Exported YOLO model not found: $YoloModel"
+}
+if (-not (Test-Path -LiteralPath $InsightFacePoseData)) {
+    throw "InsightFace pose data not found: $InsightFacePoseData"
 }
 $env:YOLO_AUTOINSTALL = "False"
 $PyInstallerArgs = @(
@@ -38,7 +42,7 @@ $PyInstallerArgs = @(
     "--workpath", (Join-Path $PackageRoot "work"),
     "--specpath", (Join-Path $PackageRoot "spec"),
     "--collect-data", "insightface", "--collect-data", "onnxruntime",
-    "--collect-all", "sqlite_vec", "--exclude-module", "torch", "--add-data", "$YoloModel;.",
+    "--collect-all", "sqlite_vec", "--exclude-module", "torch", "--exclude-module", "tkinter", "--exclude-module", "_tkinter", "--exclude-module", "matplotlib", "--add-data", "$YoloModel;.", "--add-data", "$InsightFacePoseData;objects",
     (Join-Path $BackendDir "facevault\main.py")
 )
 
@@ -59,9 +63,20 @@ if ($LASTEXITCODE -eq 0) {
     $OutputDir = Join-Path $ProjectDir "bin\x64\Release\net8.0-windows10.0.19041.0\win-x64\publish"
     $PackagedBackend = Join-Path $PackageRoot "dist\facevault-backend"
     $BackendOutput = Join-Path $OutputDir "backend"
+    if (Test-Path -LiteralPath $BackendOutput) {
+        Remove-Item -LiteralPath $BackendOutput -Recurse -Force
+    }
     Copy-Item -LiteralPath $PackagedBackend -Destination $BackendOutput -Recurse -Force
     if (-not (Test-Path -LiteralPath (Join-Path $BackendOutput "facevault-backend.exe"))) {
         throw "Packaged backend executable was not copied to the release output."
+    }
+    $NonPublishDir = Join-Path $ProjectDir "bin\x64\Release\net8.0-windows10.0.19041.0\win-x64"
+    if (Test-Path -LiteralPath $NonPublishDir) {
+        $NonPublishBackend = Join-Path $NonPublishDir "backend"
+        if (Test-Path -LiteralPath $NonPublishBackend) {
+            Remove-Item -LiteralPath $NonPublishBackend -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        Copy-Item -LiteralPath $PackagedBackend -Destination $NonPublishBackend -Recurse -Force -ErrorAction SilentlyContinue
     }
     Write-Host "Executables are located in: $OutputDir" -ForegroundColor Gray
 } else {

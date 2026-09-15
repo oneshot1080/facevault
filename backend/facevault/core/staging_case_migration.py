@@ -161,3 +161,114 @@ def _record_body_hint_assignment(session: Session, payload: dict, photo: Photo |
             face_id=face_id, assignment_method="staging_migration",
         ))
     return True
+
+
+def reconcile_unidentified_subclusters(session: Session) -> dict[str, int]:
+    """Ensure subclusters without person_id are marked 'unidentified' and have staging items.
+    Also resolves orphaned staging items whose faces or photos were permanently deleted."""
+    from datetime import datetime
+    from facevault.db.models import Subcluster, SubclusterMember
+
+    reconciled = {"status_updated": 0, "staging_created": 0, "orphans_resolved": 0}
+
+    # 1. Update subclusters with person_id=None to status='unidentified'
+    active_no_person = (
+        session.query(Subcluster)
+        .filter(Subcluster.person_id.is_(None), Subcluster.status == "active")
+        .all()
+    )
+    for sub in active_no_person:
+        sub.status = "unidentified"
+        reconciled["status_updated"] += 1
+
+    # 2. Ensure each active/unidentified subcluster with person_id=None and member_count > 0 has a StagingItem
+    unidentified_subs = (
+        session.query(Subcluster)
+        .filter(
+            Subcluster.person_id.is_(None),
+            Subcluster.member_count > 0,
+            Subcluster.status.notin_(["dismissed", "ignored", "inactive"]),
+        )
+        .all()
+    )
+    for sub in unidentified_subs:
+        existing_item = (
+            session.query(StagingItem)
+            .filter(StagingItem.subcluster_id == sub.subcluster_id)
+            .first()
+        )
+        if existing_item is not None:
+            continue
+
+        # Find representative face
+        rep_face = None
+        members = session.query(SubclusterMember).filter_by(subcluster_id=sub.subcluster_id).all()
+        for m in members:
+            f = session.get(Face, m.face_id)
+            if f is not None:
+                rep_face = f
+                break
+
+        if rep_face is None and sub.exemplar_face_ids:
+            try:
+                ex_ids = json.loads(sub.exemplar_face_ids)
+                for fid in ex_ids:
+                    f = session.get(Face, fid)
+                    if f is not None:
+                        rep_face = f
+                        break
+            except Exception:
+                pass
+
+        if rep_face is None:
+            continue
+
+        item = StagingItem(
+            item_type="unidentified_group",
+            payload_json=json.dumps({
+                "subcluster_id": sub.subcluster_id,
+                "face_id": rep_face.face_id,
+                "member_count": sub.member_count,
+            }),
+            photo_id=rep_face.photo_id,
+            representative_face_id=rep_face.face_id,
+            subcluster_id=sub.subcluster_id,
+            review_state="open",
+            tags_json=json.dumps(["unidentified"]),
+        )
+        session.add(item)
+        reconciled["staging_created"] += 1
+
+    # 3. Resolve orphaned staging items
+    open_items = session.query(StagingItem).filter(StagingItem.resolution.is_(None)).all()
+    for it in open_items:
+        try:
+            payload = json.loads(it.payload_json) if it.payload_json else {}
+        except Exception:
+            payload = {}
+        fid = it.representative_face_id or payload.get("face_id")
+        pid = it.photo_id or payload.get("photo_id")
+        face = session.get(Face, fid) if fid else None
+        photo = session.get(Photo, pid) if pid else None
+        if it.item_type == "unidentified_group":
+            sub_id = it.subcluster_id or payload.get("subcluster_id")
+            sub = session.get(Subcluster, sub_id) if sub_id else None
+            if sub is None or (sub.member_count or 0) == 0:
+                it.resolution = "orphaned"
+                it.resolved_at = datetime.utcnow()
+                it.review_state = "resolved"
+                reconciled["orphans_resolved"] += 1
+            elif sub.person_id is not None and sub.status == "active":
+                it.resolution = f"auto_assigned:{sub.person_id}"
+                it.resolved_at = datetime.utcnow()
+                it.review_state = "resolved"
+                reconciled["orphans_resolved"] += 1
+        elif not face and not photo and it.item_type in {"uncertain_face", "body_hint"}:
+            it.resolution = "orphaned"
+            it.resolved_at = datetime.utcnow()
+            it.review_state = "resolved"
+            reconciled["orphans_resolved"] += 1
+
+    session.flush()
+    return reconciled
+

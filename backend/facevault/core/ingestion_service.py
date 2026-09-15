@@ -18,6 +18,7 @@ from facevault.core.assignment import assign_face_to_subclusters
 from facevault.core.rescan_service import remove_existing_photo, rebuild_subclusters, remap_staging_references
 from facevault.config import VIDEO_EXTENSIONS
 from facevault.core.file_hash import sha256_file
+from facevault.core.library_paths import to_extended_path
 
 
 class IngestDisposition(str, Enum):
@@ -31,6 +32,31 @@ class IngestResult:
     photo: Optional[Photo]
     disposition: IngestDisposition
     reason: str
+
+
+def _imread_unicode(file_path: str) -> Optional[np.ndarray]:
+    """Read image supporting Unicode/non-ASCII, long file paths, and HEIC/HEIF on Windows."""
+    p = Path(file_path)
+    if p.suffix.lower() in {".heic", ".heif"}:
+        try:
+            from PIL import Image
+            import pillow_heif
+            pillow_heif.register_heif_opener()
+            pil_img = Image.open(str(to_extended_path(file_path)))
+            rgb = np.array(pil_img.convert("RGB"))
+            return cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
+        except Exception:
+            return None
+    try:
+        data = np.fromfile(str(to_extended_path(file_path)), dtype=np.uint8)
+        if data.size == 0:
+            return None
+        img = cv2.imdecode(data, cv2.IMREAD_COLOR)
+        del data
+        return img
+    except Exception:
+        return None
+
 
 class IngestionService:
     DETECT_CONF_MIN = 0.5
@@ -72,10 +98,11 @@ class IngestionService:
             if existing and not force_reprocess:
                 if not Path(existing.file_path).is_file() and Path(file_path).is_file():
                     existing.file_path = file_path
-                self.uow.commit()
-                self.uow.session.refresh(existing)
-                self.uow.session.expunge(existing)
-                return IngestResult(existing, IngestDisposition.INGESTED, "rebound_missing_path")
+                    self.uow.commit()
+                    self.uow.session.refresh(existing)
+                    self.uow.session.expunge(existing)
+                    return IngestResult(existing, IngestDisposition.INGESTED, "rebound_missing_path")
+                return IngestResult(None, IngestDisposition.SKIPPED, "existing_hash")
 
             result = self.face_engine.analyze_video(Path(file_path)) if self.face_engine else None
             if force_reprocess and (result is None or result.error):
@@ -113,6 +140,8 @@ class IngestionService:
                     batch_id=batch_id,
                 )
                 self.uow.commit()
+                self.uow.session.refresh(photo)
+                self.uow.session.expunge(photo)
                 if result is not None and result.error:
                     return IngestResult(photo, IngestDisposition.CORRUPT, "decoder_failed")
                 return IngestResult(photo, IngestDisposition.INGESTED, "new_file")
@@ -183,6 +212,8 @@ class IngestionService:
                 batch_id=batch_id,
             )
             self.uow.commit()
+            self.uow.session.refresh(photo)
+            self.uow.session.expunge(photo)
             return IngestResult(photo, IngestDisposition.INGESTED, "new_file")
 
     def ingest_file(self, file_path: str, batch_id: str = None, force_reprocess: bool = False) -> IngestResult:
@@ -211,7 +242,7 @@ class IngestionService:
                     return IngestResult(existing, IngestDisposition.INGESTED, "rebound_missing_path")
                 return IngestResult(None, IngestDisposition.SKIPPED, "existing_hash")
 
-            image = cv2.imread(file_path)
+            image = _imread_unicode(file_path)
             if image is None:
                 if removal is not None:
                     self.uow.rollback()
@@ -256,6 +287,7 @@ class IngestionService:
                 if app and hasattr(app, "get"):
                     rgb = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
                     detected_faces = app.get(rgb)
+                    del rgb
                 elif hasattr(self.face_engine, "detect_faces"):
                     detected_faces = self.face_engine.detect_faces(image)
 
@@ -367,6 +399,7 @@ class IngestionService:
             if self.yolo_engine:
                 if hasattr(self.yolo_engine, "detect_bodies"):
                     detected_bodies = self.yolo_engine.detect_bodies(image)
+            del image
 
             # Save bodies
             body_records = []

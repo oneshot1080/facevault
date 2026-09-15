@@ -46,6 +46,28 @@ namespace FaceVault.Services
             => _service.ResolveStagingItemAsync(request.StagingId, request.Resolution);
     }
 
+    public sealed record ResolveStagingBatchCommand(IReadOnlyList<int> StagingIds, string Resolution)
+        : IUserActionCommand<ActionResult>;
+
+    public sealed class ResolveStagingBatchCommandHandler : IRequestHandler<ResolveStagingBatchCommand, ActionResult>
+    {
+        private readonly IBackendClient _service;
+        public ResolveStagingBatchCommandHandler(IBackendClient service) => _service = service;
+        public Task<ActionResult> Handle(ResolveStagingBatchCommand request, CancellationToken cancellationToken)
+            => _service.ResolveStagingItemsAsync(request.StagingIds, request.Resolution);
+    }
+
+    public sealed record AutoClassifyStagingCommand()
+        : IUserActionCommand<AutoClassifyResult>;
+
+    public sealed class AutoClassifyStagingCommandHandler : IRequestHandler<AutoClassifyStagingCommand, AutoClassifyResult>
+    {
+        private readonly IBackendClient _service;
+        public AutoClassifyStagingCommandHandler(IBackendClient service) => _service = service;
+        public Task<AutoClassifyResult> Handle(AutoClassifyStagingCommand request, CancellationToken cancellationToken)
+            => _service.AutoClassifyStagingAsync();
+    }
+
     public sealed record RenamePersonCommand(int PersonId, string NewName)
         : IUserActionCommand<ActionResult>;
 

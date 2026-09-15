@@ -15,6 +15,7 @@ namespace FaceVault
         public MainWindow()
         {
             this.InitializeComponent();
+            MouseWheelScrollHelper.EnableForWindow(this);
             NavView.SelectionChanged += NavView_SelectionChanged;
             ContentFrame.Navigate(typeof(DashboardPage));
             _ = RefreshGpuInfoAsync();
@@ -64,6 +65,7 @@ namespace FaceVault
         {
             try
             {
+                await Task.Delay(1500);
                 var result = await _backendClient.RunGpuBenchmarkAsync();
                 GpuNameText.Text = result.DeviceName;
                 GpuDetailText.Text = $"{result.BackendUsed} — {result.IterationsPerSecond:F1} it/s";

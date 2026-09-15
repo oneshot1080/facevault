@@ -54,12 +54,14 @@ class _HttpHandler(BaseHTTPRequestHandler):
             return
         if not self.parse_request() or not self._authenticated():
             return
+        logger.info("HTTP request starting: %s %s", self.command, self.path)
         handler = getattr(self, f"do_{self.command}", None)
         if handler is None:
             self._error(404, "not_found", "Not found")
             return
         handler()
         self.wfile.flush()
+        logger.info("HTTP request finished: %s %s", self.command, self.path)
 
     def do_GET(self) -> None:
         self._dispatch(self._do_get)
@@ -142,7 +144,16 @@ class _HttpHandler(BaseHTTPRequestHandler):
             ).start()
             return
         if path == "/operations/gpu-benchmark":
+            content_length = int(self.headers.get("Content-Length", 0) or 0)
+            if content_length > 0:
+                self.rfile.read(content_length)
             self._invoke(api.run_gpu_benchmark)
+            return
+        if path == "/staging/auto-classify":
+            content_length = int(self.headers.get("Content-Length", 0) or 0)
+            if content_length > 0:
+                self.rfile.read(content_length)
+            self._invoke(api.auto_classify_staging)
             return
         if path.startswith("/events/") and path.endswith("/undo"):
             parts = path.strip("/").split("/")
@@ -327,7 +338,7 @@ class _HttpHandler(BaseHTTPRequestHandler):
         except InternalApiError:
             self._error(500, "internal_error", "Internal server error")
         except Exception as exc:
-            logger.error("HTTP API request failed: %s", type(exc).__name__)
+            logger.exception("HTTP API request failed: %s", exc)
             self._error(500, "internal_error", "Internal server error")
 
     def _invoke(self, method, *args, **kwargs) -> None:
@@ -541,8 +552,14 @@ class HttpServerController:
     def _serve(self) -> None:
         try:
             while not self._stopping.is_set():
-                self._server.handle_request()
+                try:
+                    self._server.handle_request()
+                except Exception:
+                    logger.exception("Exception in _server.handle_request")
+        except Exception:
+            logger.exception("Fatal error in HTTP server loop")
         finally:
+            logger.info("HTTP server loop exited; closing server")
             self._server.server_close()
             self._closed.set()
 

@@ -130,8 +130,19 @@ def remove_existing_photo(session: Session, file_path: str, file_hash: str) -> R
             item.photo_id = None
             item.representative_face_id = None
             item.subcluster_id = None
-    if subcluster_ids:
-        session.query(SubclusterMember).filter(SubclusterMember.face_id.in_(face_ids)).delete(synchronize_session=False)
+    if face_ids:
+        session.query(PhotoIdentityAssignment).filter(
+            PhotoIdentityAssignment.face_id.in_(face_ids)
+        ).update({PhotoIdentityAssignment.face_id: None}, synchronize_session=False)
+        session.query(StagingItem).filter(
+            StagingItem.representative_face_id.in_(face_ids)
+        ).update({StagingItem.representative_face_id: None}, synchronize_session=False)
+        session.query(Body).filter(
+            Body.linked_face_id.in_(face_ids)
+        ).update({Body.linked_face_id: None}, synchronize_session=False)
+        session.query(SubclusterMember).filter(
+            SubclusterMember.face_id.in_(face_ids)
+        ).delete(synchronize_session=False)
     session.query(Body).filter(Body.photo_id == photo_id).delete(synchronize_session=False)
     embedding_ids = {face.embedding_id for face in faces if face.embedding_id is not None}
     session.query(Face).filter(Face.photo_id == photo_id).delete(synchronize_session=False)

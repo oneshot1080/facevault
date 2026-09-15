@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from facevault.db.models import AppConfig, EventLog, Person, Photo, Subcluster
 from facevault.core.file_hash import sha256_file
+from facevault.core.library_paths import to_extended_path
 
 
 @dataclass(frozen=True)
@@ -96,14 +97,14 @@ class UndoService:
             current = Path(photo.file_path)
             expected = Path(after.get("file_path", ""))
             original = Path(before.get("file_path", ""))
-            if not expected or not original or current != expected or not expected.is_file():
+            if not expected or not original or current != expected or not to_extended_path(expected).is_file():
                 raise FileNotFoundError(f"Filesystem changed for photo {event.target_id}; expected {expected}")
             if photo.file_hash and sha256_file(expected) != photo.file_hash:
                 raise FileNotFoundError(f"Filesystem content changed for photo {event.target_id}")
-            if original.exists():
+            if to_extended_path(original).exists():
                 raise FileNotFoundError(f"Undo destination already exists: {original}")
-            original.parent.mkdir(parents=True, exist_ok=True)
-            shutil.move(str(expected), str(original))
+            to_extended_path(original.parent).mkdir(parents=True, exist_ok=True)
+            shutil.move(str(to_extended_path(expected)), str(to_extended_path(original)))
             photo.file_path = str(original)
         elif event.target_type == "config":
             for key, value in before.items():

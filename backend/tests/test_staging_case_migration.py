@@ -195,3 +195,74 @@ def test_startup_keeps_stale_body_hint_open_without_rolling_back_other_cases(tmp
         assert session.query(PhotoIdentityAssignment).count() == 0
     finally:
         session.close()
+
+
+def test_reconcile_unidentified_subclusters(session):
+    from facevault.core.staging_case_migration import reconcile_unidentified_subclusters
+    from facevault.db.models import Subcluster, SubclusterMember, Face, Photo, StagingItem
+
+    # 1. Subcluster with person_id=None and status='active'
+    sub1 = Subcluster(person_id=None, status="active", member_count=2, exemplar_face_ids=json.dumps([1]))
+    photo = Photo(file_path="sample.jpg", file_hash="hash1", status="active")
+    session.add_all([sub1, photo])
+    session.flush()
+    face = Face(photo_id=photo.photo_id)
+    session.add(face)
+    session.flush()
+    session.add(SubclusterMember(subcluster_id=sub1.subcluster_id, face_id=face.face_id, distance_to_nearest_exemplar=0.0))
+
+    # 2. Orphaned staging item (referencing non-existent face 99999 and photo 88888)
+    orphan = StagingItem(
+        item_type="uncertain_face",
+        payload_json=json.dumps({"face_id": 99999, "photo_id": 88888}),
+        review_state="open"
+    )
+    session.add(orphan)
+    session.commit()
+
+    summary = reconcile_unidentified_subclusters(session)
+    assert summary["status_updated"] == 1
+    assert summary["staging_created"] == 1
+    assert summary["orphans_resolved"] == 1
+
+    session.refresh(sub1)
+    assert sub1.status == "unidentified"
+
+    created = session.query(StagingItem).filter_by(subcluster_id=sub1.subcluster_id).one()
+    assert created.item_type == "unidentified_group"
+    assert created.representative_face_id == face.face_id
+
+    session.refresh(orphan)
+    assert orphan.resolution == "orphaned"
+
+
+def test_reconcile_unidentified_subclusters_auto_resolves_assigned(session):
+    from facevault.core.staging_case_migration import reconcile_unidentified_subclusters
+    from facevault.db.models import Subcluster, Person, StagingItem
+
+    person = Person(display_name="Resolved Target", status="active")
+    session.add(person)
+    session.flush()
+
+    # Active subcluster already assigned to person
+    sub = Subcluster(person_id=person.person_id, status="active", member_count=1)
+    session.add(sub)
+    session.flush()
+
+    # Open staging item for this subcluster
+    item = StagingItem(
+        item_type="unidentified_group",
+        subcluster_id=sub.subcluster_id,
+        payload_json=json.dumps({"subcluster_id": sub.subcluster_id}),
+        review_state="open"
+    )
+    session.add(item)
+    session.commit()
+
+    summary = reconcile_unidentified_subclusters(session)
+    assert summary["orphans_resolved"] == 1
+
+    session.refresh(item)
+    assert item.resolution == f"auto_assigned:{person.person_id}"
+    assert item.review_state == "resolved"
+    assert item.resolved_at is not None

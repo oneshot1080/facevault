@@ -19,7 +19,7 @@ class InferenceEngineCache:
         if yolo_factory is None:
             from facevault.engine.yolo_engine import YoloEngine
 
-            yolo_factory = YoloEngine
+            yolo_factory = lambda backend="directml", device_id=0: YoloEngine(backend=backend, device_id=device_id)
         self._face_factory = face_factory
         self._yolo_factory = yolo_factory
         self._lock = threading.Lock()
@@ -27,13 +27,22 @@ class InferenceEngineCache:
         self._engines: tuple[object, object] | None = None
 
     def get(self, backend: str, device_id: int) -> tuple[object, object]:
+        import logging
+        _cache_logger = logging.getLogger(__name__)
         key = (backend, device_id)
         with self._lock:
             if self._key != key or self._engines is None:
+                _cache_logger.info("InferenceEngineCache: instantiating engines for backend=%s device_id=%d", backend, device_id)
                 face_engine = self._face_factory(backend, device_id)
-                yolo_engine = self._yolo_factory()
+                try:
+                    yolo_engine = self._yolo_factory(backend, device_id)
+                except TypeError:
+                    yolo_engine = self._yolo_factory()
+                _cache_logger.info("InferenceEngineCache: initializing face_engine...")
                 face_engine.initialize()
+                _cache_logger.info("InferenceEngineCache: initializing yolo_engine...")
                 yolo_engine.initialize()
+                _cache_logger.info("InferenceEngineCache: both engines initialized.")
                 self._key = key
                 self._engines = (face_engine, yolo_engine)
             return self._engines

@@ -206,7 +206,13 @@ public sealed class ScanSessionCoordinator : IScanSessionCoordinator
     private void ProcessProgressUpdate(string path, OperationDto update, out bool terminal)
     {
         Interlocked.Increment(ref _receivedProgressCount);
-        if (!string.IsNullOrEmpty(update.StatusMessage) || !string.IsNullOrEmpty(update.CurrentFile))
+        if (update.FileLogs is { Count: > 0 })
+        {
+            _presenter = new ScanProgressPresenter();
+            foreach (var line in update.FileLogs)
+                _presenter.AppendLog(line);
+        }
+        else if (!string.IsNullOrEmpty(update.StatusMessage) || !string.IsNullOrEmpty(update.CurrentFile))
         {
             _presenter.AppendLog($"{update.StatusMessage} - File: {update.CurrentFile}");
         }

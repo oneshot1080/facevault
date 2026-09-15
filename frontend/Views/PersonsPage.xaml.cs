@@ -45,11 +45,6 @@ namespace FaceVault.Views
         public string DisplayText => $"ID: {Id} | Samples: {SampleCount} | Threshold: {DynamicThreshold:F3}";
     }
 
-    public sealed class ScanActivityItem
-    {
-        public string Text { get; init; } = "";
-    }
-
     public partial class PersonsPage : Page
     {
         private readonly IBackendClient _backendClient;
@@ -57,7 +52,7 @@ namespace FaceVault.Views
         private List<PersonViewModel> _allPersons = new List<PersonViewModel>();
         private ObservableCollection<PersonViewModel> _filteredPersons = new ObservableCollection<PersonViewModel>();
         private readonly ObservableCollection<PhotoItemViewModel> _selectedPhotos = new();
-        private readonly ObservableCollection<ScanActivityItem> _scanActivity = new();
+        private Stream? _activeVideoStream;
 
         public PersonsPage()
         {
@@ -66,20 +61,23 @@ namespace FaceVault.Views
             _commandBus = new UserActionCommandBus(_backendClient);
             PersonsListView.ItemsSource = _filteredPersons;
             PersonPhotosGridView.ItemsSource = _selectedPhotos;
-            ScanActivityList.ItemsSource = _scanActivity;
+            MouseWheelScrollHelper.Attach(PersonsListView);
+            MouseWheelScrollHelper.Attach(PersonPhotosGridView);
             this.Loaded += PersonsPage_Loaded;
             this.Unloaded += PersonsPage_Unloaded;
         }
 
-        private void PersonsPage_Unloaded(object sender, RoutedEventArgs e) =>
+        private void PersonsPage_Unloaded(object sender, RoutedEventArgs e)
+        {
             AppDataChangeNotifier.ScanCompleted -= OnScanCompleted;
+            CloseActiveMedia();
+        }
 
         private async void OnScanCompleted(object? sender, EventArgs e)
         {
             if (IsLoaded)
             {
                 await LoadPersonsAsync();
-                await LoadScanActivityAsync();
             }
         }
 
@@ -87,34 +85,6 @@ namespace FaceVault.Views
         {
             AppDataChangeNotifier.ScanCompleted += OnScanCompleted;
             await LoadPersonsAsync();
-            await LoadScanActivityAsync();
-        }
-
-        private async Task LoadScanActivityAsync()
-        {
-            _scanActivity.Clear();
-            var events = await _backendClient.GetEventLogAsync("all", limit: 200);
-            foreach (var entry in events.Items)
-            {
-                if (entry.EventType != "photo_organized") continue;
-                try
-                {
-                    using var state = JsonDocument.Parse(entry.AfterState);
-                    var root = state.RootElement;
-                    var path = root.TryGetProperty("file_path", out var filePath) ? filePath.GetString() : "scanned file";
-                    var name = root.TryGetProperty("person_name", out var personName) ? personName.GetString() : "Unknown";
-                    var action = root.TryGetProperty("action", out var operation) ? operation.GetString() : "moved";
-                    _scanActivity.Add(new ScanActivityItem
-                    {
-                        Text = $"{System.IO.Path.GetFileName(path)} → {name}{(action == "copied" ? " (copy)" : "")}",
-                    });
-                }
-                catch (JsonException)
-                {
-                    // Ignore malformed legacy events.
-                }
-                if (_scanActivity.Count == 200) break;
-            }
         }
 
         private Task LoadConsoleLogsAsync()
@@ -141,19 +111,26 @@ namespace FaceVault.Views
                 SelectedPersonSampleCountText.Text = selected.SampleCount.ToString();
                 SelectedPersonThresholdText.Text = selected.DynamicThreshold.ToString("F4");
 
+                Uri? avatarUri = null;
                 foreach (var path in selected.Item.PhotoPaths)
                 {
                     _selectedPhotos.Add(new PhotoItemViewModel { FilePath = path });
+
+                    if (avatarUri == null)
+                    {
+                        var ext = Path.GetExtension(path);
+                        if (!PhotoItemViewModel.IsVideoExtension(ext) && LocalMediaUriPolicy.TryCreate(path, out var u) && u != null)
+                        {
+                            avatarUri = u;
+                        }
+                    }
                 }
 
-                if (selected.Item.PhotoPaths.Count > 0)
+                if (avatarUri != null)
                 {
                     try
                     {
-                        if (LocalMediaUriPolicy.TryCreate(selected.Item.PhotoPaths[0], out var uri))
-                            PersonAvatarImage.Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(uri);
-                        else
-                            StatusText.Text = "Preview unavailable: source is missing.";
+                        PersonAvatarImage.Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(avatarUri) { DecodePixelWidth = 160 };
                     }
                     catch
                     {
@@ -484,7 +461,6 @@ namespace FaceVault.Views
                 }
                 LogToConsole("Force rescan completed successfully!");
                 await LoadPersonsAsync();
-                await LoadScanActivityAsync();
             }
             catch (Exception ex)
             {
@@ -652,66 +628,139 @@ namespace FaceVault.Views
             }
         }
 
-        private void PhotoItem_DoubleTapped(object sender, Microsoft.UI.Xaml.Input.DoubleTappedRoutedEventArgs e)
+        private async void PhotoItem_DoubleTapped(object sender, Microsoft.UI.Xaml.Input.DoubleTappedRoutedEventArgs e)
         {
             var border = sender as Border;
             var photo = border?.DataContext as PhotoItemViewModel;
-            if (photo != null)
+            if (photo == null) return;
+
+            CloseActiveMedia();
+            PreviewTitle.Text = photo.Name;
+            PreviewOverlay.Visibility = Visibility.Visible;
+
+            if (photo.IsVideo)
             {
-                PreviewTitle.Text = photo.Name;
-                PreviewOverlay.Visibility = Visibility.Visible;
-                
-                if (photo.IsVideo)
+                LargePreviewImage.Visibility = Visibility.Collapsed;
+                LargePreviewVideo.Visibility = Visibility.Visible;
+
+                var cleanPath = LocalMediaUriPolicy.NormalizePath(photo.FilePath);
+                if (string.IsNullOrWhiteSpace(cleanPath) || !File.Exists(cleanPath))
                 {
-                    LargePreviewImage.Visibility = Visibility.Collapsed;
-                    LargePreviewVideo.Visibility = Visibility.Visible;
+                    StatusText.Text = $"Video unavailable: file not found ({photo.Name})";
+                    PreviewOverlay.Visibility = Visibility.Collapsed;
+                    return;
+                }
+
+                Windows.Media.Core.MediaSource? mediaSource = null;
+                if (LocalMediaUriPolicy.TryCreate(cleanPath, out var videoUri) && videoUri != null)
+                {
                     try
                     {
-                        if (!LocalMediaUriPolicy.TryCreate(photo.FilePath, out var uri))
-                        {
-                            StatusText.Text = "Preview unavailable: source is missing.";
-                            PreviewOverlay.Visibility = Visibility.Collapsed;
-                            return;
-                        }
-                        LargePreviewVideo.Source = Windows.Media.Core.MediaSource.CreateFromUri(uri);
-                        LargePreviewVideo.MediaPlayer.Play();
+                        mediaSource = Windows.Media.Core.MediaSource.CreateFromUri(videoUri);
                     }
-                    catch (Exception ex)
+                    catch (Exception exUri)
                     {
-                        System.Diagnostics.Debug.WriteLine("Video preview error: " + ex.Message);
+                        System.Diagnostics.Debug.WriteLine($"[WARN] Uri loading failed: {exUri.Message}");
                     }
                 }
-                else
+
+                if (mediaSource == null)
                 {
-                    LargePreviewVideo.Visibility = Visibility.Collapsed;
-                    LargePreviewImage.Visibility = Visibility.Visible;
                     try
                     {
-                        if (!LocalMediaUriPolicy.TryCreate(photo.FilePath, out var uri))
-                        {
-                            StatusText.Text = "Preview unavailable: source is missing.";
-                            PreviewOverlay.Visibility = Visibility.Collapsed;
-                            return;
-                        }
-                        LargePreviewImage.Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(uri);
+                        _activeVideoStream = File.Open(cleanPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                        var randomStream = _activeVideoStream.AsRandomAccessStream();
+                        var mime = cleanPath.EndsWith(".webm", StringComparison.OrdinalIgnoreCase) ? "video/webm"
+                            : cleanPath.EndsWith(".mkv", StringComparison.OrdinalIgnoreCase) ? "video/x-matroska"
+                            : "video/mp4";
+                        mediaSource = Windows.Media.Core.MediaSource.CreateFromStream(randomStream, mime);
                     }
-                    catch (Exception ex)
+                    catch (Exception exStream)
                     {
-                        System.Diagnostics.Debug.WriteLine("Image preview error: " + ex.Message);
+                        System.Diagnostics.Debug.WriteLine($"[WARN] Stream loading failed: {exStream.Message}");
+                        try
+                        {
+                            var storageFile = await Windows.Storage.StorageFile.GetFileFromPathAsync(cleanPath);
+                            mediaSource = Windows.Media.Core.MediaSource.CreateFromStorageFile(storageFile);
+                        }
+                        catch (Exception exStorage)
+                        {
+                            System.Diagnostics.Debug.WriteLine($"[WARN] StorageFile loading failed: {exStorage.Message}");
+                        }
                     }
+                }
+
+                if (mediaSource == null)
+                {
+                    StatusText.Text = $"Cannot load video source: {photo.Name}";
+                    CloseActiveMedia();
+                    PreviewOverlay.Visibility = Visibility.Collapsed;
+                    return;
+                }
+
+                LargePreviewVideo.Source = mediaSource;
+                try
+                {
+                    LargePreviewVideo.MediaPlayer?.Play();
+                }
+                catch { }
+            }
+            else
+            {
+                LargePreviewVideo.Visibility = Visibility.Collapsed;
+                LargePreviewImage.Visibility = Visibility.Visible;
+
+                var cleanPath = LocalMediaUriPolicy.NormalizePath(photo.FilePath);
+                if (!LocalMediaUriPolicy.TryCreate(cleanPath, out var uri) || uri == null)
+                {
+                    StatusText.Text = $"Image unavailable: file not found ({photo.Name})";
+                    PreviewOverlay.Visibility = Visibility.Collapsed;
+                    return;
+                }
+
+                try
+                {
+                    LargePreviewImage.Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(uri) { DecodePixelWidth = 1600 };
+                }
+                catch (Exception ex)
+                {
+                    System.Diagnostics.Debug.WriteLine("Image preview error: " + ex.Message);
+                    StatusText.Text = $"Failed to load image: {ex.Message}";
+                    PreviewOverlay.Visibility = Visibility.Collapsed;
                 }
             }
         }
 
-        private void ClosePreview_Click(object sender, RoutedEventArgs e)
+        private void CloseActiveMedia()
         {
             try
             {
                 LargePreviewVideo.MediaPlayer?.Pause();
                 LargePreviewVideo.Source = null;
             }
-            catch {}
+            catch { }
+
+            if (_activeVideoStream != null)
+            {
+                try { _activeVideoStream.Dispose(); } catch { }
+                _activeVideoStream = null;
+            }
+
+            LargePreviewImage.Source = null;
+        }
+
+        private void ClosePreview_Click(object sender, RoutedEventArgs e)
+        {
+            CloseActiveMedia();
             PreviewOverlay.Visibility = Visibility.Collapsed;
+        }
+
+        private void PreviewOverlay_Tapped(object sender, Microsoft.UI.Xaml.Input.TappedRoutedEventArgs e)
+        {
+            if (ReferenceEquals(e.OriginalSource, PreviewOverlay))
+            {
+                ClosePreview_Click(sender, e);
+            }
         }
     }
 }

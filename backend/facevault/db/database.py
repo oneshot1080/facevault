@@ -49,8 +49,12 @@ def init_db(db_path: Path | None = None) -> None:
             
         cursor = dbapi_conn.cursor()
         cursor.execute("PRAGMA journal_mode=WAL")
+        cursor.execute("PRAGMA synchronous=NORMAL")
         cursor.execute("PRAGMA foreign_keys=ON")
         cursor.execute("PRAGMA busy_timeout=30000")
+        cursor.execute("PRAGMA cache_size=-64000")
+        cursor.execute("PRAGMA temp_store=MEMORY")
+        cursor.execute("PRAGMA mmap_size=268435456")
         cursor.close()
 
     Base.metadata.create_all(_engine)
@@ -80,20 +84,30 @@ def init_db(db_path: Path | None = None) -> None:
             committed_operation_ids,
         )
         from facevault.core.location_migration import backfill_photo_locations
-        from facevault.db.models import Photo, PhotoLocation
+        from facevault.db.models import EventLog, Photo, PhotoLocation
+        data_error_photo_ids = normalization_session.query(EventLog.target_id).filter(
+            EventLog.event_type == "data_error",
+            EventLog.target_type == "photo",
+        )
         has_unmigrated = (
             normalization_session.query(Photo.photo_id)
             .filter(~Photo.photo_id.in_(normalization_session.query(PhotoLocation.photo_id)))
+            .filter(~Photo.photo_id.in_(data_error_photo_ids))
             .first()
             is not None
         )
         if has_unmigrated:
             backfill_photo_locations(normalization_session, config.output_dir)
+        from facevault.core.staging_case_migration import (
+            normalize_unresolved_staging_cases,
+            reconcile_unidentified_subclusters,
+        )
         normalize_unresolved_staging_cases(
             normalization_session,
             config.output_dir,
             config.staging_preview_dir,
         )
+        reconcile_unidentified_subclusters(normalization_session)
         normalization_session.commit()
     except Exception:
         normalization_session.rollback()

@@ -8,12 +8,18 @@ __pycache__/
 *.egg-info/
 
 # .NET build output
-[Bb]in/
-[Oo]bj/
+**/[Bb]in/
+**/[Oo]bj/
 
 # Locally exported runtime models and logs
 backend/yolov8n.onnx
 frontend_startup.log
+
+# Caches and temporary directories
+.uv-cache/
+.vs/
+.vscode/
+.superpowers/
 
 # GitNexus-generated assistant context
 .claude/
