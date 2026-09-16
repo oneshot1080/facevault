@@ -71,7 +71,13 @@ def test_production_models_ingest_refine_merge_undo(tmp_path):
         ).one()
         session.delete(second_member)
         original_sub.member_count = 1
-        source = session.get(Person, original_sub.person_id)
+        source = session.get(Person, original_sub.person_id) if original_sub.person_id else None
+        if source is None:
+            source = Person(display_name="ProductionSource", status="active")
+            session.add(source)
+            session.flush()
+            original_sub.person_id = source.person_id
+            source.primary_subcluster_id = original_sub.subcluster_id
         target = Person(display_name="ProductionTarget", status="active")
         session.add(target)
         session.flush()

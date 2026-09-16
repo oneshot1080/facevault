@@ -784,6 +784,9 @@ def test_gpu_benchmark_uses_camel_case_fields(resource_server, monkeypatch):
         _active_backend = "cpu"
         _app = App()
 
+        def detect_faces(self, _image):
+            return self._app.get(_image)
+
     monkeypatch.setattr(resource_server.backend_api, "_get_engines", lambda *_args: (Engine(), None))
     monkeypatch.setattr(subprocess, "run", lambda *_args, **_kwargs: subprocess.CompletedProcess([], 0, "Test GPU\n", ""))
     status, payload = request(resource_server, "POST", "/operations/gpu-benchmark")

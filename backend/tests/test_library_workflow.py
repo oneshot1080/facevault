@@ -25,6 +25,7 @@ import numpy as np
 import pytest
 
 from facevault.config import Config
+from facevault.engine.face_engine import FaceEngine
 from facevault.core.file_hash import sha256_file
 from facevault.core.staging_allocation_service import StagingAllocationService
 from facevault.db.database import get_session, init_db
@@ -56,7 +57,7 @@ class FakeWorkflowFaceEngine:
     """Deterministic face detection engine for the workflow acceptance test."""
 
     def detect_faces(self, image: np.ndarray):
-        marker = int(image[0, 0, 0])
+        marker = int(image[8, 8, 0])
         if marker == 1:
             # loose-nhung: 1 face matching Nhung
             return [
@@ -71,13 +72,13 @@ class FakeWorkflowFaceEngine:
             # loose-group: 2 faces, one matching Nhung and one matching Ha
             return [
                 SimpleNamespace(
-                    bbox=np.array([10, 10, 45, 90], dtype=np.float32),
+                    bbox=np.array([10, 10, 60, 90], dtype=np.float32),
                     det_score=0.95,
                     embedding=V_NHUNG,
                     pose=(0.0, 0.0),
                 ),
                 SimpleNamespace(
-                    bbox=np.array([55, 10, 90, 90], dtype=np.float32),
+                    bbox=np.array([40, 10, 90, 90], dtype=np.float32),
                     det_score=0.95,
                     embedding=V_HA,
                     pose=(0.0, 0.0),
@@ -327,7 +328,9 @@ def build_library_tree(root: Path, tree_spec: dict[str, bytes]) -> Path:
             dest.write_bytes(content)
         elif rel_path in marker_map:
             marker = marker_map[rel_path]
-            img = np.full((100, 100, 3), marker, dtype=np.uint8)
+            rng = np.random.RandomState(42 + marker)
+            img = rng.randint(0, 256, (100, 100, 3), dtype=np.uint8)
+            img[0:16, 0:16] = marker
             cv2.imwrite(str(dest), img)
         else:
             if rel_path.endswith((".jpg", ".jpeg", ".png")):
@@ -357,7 +360,7 @@ def app(tmp_path, monkeypatch):
 
         model_ver = ModelVersion(
             model_name="buffalo_l",
-            version_tag="latest",
+            version_tag=FaceEngine.MODEL_VERSION_TAG,
             dim=512,
             activated_at=datetime.utcnow(),
         )

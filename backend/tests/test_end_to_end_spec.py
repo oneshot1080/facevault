@@ -48,9 +48,10 @@ def test_ingest_refine_merge_and_undo_flow(tmp_path):
     Session = sessionmaker(bind=engine)
     first = tmp_path / "first.jpg"
     second = tmp_path / "second.jpg"
-    image = np.full((100, 100, 3), 180, dtype=np.uint8)
-    cv2.imwrite(str(first), image)
-    cv2.imwrite(str(second), image - 10)
+    image1 = np.random.RandomState(42).randint(0, 256, (100, 100, 3), dtype=np.uint8)
+    image2 = np.random.RandomState(43).randint(0, 256, (100, 100, 3), dtype=np.uint8)
+    cv2.imwrite(str(first), image1)
+    cv2.imwrite(str(second), image2)
 
     for path, vector in ((first, np.array([1.0, 0.0], dtype=np.float32)),
                          (second, np.array([0.0, 1.0], dtype=np.float32))):
