@@ -51,6 +51,7 @@ class PersonRecord:
 class FaceEngine:
     """Wraps InsightFace FaceAnalysis for detection + recognition."""
 
+    MODEL_VERSION_TAG = "bgr-v1"
     SUPPORTED_EXT: frozenset[str] = frozenset({
         ".jpg", ".jpeg", ".png", ".bmp",
         ".webp", ".tiff", ".tif",
@@ -122,6 +123,12 @@ class FaceEngine:
     # Image analysis
     # ------------------------------------------------------------------
 
+    def detect_faces(self, image_bgr: np.ndarray) -> list:
+        """Detect faces from an OpenCV BGR image without channel conversion."""
+        if self._app is None:
+            raise RuntimeError("Call initialize() first.")
+        return self._app.get(image_bgr)
+
     def analyze_image(self, img_path: str | Path) -> FaceResult:
         """Detect faces and return embedding of the largest face."""
         if self._app is None:
@@ -148,6 +155,8 @@ class FaceEngine:
 
                     pil_img = Image.open(str(p))
                     rgb = np.array(pil_img.convert("RGB"))
+                    bgr = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
+                    del rgb
                 except ImportError:
                     return FaceResult(has_face=False, error="pillow-heif library is required for HEIC/HEIF images")
             else:
@@ -156,11 +165,9 @@ class FaceEngine:
                 del nparr
                 if bgr is None:
                     return FaceResult(has_face=False, error="cv2 could not read image")
-                rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
-                del bgr
 
-            faces = self._app.get(rgb)
-            del rgb
+            faces = self.detect_faces(bgr)
+            del bgr
             if not faces:
                 return FaceResult(has_face=False, face_count=0)
 
@@ -384,9 +391,7 @@ class FaceEngine:
                 if not ret or frame is None:
                     continue
                 
-                rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-                faces = self._app.get(rgb)
-                del rgb
+                faces = self.detect_faces(frame)
                 if faces:
                     for f in faces:
                         all_detected_faces.append(f)
@@ -431,9 +436,7 @@ class FaceEngine:
                 if not ret or frame is None:
                     continue
                 
-                rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-                faces = self._app.get(rgb)
-                del rgb
+                faces = self.detect_faces(frame)
                 if faces:
                     for f in faces:
                         embeddings.append(f.embedding)

@@ -80,6 +80,28 @@ class IngestionService:
     def _hash_file(self, file_path: str) -> str:
         return sha256_file(file_path)
 
+    def _current_model_version(self, dim: int) -> ModelVersion:
+        model_ver = self.uow.session.query(ModelVersion).filter_by(
+            model_name="buffalo_l", version_tag=FaceEngine.MODEL_VERSION_TAG
+        ).first()
+        if model_ver:
+            return model_ver
+
+        now = datetime.utcnow()
+        self.uow.session.query(ModelVersion).filter(
+            ModelVersion.model_name == "buffalo_l",
+            ModelVersion.deprecated_at.is_(None),
+        ).update({ModelVersion.deprecated_at: now}, synchronize_session=False)
+        model_ver = ModelVersion(
+            model_name="buffalo_l",
+            version_tag=FaceEngine.MODEL_VERSION_TAG,
+            dim=dim,
+            activated_at=now,
+        )
+        self.uow.session.add(model_ver)
+        self.uow.session.flush()
+        return model_ver
+
     def _ingest_video(self, file_path: str, batch_id: str = None, force_reprocess: bool = False) -> IngestResult:
         if not force_reprocess:
             with self.uow:
@@ -146,18 +168,7 @@ class IngestionService:
                     return IngestResult(photo, IngestDisposition.CORRUPT, "decoder_failed")
                 return IngestResult(photo, IngestDisposition.INGESTED, "new_file")
 
-            model_ver = self.uow.session.query(ModelVersion).filter_by(
-                model_name="buffalo_l", version_tag="latest"
-            ).first()
-            if not model_ver:
-                model_ver = ModelVersion(
-                    model_name="buffalo_l",
-                    version_tag="latest",
-                    dim=len(result.embedding),
-                    activated_at=datetime.utcnow(),
-                )
-                self.uow.session.add(model_ver)
-                self.uow.session.flush()
+            model_ver = self._current_model_version(len(result.embedding))
 
             vector = result.embedding.astype(np.float32)
             embedding = Embedding(
@@ -188,7 +199,9 @@ class IngestionService:
                 self.uow,
                 face_id=face.face_id,
                 embedding=vector,
-                subclusters_with_exemplars=load_active_subclusters_with_exemplars(self.uow.session),
+                subclusters_with_exemplars=load_active_subclusters_with_exemplars(
+                    self.uow.session, model_ver.model_version_id
+                ),
             )
             if removal is not None:
                 remap_staging_references(
@@ -283,13 +296,7 @@ class IngestionService:
             # Run Face detection
             detected_faces = []
             if self.face_engine:
-                app = getattr(self.face_engine, "_app", None)
-                if app and hasattr(app, "get"):
-                    rgb = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
-                    detected_faces = app.get(rgb)
-                    del rgb
-                elif hasattr(self.face_engine, "detect_faces"):
-                    detected_faces = self.face_engine.detect_faces(image)
+                detected_faces = self.face_engine.detect_faces(image)
 
             detected_faces, overlapping_faces = suppress_overlapping_faces(detected_faces)
             for discarded in overlapping_faces:
@@ -308,16 +315,7 @@ class IngestionService:
             # Get or create active ModelVersion for ArcFace embeddings
             model_ver_id = None
             if detected_faces:
-                model_ver = self.uow.session.query(ModelVersion).filter_by(model_name="buffalo_l", version_tag="latest").first()
-                if not model_ver:
-                    model_ver = ModelVersion(
-                        model_name="buffalo_l",
-                        version_tag="latest",
-                        dim=512,
-                        activated_at=datetime.utcnow()
-                    )
-                    self.uow.session.add(model_ver)
-                    self.uow.session.flush()
+                model_ver = self._current_model_version(512)
                 model_ver_id = model_ver.model_version_id
 
             # Save faces and embeddings
@@ -442,7 +440,7 @@ class IngestionService:
                             br.linked_face_id = face_id
 
             # Load active subclusters and exemplar vectors
-            active_subs = load_active_subclusters_with_exemplars(self.uow.session)
+            active_subs = load_active_subclusters_with_exemplars(self.uow.session, model_ver_id)
 
             # Loop through face records to assign high-quality faces
             assignments = []

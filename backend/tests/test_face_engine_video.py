@@ -37,3 +37,54 @@ def test_analyze_video_samples_exactly_the_agreed_eleven_positions(monkeypatch, 
 
     assert result.has_face is False
     assert positions == [20, 100, 200, 300, 400, 500, 600, 700, 800, 900, 980]
+
+
+def test_detect_faces_forwards_bgr_pixels_unchanged():
+    received = []
+
+    class FakeFaceApp:
+        def get(self, image):
+            received.append(image.copy())
+            return ["face"]
+
+    image_bgr = np.array([[[11, 22, 33]]], dtype=np.uint8)
+    engine = FaceEngine()
+    engine._app = FakeFaceApp()
+
+    assert engine.detect_faces(image_bgr) == ["face"]
+    assert np.array_equal(received[0], image_bgr)
+
+
+def test_analyze_video_forwards_bgr_frame_unchanged(monkeypatch, tmp_path):
+    frame_bgr = np.array([[[11, 22, 33]]], dtype=np.uint8)
+    received = []
+
+    class FakeCapture:
+        def isOpened(self):
+            return True
+
+        def get(self, property_id):
+            return 100
+
+        def set(self, property_id, value):
+            pass
+
+        def read(self):
+            return True, frame_bgr.copy()
+
+        def release(self):
+            pass
+
+    class FakeFaceApp:
+        def get(self, image):
+            received.append(image.copy())
+            return []
+
+    monkeypatch.setattr(cv2, "VideoCapture", lambda path: FakeCapture())
+    engine = FaceEngine()
+    engine._app = FakeFaceApp()
+
+    engine.analyze_video(tmp_path / "clip.mp4")
+
+    assert len(received) == 11
+    assert all(np.array_equal(image, frame_bgr) for image in received)

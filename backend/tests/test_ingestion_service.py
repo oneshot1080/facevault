@@ -173,12 +173,17 @@ class MockFaceEngine:
         self.faces = faces
         self.video_result = video_result
         self.initialized = False
+        self.received_bgr = []
 
     def initialize(self):
         self.initialized = True
         self._app = self
 
     def get(self, rgb):
+        return self.faces
+
+    def detect_faces(self, image_bgr):
+        self.received_bgr.append(image_bgr.copy())
         return self.faces
 
     def analyze_video(self, path):
@@ -294,7 +299,7 @@ def test_ingest_image_extracts_faces_and_bodies(session_factory, tmp_path):
     model_ver = session.query(ModelVersion).first()
     assert model_ver is not None
     assert model_ver.model_name == "buffalo_l"
-    assert model_ver.version_tag == "latest"
+    assert model_ver.version_tag == "bgr-v1"
 
     # Verify faces below the detection-confidence floor are discarded
     faces = session.query(Face).order_by(Face.face_id).all()
@@ -364,10 +369,19 @@ def test_ingest_pairs_accepted_face_with_its_detector_after_low_confidence_rejec
     exemplar_photo = Photo(file_path="known.jpg", file_hash="known-hash", status="active")
     session.add_all([known_person, exemplar_photo])
     session.flush()
-    exemplar_embedding = Embedding(vector=accepted_embedding.tobytes(), dim=len(accepted_embedding))
+    model_version = ModelVersion(model_name="buffalo_l", version_tag="bgr-v1", dim=len(accepted_embedding))
+    session.add(model_version)
+    session.flush()
+    exemplar_embedding = Embedding(
+        vector=accepted_embedding.tobytes(), dim=len(accepted_embedding),
+        model_version_id=model_version.model_version_id,
+    )
     session.add(exemplar_embedding)
     session.flush()
-    exemplar_face = Face(photo_id=exemplar_photo.photo_id, embedding_id=exemplar_embedding.embedding_id)
+    exemplar_face = Face(
+        photo_id=exemplar_photo.photo_id, embedding_id=exemplar_embedding.embedding_id,
+        model_version_id=model_version.model_version_id,
+    )
     session.add(exemplar_face)
     session.flush()
     known_subcluster = Subcluster(
@@ -437,7 +451,46 @@ def test_ingest_video_persists_one_representative_face(session_factory, tmp_path
     assert face.photo_id == photo_db.photo_id
     assert (face.bbox_x, face.bbox_y, face.bbox_w, face.bbox_h) == (10.0, 20.0, 60.0, 80.0)
     assert np.allclose(np.frombuffer(stored_embedding.vector, dtype=np.float32), embedding)
+    assert session.get(ModelVersion, face.model_version_id).version_tag == "bgr-v1"
     assert session.query(EventLog).filter_by(event_type="video_ingested").count() == 1
+    session.close()
+
+
+def test_ingest_forwards_decoded_bgr_to_face_engine(session_factory, tmp_path):
+    image_bgr = np.full((200, 200, 3), (11, 22, 33), dtype=np.uint8)
+    path = tmp_path / "bgr.png"
+    cv2.imwrite(str(path), image_bgr)
+    face = MockFace(
+        bbox=(50, 50, 150, 150), det_score=0.99, pose=(0.0, 0.0, 0.0),
+        embedding=np.ones(512, dtype=np.float32),
+    )
+    face_engine = MockFaceEngine([face])
+
+    IngestionService(UnitOfWork(session_factory), face_engine=face_engine).ingest_file(str(path))
+
+    assert len(face_engine.received_bgr) == 1
+    assert np.array_equal(face_engine.received_bgr[0], image_bgr)
+
+
+def test_ingest_creates_bgr_version_and_deprecates_active_predecessor(session_factory, tmp_path):
+    path = tmp_path / "versioned.png"
+    cv2.imwrite(str(path), np.zeros((200, 200, 3), dtype=np.uint8))
+    session = session_factory()
+    old_version = ModelVersion(model_name="buffalo_l", version_tag="latest", dim=512)
+    session.add(old_version)
+    session.commit()
+    old_model_version_id = old_version.model_version_id
+    session.close()
+    face = MockFace(
+        bbox=(50, 50, 150, 150), det_score=0.99, pose=(0.0, 0.0, 0.0),
+        embedding=np.ones(512, dtype=np.float32),
+    )
+
+    IngestionService(UnitOfWork(session_factory), face_engine=MockFaceEngine([face])).ingest_file(str(path))
+
+    session = session_factory()
+    assert session.get(ModelVersion, old_model_version_id).deprecated_at is not None
+    assert session.query(ModelVersion).filter_by(model_name="buffalo_l", version_tag="bgr-v1").one()
     session.close()
 
 
@@ -499,10 +552,18 @@ def test_ingest_allocates_confirmed_photo_immediately(session_factory, tmp_path)
     known_photo = Photo(file_path="known.jpg", file_hash="known-hash", status="active")
     session.add_all([person, known_photo])
     session.flush()
-    known_embedding = Embedding(vector=embedding.tobytes(), dim=len(embedding))
+    model_version = ModelVersion(model_name="buffalo_l", version_tag="bgr-v1", dim=len(embedding))
+    session.add(model_version)
+    session.flush()
+    known_embedding = Embedding(
+        vector=embedding.tobytes(), dim=len(embedding), model_version_id=model_version.model_version_id,
+    )
     session.add(known_embedding)
     session.flush()
-    known_face = Face(photo_id=known_photo.photo_id, embedding_id=known_embedding.embedding_id)
+    known_face = Face(
+        photo_id=known_photo.photo_id, embedding_id=known_embedding.embedding_id,
+        model_version_id=model_version.model_version_id,
+    )
     session.add(known_face)
     session.flush()
     group = Subcluster(
@@ -536,8 +597,10 @@ def test_ingest_allocates_confirmed_face_and_stages_unresolved_face(session_fact
     person = Person(display_name="Nhung", status="active")
     known_photo = Photo(file_path="known.jpg", file_hash="known-mixed", status="active")
     session.add_all([person, known_photo]); session.flush()
-    emb = Embedding(vector=known.tobytes(), dim=512); session.add(emb); session.flush()
-    face = Face(photo_id=known_photo.photo_id, embedding_id=emb.embedding_id); session.add(face); session.flush()
+    model_version = ModelVersion(model_name="buffalo_l", version_tag="bgr-v1", dim=512)
+    session.add(model_version); session.flush()
+    emb = Embedding(vector=known.tobytes(), dim=512, model_version_id=model_version.model_version_id); session.add(emb); session.flush()
+    face = Face(photo_id=known_photo.photo_id, embedding_id=emb.embedding_id, model_version_id=model_version.model_version_id); session.add(face); session.flush()
     session.add(Subcluster(person_id=person.person_id, exemplar_face_ids=json.dumps([face.face_id]),
                            centroid_vector=known.tobytes(), member_count=1, intra_mean=0.0, intra_std=0.0, status="active"))
     session.commit(); session.close()
