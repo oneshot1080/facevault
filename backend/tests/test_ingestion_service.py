@@ -20,6 +20,11 @@ def session_factory():
     yield sessionmaker(bind=engine)
     engine.dispose()
 
+
+def _make_textured_image(height=200, width=200):
+    return np.random.RandomState(42).randint(0, 256, (height, width, 3), dtype=np.uint8)
+
+
 def test_ingest_duplicate_file_is_skipped(session_factory, tmp_path):
     uow = UnitOfWork(session_factory)
     svc = IngestionService(uow)
@@ -205,7 +210,7 @@ class MockYoloEngine:
 
 def test_force_reprocess_rebuilds_face_embedding_graph(session_factory, tmp_path):
     path = tmp_path / "force-face.jpg"
-    cv2.imwrite(str(path), np.zeros((200, 200, 3), dtype=np.uint8))
+    cv2.imwrite(str(path), _make_textured_image(200, 200))
     face = MockFace((50, 50, 100, 100), 0.99, (0.0, 0.0, 0.0), np.ones(512, dtype=np.float32))
     service = IngestionService(UnitOfWork(session_factory), face_engine=MockFaceEngine([face]))
     first = service.ingest_file(str(path))
@@ -237,9 +242,8 @@ def test_force_reprocess_video_replaces_and_logs(session_factory, tmp_path):
     session.close()
 
 def test_ingest_image_extracts_faces_and_bodies(session_factory, tmp_path):
-    # Create a 200x200 black image
     test_file = tmp_path / "test_image.jpg"
-    img = np.zeros((200, 200, 3), dtype=np.uint8)
+    img = _make_textured_image(200, 200)
     cv2.imwrite(str(test_file), img)
 
     # 1. High-quality face (large bbox, pose at 0)
@@ -353,7 +357,7 @@ def test_ingest_image_extracts_faces_and_bodies(session_factory, tmp_path):
 
 def test_ingest_pairs_accepted_face_with_its_detector_after_low_confidence_rejection(session_factory, tmp_path):
     test_file = tmp_path / "filtered-first.jpg"
-    cv2.imwrite(str(test_file), np.zeros((200, 200, 3), dtype=np.uint8))
+    cv2.imwrite(str(test_file), _make_textured_image(200, 200))
     rejected = MockFace(
         bbox=(5, 5, 25, 25), det_score=0.1, pose=(0.0, 0.0, 0.0),
         embedding=np.zeros((512,), dtype=np.float32),
@@ -472,9 +476,36 @@ def test_ingest_forwards_decoded_bgr_to_face_engine(session_factory, tmp_path):
     assert np.array_equal(face_engine.received_bgr[0], image_bgr)
 
 
+def test_ingest_image_stores_insightface_pose_correctly(session_factory, tmp_path):
+    path = tmp_path / "pose_test.jpg"
+    img = _make_textured_image(200, 200)
+    cv2.imwrite(str(path), img)
+
+    # InsightFace convention: [pitch, yaw, roll]
+    pitch_val = 14.5
+    yaw_val = -22.0
+    roll_val = 5.0
+    mock_pose = [pitch_val, yaw_val, roll_val]
+
+    face = MockFace(
+        bbox=(50, 50, 150, 150),
+        det_score=0.98,
+        pose=mock_pose,
+        embedding=np.ones(512, dtype=np.float32)
+    )
+    service = IngestionService(UnitOfWork(session_factory), face_engine=MockFaceEngine([face]))
+    res = service.ingest_file(str(path))
+
+    session = session_factory()
+    stored_face = session.query(Face).filter_by(photo_id=res.photo.photo_id).one()
+    assert stored_face.pose_pitch == pytest.approx(pitch_val)
+    assert stored_face.pose_yaw == pytest.approx(yaw_val)
+    session.close()
+
+
 def test_ingest_creates_bgr_version_and_deprecates_active_predecessor(session_factory, tmp_path):
     path = tmp_path / "versioned.png"
-    cv2.imwrite(str(path), np.zeros((200, 200, 3), dtype=np.uint8))
+    cv2.imwrite(str(path), _make_textured_image(200, 200))
     session = session_factory()
     old_version = ModelVersion(model_name="buffalo_l", version_tag="latest", dim=512)
     session.add(old_version)
@@ -499,7 +530,7 @@ from facevault.db.models import Subcluster, Person, SubclusterMember
 def test_ingest_triggers_online_assignment(session_factory, tmp_path):
     # Setup mock image
     test_file = tmp_path / "test_ingest_assign.jpg"
-    img = np.zeros((200, 200, 3), dtype=np.uint8)
+    img = _make_textured_image(200, 200)
     cv2.imwrite(str(test_file), img)
 
     # Face embedding
@@ -543,7 +574,7 @@ def test_ingest_triggers_online_assignment(session_factory, tmp_path):
 
 def test_ingest_allocates_confirmed_photo_immediately(session_factory, tmp_path):
     source = tmp_path / "confirmed.jpg"
-    cv2.imwrite(str(source), np.zeros((200, 200, 3), dtype=np.uint8))
+    cv2.imwrite(str(source), _make_textured_image(200, 200))
     embedding = np.zeros(512, dtype=np.float32)
     embedding[0] = 1.0
     session = session_factory()
@@ -589,7 +620,7 @@ def test_ingest_allocates_confirmed_photo_immediately(session_factory, tmp_path)
 
 def test_ingest_allocates_confirmed_face_and_stages_unresolved_face(session_factory, tmp_path):
     source = tmp_path / "mixed.jpg"
-    cv2.imwrite(str(source), np.zeros((240, 240, 3), dtype=np.uint8))
+    cv2.imwrite(str(source), _make_textured_image(240, 240))
     known = np.zeros(512, dtype=np.float32); known[0] = 1.0
     unknown = np.zeros(512, dtype=np.float32); unknown[1] = 1.0
     session = session_factory()
@@ -621,7 +652,7 @@ def test_ingest_allocates_confirmed_face_and_stages_unresolved_face(session_fact
 
 
 def test_force_rescan_keeps_unresolved_case_with_changed_tag(session_factory, tmp_path):
-    path = tmp_path / "pending.jpg"; cv2.imwrite(str(path), np.zeros((200, 200, 3), dtype=np.uint8))
+    path = tmp_path / "pending.jpg"; cv2.imwrite(str(path), _make_textured_image(200, 200))
     service = IngestionService(UnitOfWork(session_factory), face_engine=MockFaceEngine([
         MockFace((50, 50, 150, 150), .99, (0, 0, 0), np.ones(512, dtype=np.float32))]))
     first = service.ingest_file(str(path))

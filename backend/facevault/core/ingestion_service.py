@@ -339,11 +339,15 @@ class IngestionService:
                 bbox_w = x2 - x1
                 bbox_h = y2 - y1
 
-                pose = (0.0, 0.0)
+                pitch_val = None
+                yaw_val = None
+                pose_tuple = None
                 if hasattr(f, 'pose') and f.pose is not None and len(f.pose) >= 2:
-                    pose = (float(f.pose[0]), float(f.pose[1]))
+                    pitch_val = float(f.pose[0])
+                    yaw_val = float(f.pose[1])
+                    pose_tuple = (yaw_val, pitch_val)
 
-                quality_score = calculate_quality_score(image, f.bbox, pose)
+                quality_score = calculate_quality_score(image, f.bbox, pose_tuple)
 
                 embedding_id = None
                 # Filter low-quality faces (<0.3 score) -> stage in staging_items as 'uncertain_face' without embedding
@@ -367,8 +371,8 @@ class IngestionService:
                     bbox_h=float(bbox_h),
                     detection_confidence=float(f.det_score),
                     quality_score=float(quality_score),
-                    pose_yaw=float(pose[0]),
-                    pose_pitch=float(pose[1]),
+                    pose_yaw=yaw_val,
+                    pose_pitch=pitch_val,
                     embedding_id=embedding_id,
                     model_version_id=model_ver_id if embedding_id else None
                 )
@@ -386,8 +390,8 @@ class IngestionService:
                             "bbox": [float(x1), float(y1), float(x2), float(y2)],
                             "detection_confidence": float(f.det_score),
                             "quality_score": float(quality_score),
-                            "pose_yaw": float(pose[0]),
-                            "pose_pitch": float(pose[1])
+                            "pose_yaw": yaw_val,
+                            "pose_pitch": pitch_val
                         })
                     )
                     self.uow.session.add(staging_item)

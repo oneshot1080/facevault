@@ -38,15 +38,15 @@
 - Produce: `FaceEngine.MODEL_VERSION_TAG = "bgr-v1"`
 - Produce: `load_active_subclusters_with_exemplars(session, model_version_id: int | None = None)`
 
-- [ ] Add a failing test whose fake app records the exact pixel array and assert `detect_faces()` receives and forwards BGR unchanged.
-- [ ] Add failing ingestion/video tests asserting no `cv2.COLOR_BGR2RGB` conversion occurs before the fake app and new embeddings use version tag `bgr-v1`.
-- [ ] Add a failing loader test with old/new model-version exemplars and assert passing the new model ID excludes the old vector.
-- [ ] Run the three focused test files and confirm failures are caused by the missing contract/version filter.
-- [ ] Add `detect_faces()`, replace direct `_app.get()` calls in still/video analysis, and leave HEIC output converted once into BGR.
-- [ ] Create or select `ModelVersion(model_name="buffalo_l", version_tag="bgr-v1")`; mark other active `buffalo_l` versions deprecated when this version is first created.
-- [ ] Pass the current model ID to the loader wherever online assignment loads exemplars.
-- [ ] Run focused tests, then all backend tests.
-- [ ] Run GitNexus `detect_changes`, stage only Task 1 files, and commit `fix: correct InsightFace BGR preprocessing`.
+- [x] Add a failing test whose fake app records the exact pixel array and assert `detect_faces()` receives and forwards BGR unchanged.
+- [x] Add failing ingestion/video tests asserting no `cv2.COLOR_BGR2RGB` conversion occurs before the fake app and new embeddings use version tag `bgr-v1`.
+- [x] Add a failing loader test with old/new model-version exemplars and assert passing the new model ID excludes the old vector.
+- [x] Run the three focused test files and confirm failures are caused by the missing contract/version filter.
+- [x] Add `detect_faces()`, replace direct `_app.get()` calls in still/video analysis, and leave HEIC output converted once into BGR.
+- [x] Create or select `ModelVersion(model_name="buffalo_l", version_tag="bgr-v1")`; mark other active `buffalo_l` versions deprecated when this version is first created.
+- [x] Pass the current model ID to the loader wherever online assignment loads exemplars.
+- [x] Run focused tests, then all backend tests.
+- [x] Run GitNexus `detect_changes`, stage only Task 1 files, and commit `fix: correct InsightFace BGR preprocessing`.
 
 ### Task 2: Make quality filtering reject unusable face crops and store pose correctly
 
@@ -60,13 +60,13 @@
 - Produce: `calculate_quality_score(image, bbox, pose: tuple[float, float] | None) -> float`
 - Constants: `MIN_FACE_SIDE = 48`, `MIN_LAPLACIAN_VARIANCE = 20.0`
 
-- [ ] Add failing tests proving a crop below 48 pixels or below Laplacian variance 20 returns `0.0`, and missing pose does not receive the frontal-pose bonus.
-- [ ] Add a failing ingestion test proving InsightFace pose `[pitch, yaw, roll]` is stored as `pose_pitch=pitch` and `pose_yaw=yaw`.
-- [ ] Run focused tests and confirm the existing weighted score admits at least one rejected case.
-- [ ] Clip the bbox before measuring it, apply the two hard gates, accept `pose=None`, and retain the existing weighted score only after the gates pass.
-- [ ] Correct pose extraction/storage; do not add roll to the schema.
-- [ ] Run focused tests and all backend tests.
-- [ ] Run GitNexus `detect_changes`, stage only Task 2 files, and commit `fix: enforce face quality gates`.
+- [x] Add failing tests proving a crop below 48 pixels or below Laplacian variance 20 returns `0.0`, and missing pose does not receive the frontal-pose bonus.
+- [x] Add a failing ingestion test proving InsightFace pose `[pitch, yaw, roll]` is stored as `pose_pitch=pitch` and `pose_yaw=yaw`.
+- [x] Run focused tests and confirm the existing weighted score admits at least one rejected case.
+- [x] Clip the bbox before measuring it, apply the two hard gates, accept `pose=None`, and retain the existing weighted score only after the gates pass.
+- [x] Correct pose extraction/storage; do not add roll to the schema.
+- [x] Run focused tests and all backend tests.
+- [x] Run GitNexus `detect_changes`, stage only Task 2 files, and commit `fix: enforce face quality gates`.
 
 ### Task 3: Preserve distinct overlapping faces
 
