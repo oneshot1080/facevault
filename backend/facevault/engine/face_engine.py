@@ -368,7 +368,7 @@ class FaceEngine:
         is_gpu = False
         if self._app and 'detection' in self._app.models:
             provs = self._app.models['detection'].session.get_providers()
-            if provs and provs[0] == 'DmlExecutionProvider' and avg_latency < 55.0:
+            if provs and provs[0] == 'DmlExecutionProvider':
                 is_gpu = True
 
         return avg_latency, is_gpu

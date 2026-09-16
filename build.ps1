@@ -136,8 +136,6 @@ try {
             "--exclude-module", "unittest",
             "--exclude-module", "scipy",
             "--exclude-module", "sklearn",
-            "--exclude-module", "skimage",
-            "--exclude-module", "onnx",
             "--add-data", "$YoloModel;.",
             "--add-data", "$InsightFacePoseData;objects",
             (Join-Path $BackendDir "facevault\main.py")
