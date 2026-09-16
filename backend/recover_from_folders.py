@@ -15,6 +15,7 @@ from facevault.db.models import Person, Subcluster, SubclusterMember, Face, Embe
 from facevault.core.uow import UnitOfWork
 from facevault.engine.face_engine import FaceEngine
 from facevault.core.exemplars import update_exemplars
+from facevault.core.library_paths import SYSTEM_DIRECTORIES
 
 def recover_database(classified_root: str):
     print(f"Initializing database...")
@@ -41,8 +42,11 @@ def recover_database(classified_root: str):
         uow.commit()
 
     # Scan directories
+    excluded_names = {d.casefold() for d in SYSTEM_DIRECTORIES} | {
+        "low_quality", "unclassified", "temp", "trash", "ignore", ".thumbnails"
+    }
     for person_dir in root_path.iterdir():
-        if not person_dir.is_dir() or person_dir.name.lower() in ["unknown", "low_quality", "unclassified"]:
+        if not person_dir.is_dir() or person_dir.name.casefold() in excluded_names:
             continue
             
         person_name = person_dir.name
