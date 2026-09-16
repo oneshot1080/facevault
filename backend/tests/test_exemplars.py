@@ -58,3 +58,53 @@ def test_default_max_exemplars_is_16():
     updated = update_exemplar_pairs(pairs, new_pair[0], new_pair[1])
     assert len(updated) == 16  # Can hold 16 exemplars now
 
+
+def test_update_exemplar_pairs_preserves_anchor_slot_zero():
+    from facevault.core.exemplars import update_exemplar_pairs
+
+    # Slot 0 is the canonical frontal centroid anchor
+    anchor_id = 1
+    anchor_vec = np.array([1.0, 0.0], dtype=np.float32)
+
+    # Slots 1 and 2 are peripheral vectors
+    pairs = [
+        (anchor_id, anchor_vec),
+        (2, np.array([0.707, 0.707], dtype=np.float32)),
+        (3, np.array([0.0, 1.0], dtype=np.float32)),
+    ]
+
+    # Extreme peripheral candidate arrives
+    new_candidate = (4, np.array([-0.707, 0.707], dtype=np.float32))
+
+    updated = update_exemplar_pairs(pairs, new_candidate[0], new_candidate[1], max_exemplars=3)
+    retained_ids = [p[0] for p in updated]
+
+    # Anchor slot 0 MUST NEVER be evicted
+    assert anchor_id in retained_ids
+    assert updated[0][0] == anchor_id
+
+
+def test_update_exemplar_replaces_most_redundant_pair():
+    from facevault.core.exemplars import update_exemplar_pairs
+
+    # Slot 0 is anchor [1, 0]
+    # Slot 1 is [0, 1]
+    # Slot 2 is [0.01, 0.99] (almost identical to Slot 1, cosine similarity > 0.999)
+    pairs = [
+        (10, np.array([1.0, 0.0], dtype=np.float32)),
+        (20, np.array([0.0, 1.0], dtype=np.float32)),
+        (21, np.array([0.01, 0.99], dtype=np.float32)),
+    ]
+
+    # New distinct angle
+    new_pair = (30, np.array([0.707, -0.707], dtype=np.float32))
+    updated = update_exemplar_pairs(pairs, new_pair[0], new_pair[1], max_exemplars=3)
+    retained_ids = [p[0] for p in updated]
+
+    # The redundant candidate (21) should be evicted; 10 (anchor), 20 and 30 are kept
+    assert 10 in retained_ids
+    assert 20 in retained_ids
+    assert 30 in retained_ids
+    assert 21 not in retained_ids
+
+

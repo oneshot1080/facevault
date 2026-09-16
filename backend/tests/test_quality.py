@@ -45,3 +45,29 @@ def test_quality_missing_pose_no_bonus():
     
     assert score_with_none_pose > 0.0
     assert score_with_none_pose < score_with_frontal
+
+
+def test_quality_absolute_scale_favors_large_sharp_faces_in_high_res_images():
+    # 4K image with a large 300x300 sharp face
+    np.random.seed(42)
+    img_4k = np.random.randint(0, 256, (3000, 4000, 3), dtype=np.uint8)
+    bbox_4k = (500, 500, 800, 800)  # 300x300
+    score_4k = calculate_quality_score(img_4k, bbox_4k, (0.0, 0.0))
+
+    # Low-res 640x480 image with a small 60x60 face
+    img_sd = np.random.randint(0, 256, (480, 640, 3), dtype=np.uint8)
+    bbox_sd = (100, 100, 160, 160)  # 60x60
+    score_sd = calculate_quality_score(img_sd, bbox_sd, (0.0, 0.0))
+
+    # The 300x300 face has much higher absolute detail and must score higher than the 60x60 face
+    assert score_4k > score_sd
+
+
+def test_quality_padding_preserves_bounds_near_edges():
+    # Face located right at image origin (0, 0)
+    np.random.seed(42)
+    img = np.random.randint(0, 256, (200, 200, 3), dtype=np.uint8)
+    bbox_corner = (0, 0, 80, 80)
+    score = calculate_quality_score(img, bbox_corner, (0.0, 0.0))
+    assert 0.0 < score <= 1.0
+

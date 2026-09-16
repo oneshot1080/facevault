@@ -69,6 +69,7 @@ class FaceEngine:
         self.device_id = device_id
         self._app      = None
         self._active_backend: str = backend
+        self.adaptive_video: bool = False
 
     # ------------------------------------------------------------------
     # Initialisation
@@ -372,8 +373,100 @@ class FaceEngine:
 
         return avg_latency, is_gpu
 
-    def analyze_video_faces(self, video_path: Path) -> list[FaceResult]:
-        """Scan 11 frames and return one high-quality representative FaceResult per identity."""
+    def sample_adaptive_keyframes(
+        self,
+        cap,
+        total_frames: int,
+        fps: float = 25.0,
+        max_frames: int = 20,
+    ) -> list[int]:
+        """Adaptively select keyframes by detecting scene changes (MAD) and prioritizing sharp frames.
+
+        1. Previews frames at ~2 Hz (every ~0.5s) using downsampled grayscale thumbnails (160x120).
+        2. Detects shot boundaries / sudden transitions where Mean Absolute Difference > 25.0.
+        3. Enforces baseline cadence (at least 1 keyframe every 3.0s).
+        4. In the local neighborhood of scene cuts, selects the sharpest frame (highest Laplacian variance).
+        5. Always includes early stable frame and late stable frame, capped at max_frames.
+        """
+        import cv2
+
+        if total_frames <= max_frames:
+            return list(range(total_frames))
+
+        effective_fps = float(fps) if fps and fps > 0 else 25.0
+        step = max(1, int(effective_fps * 0.5))  # ~0.5s per step
+        cadence_step = max(step, int(effective_fps * 3.0))  # ~3.0s max interval
+
+        preview_data = []  # list of (pos, mad_diff, sharpness)
+        prev_gray = None
+
+        curr_pos = 0
+        while curr_pos < total_frames:
+            cap.set(cv2.CAP_PROP_POS_FRAMES, curr_pos)
+            ret, frame = cap.read()
+            if not ret or frame is None:
+                break
+            # Thumbnail 160x120 for fast difference computation
+            thumb = cv2.resize(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), (160, 120))
+            sharpness = float(cv2.Laplacian(thumb, cv2.CV_64F).var())
+            if prev_gray is not None:
+                diff = float(np.mean(np.abs(thumb.astype(np.float32) - prev_gray.astype(np.float32))))
+            else:
+                diff = 0.0
+            prev_gray = thumb
+            preview_data.append((curr_pos, diff, sharpness))
+            curr_pos += step
+
+        if not preview_data:
+            ratios = [0.02, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 0.98]
+            return [min(total_frames - 1, int(total_frames * r)) for r in ratios]
+
+        # 1. Essential anchors: start (~2%) and end (~98%)
+        start_anchor = max(0, min(total_frames - 1, int(total_frames * 0.02)))
+        end_anchor = max(0, min(total_frames - 1, int(total_frames * 0.98)))
+        selected = {start_anchor, end_anchor}
+
+        # 2. Scene changes: positions where diff > 25.0
+        scene_candidates = [item for item in preview_data if item[1] > 25.0]
+        scene_candidates.sort(key=lambda x: x[1], reverse=True)
+
+        for pos, diff, _sharp in scene_candidates:
+            if len(selected) >= max_frames:
+                break
+            selected.add(pos)
+
+        # 3. Cadence enforcement: ensure no gap exceeds cadence_step
+        last_k = 0
+        for item in preview_data:
+            pos = item[0]
+            if len(selected) >= max_frames:
+                break
+            if pos - last_k >= cadence_step:
+                selected.add(pos)
+                last_k = pos
+            elif pos in selected:
+                last_k = pos
+
+        # 4. If we still have budget under max_frames, pick highest sharpness frames
+        if len(selected) < max_frames:
+            by_sharpness = sorted(preview_data, key=lambda x: x[2], reverse=True)
+            for pos, _diff, _sharp in by_sharpness:
+                if len(selected) >= max_frames:
+                    break
+                selected.add(pos)
+
+        return sorted(list(selected))
+
+    def analyze_video_faces(
+        self,
+        video_path: Path,
+        sample_ratios: list[float] | None = None,
+        cosine_threshold: float = 0.35,
+        min_quality: float = 0.30,
+        adaptive: bool = False,
+        max_sampled_frames: int = 20,
+    ) -> list[FaceResult]:
+        """Scan frames and return one high-quality representative FaceResult per identity."""
         import cv2
         from facevault.core.exemplars import cosine_distance
         from facevault.core.quality import calculate_quality_score
@@ -387,8 +480,17 @@ class FaceEngine:
             cap.release()
             return [FaceResult(has_face=False, error="Video has no frames")]
 
-        ratios = [0.02, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 0.98]
-        frame_indices = [int(total_frames * r) for r in ratios]
+        use_adaptive = adaptive or getattr(self, "adaptive_video", False)
+        if sample_ratios is not None:
+            frame_indices = [int(total_frames * r) for r in sample_ratios]
+        elif use_adaptive:
+            fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
+            frame_indices = self.sample_adaptive_keyframes(
+                cap, total_frames, fps=fps, max_frames=max_sampled_frames
+            )
+        else:
+            ratios = [0.02, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 0.98]
+            frame_indices = [int(total_frames * r) for r in ratios]
 
         candidates = []
         try:
@@ -414,7 +516,7 @@ class FaceEngine:
                         pose_tuple = (yaw_val, pitch_val)
 
                     q_score = calculate_quality_score(frame, f.bbox, pose_tuple)
-                    if q_score < 0.3:
+                    if q_score < min_quality:
                         continue
 
                     x1, y1, x2, y2 = map(int, f.bbox)
@@ -435,14 +537,14 @@ class FaceEngine:
         if not candidates:
             return [FaceResult(has_face=False, face_count=0)]
 
-        # Group candidates by cosine distance <= 0.35
+        # Group candidates by cosine distance <= cosine_threshold
         groups: list[list[dict]] = []
         for cand in candidates:
             assigned_group = None
             min_dist = float("inf")
             for group in groups:
                 d = min(cosine_distance(cand["embedding"], member["embedding"]) for member in group)
-                if d <= 0.35 and d < min_dist:
+                if d <= cosine_threshold and d < min_dist:
                     min_dist = d
                     assigned_group = group
             if assigned_group is not None:

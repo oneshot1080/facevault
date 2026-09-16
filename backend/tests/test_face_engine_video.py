@@ -194,3 +194,69 @@ def test_analyze_video_faces_separates_orthogonal_identities_into_representative
     assert any(np.allclose(r.embedding, v1) for r in results)
     assert any(np.allclose(r.embedding, v2) for r in results)
 
+
+def test_analyze_video_faces_adaptive_detects_scene_cuts(monkeypatch, tmp_path):
+    # Video with 500 frames:
+    # Frames 0..199: Scene A (black image)
+    # Frames 200..499: Scene B (white image with sudden transition at frame 200)
+    class FakeCapture:
+        def __init__(self):
+            self.pos = 0
+            self.total_frames = 500
+            self.fps = 25.0
+
+        def isOpened(self):
+            return True
+
+        def get(self, prop):
+            if prop == cv2.CAP_PROP_FRAME_COUNT:
+                return self.total_frames
+            if prop == cv2.CAP_PROP_FPS:
+                return self.fps
+            return 0
+
+        def set(self, prop, val):
+            if prop == cv2.CAP_PROP_POS_FRAMES:
+                self.pos = int(val)
+
+        def read(self):
+            if self.pos >= self.total_frames:
+                return False, None
+            # Return different scenes
+            if self.pos < 200:
+                frame = np.zeros((120, 160, 3), dtype=np.uint8)
+            else:
+                frame = np.ones((120, 160, 3), dtype=np.uint8) * 255
+            self.pos += 1
+            return True, frame
+
+        def release(self):
+            pass
+
+    sampled_indices = []
+    class FakeFaceApp:
+        def get(self, frame):
+            return []
+
+    monkeypatch.setattr(cv2, "VideoCapture", lambda path: FakeCapture())
+    engine = FaceEngine()
+    engine._app = FakeFaceApp()
+
+    # Track which frames get sent to detect_faces
+    def tracking_detect(frame):
+        return []
+
+    # Get adaptive keyframes directly
+    cap = FakeCapture()
+    keyframes = engine.sample_adaptive_keyframes(cap, total_frames=500, fps=25.0, max_frames=15)
+    
+    # Verify keyframes contain scene cut near frame 200
+    assert len(keyframes) <= 15
+    assert len(keyframes) >= 3
+    # Check that there is a keyframe near the scene boundary (around frame 200)
+    assert any(abs(k - 200) <= 25 for k in keyframes)
+    # Check start and end coverage
+    assert min(keyframes) < 50
+    assert max(keyframes) > 400
+
+
