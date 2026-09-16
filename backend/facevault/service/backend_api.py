@@ -681,20 +681,23 @@ class BackendApi:
             from facevault.core.threshold import DEFAULT_THRESHOLD, compute_accept_threshold
             from facevault.core.loader import load_active_subclusters_with_exemplars
 
-            active_subs = load_active_subclusters_with_exemplars(session)
-            person_subs = [
-                (sub, exs) for sub, exs in active_subs
-                if sub.person_id is not None and exs
-            ]
+            versioned_subs = {}
 
-            sub_thresholds = {}
-            for sub, exs in person_subs:
-                sub_thresholds[sub.subcluster_id] = compute_accept_threshold(
-                    sub.member_count or len(exs),
-                    sub.intra_mean or DEFAULT_THRESHOLD,
-                    sub.intra_std or 0.0,
-                    k=1.5,
-                )
+            def person_subs_for(model_version_id):
+                if model_version_id is None:
+                    return [], {}
+                if model_version_id not in versioned_subs:
+                    active_subs = load_active_subclusters_with_exemplars(session, model_version_id)
+                    person_subs = [(sub, exs) for sub, exs in active_subs if sub.person_id is not None and exs]
+                    thresholds = {
+                        sub.subcluster_id: compute_accept_threshold(
+                            sub.member_count or len(exs), sub.intra_mean or DEFAULT_THRESHOLD,
+                            sub.intra_std or 0.0, k=1.5,
+                        )
+                        for sub, exs in person_subs
+                    }
+                    versioned_subs[model_version_id] = (person_subs, thresholds)
+                return versioned_subs[model_version_id]
 
             unresolved = (
                 session.query(StagingItem)
@@ -711,14 +714,6 @@ class BackendApi:
                     "message": "No unresolved staging items found.",
                 }
 
-            if not person_subs:
-                return {
-                    "success": True,
-                    "classifiedCount": 0,
-                    "remainingCount": len(unresolved),
-                    "message": "No active persons with exemplars found to match against.",
-                }
-
             matched_by_person: dict[int, list[int]] = {}
 
             for item in unresolved:
@@ -731,8 +726,9 @@ class BackendApi:
                         face = session.get(Face, face_id)
                         if face and face.embedding_id:
                             emb_record = session.get(Embedding, face.embedding_id)
-                            if emb_record and emb_record.vector:
+                            if emb_record and emb_record.vector and emb_record.model_version_id is not None:
                                 emb = np.frombuffer(emb_record.vector, dtype=np.float32)
+                                person_subs, sub_thresholds = person_subs_for(emb_record.model_version_id)
                                 best_dist = 1.0
                                 best_sub = None
                                 for sub, exs in person_subs:
@@ -756,16 +752,23 @@ class BackendApi:
                                 if f and f.embedding_id:
                                     rec = session.get(Embedding, f.embedding_id)
                                     if rec and rec.vector:
-                                        group_embs.append(np.frombuffer(rec.vector, dtype=np.float32))
+                                        if rec.model_version_id is not None:
+                                            group_embs.append((np.frombuffer(rec.vector, dtype=np.float32), rec.model_version_id))
 
                             if group_embs:
                                 best_match_count = 0
                                 best_sub = None
                                 best_avg_dist = 1.0
 
-                                for sub, exs in person_subs:
-                                    thresh = sub_thresholds.get(sub.subcluster_id, DEFAULT_THRESHOLD)
-                                    dists = [min(cosine_distance(g_emb, ex) for ex in exs) for g_emb in group_embs]
+                                candidate_dists = {}
+                                for g_emb, model_version_id in group_embs:
+                                    person_subs, sub_thresholds = person_subs_for(model_version_id)
+                                    for sub, exs in person_subs:
+                                        candidate_dists.setdefault(
+                                            sub.subcluster_id, (sub, sub_thresholds[sub.subcluster_id], [])
+                                        )[2].append(min(cosine_distance(g_emb, ex) for ex in exs))
+
+                                for sub, thresh, dists in candidate_dists.values():
                                     matching_faces = sum(1 for d in dists if d <= thresh)
                                     avg_dist = float(np.mean(dists))
 
@@ -1605,10 +1608,10 @@ class BackendApi:
             engine, _ = self._get_engines(cfg.gpu_backend or "directml", cfg.gpu_device_id or 0)
             dummy_image = np.zeros((640, 640, 3), dtype=np.uint8)
             for _ in range(3):
-                engine._app.get(dummy_image)
+                engine.detect_faces(dummy_image)
             started = time.perf_counter()
             for _ in range(10):
-                engine._app.get(dummy_image)
+                engine.detect_faces(dummy_image)
                 time.sleep(0.05)
             net_time = (time.perf_counter() - started) - 0.5
             iterations_per_second = 1.0 / (net_time / 10.0 if net_time > 0 else 0.001)

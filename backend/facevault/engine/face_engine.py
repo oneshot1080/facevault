@@ -347,12 +347,12 @@ class FaceEngine:
 
         # Warm up (ONNX Runtime and drivers compile the model on the first runs)
         for _ in range(3):
-            self._app.get(dummy_img)
+            self.detect_faces(dummy_img)
 
         # Measure average speed over iterations
         start = time.perf_counter()
         for _ in range(iterations):
-            self._app.get(dummy_img)
+            self.detect_faces(dummy_img)
         end = time.perf_counter()
 
         avg_latency = ((end - start) / iterations) * 1000.0

@@ -75,3 +75,28 @@ def test_load_subclusters_excludes_exemplars_from_other_model_versions(session_f
     assert len(results) == 1
     assert len(results[0][1]) == 1
     assert np.array_equal(results[0][1][0], new_vec)
+
+
+def test_load_subclusters_excludes_embedding_version_mismatch(session_factory):
+    uow = UnitOfWork(session_factory)
+    vec = np.array([1.0, 0.0], dtype=np.float32)
+
+    with uow:
+        old_version = ModelVersion(model_name="buffalo_l", version_tag="latest", dim=2)
+        new_version = ModelVersion(model_name="buffalo_l", version_tag="bgr-v1", dim=2)
+        uow.session.add_all([old_version, new_version])
+        uow.session.flush()
+        embedding = Embedding(vector=vec.tobytes(), dim=2, model_version_id=old_version.model_version_id)
+        uow.session.add(embedding)
+        uow.session.flush()
+        face = Face(embedding_id=embedding.embedding_id, model_version_id=new_version.model_version_id)
+        uow.session.add(face)
+        uow.session.flush()
+        uow.session.add(Subcluster(exemplar_face_ids=json.dumps([face.face_id]), status="active"))
+        uow.session.commit()
+        new_model_version_id = new_version.model_version_id
+
+    with uow:
+        results = load_active_subclusters_with_exemplars(uow.session, new_model_version_id)
+
+    assert results[0][1] == []

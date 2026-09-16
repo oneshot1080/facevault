@@ -26,7 +26,10 @@ def load_active_subclusters_with_exemplars(
             .filter(Face.face_id.in_(all_face_ids))
         )
         if model_version_id is not None:
-            query = query.filter(Face.model_version_id == model_version_id)
+            query = query.filter(
+                Face.model_version_id == model_version_id,
+                Embedding.model_version_id == model_version_id,
+            )
         rows = query.all()
         for fid, vbytes in rows:
             if vbytes:

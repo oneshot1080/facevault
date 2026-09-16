@@ -88,3 +88,20 @@ def test_analyze_video_forwards_bgr_frame_unchanged(monkeypatch, tmp_path):
 
     assert len(received) == 11
     assert all(np.array_equal(image, frame_bgr) for image in received)
+
+
+def test_benchmark_uses_detect_faces(monkeypatch):
+    class FakeFaceApp:
+        models = {}
+
+        def get(self, image):
+            raise AssertionError("benchmark bypassed detect_faces")
+
+    calls = []
+    engine = FaceEngine()
+    engine._app = FakeFaceApp()
+    monkeypatch.setattr(engine, "detect_faces", lambda image: calls.append(image.copy()) or [])
+
+    engine.benchmark(iterations=1)
+
+    assert len(calls) == 4
