@@ -1,4 +1,4 @@
-# tests/test_linker.py
+import numpy as np
 import pytest
 from facevault.core.linker import compute_iou, link_faces_to_bodies, suppress_overlapping_faces
 
@@ -18,14 +18,54 @@ def test_iou_linking():
     assert links[1] == 10 # Face ID 1 linked to Body ID 10
 
 
-def test_suppress_overlapping_faces_keeps_highest_confidence():
+def test_suppress_overlapping_faces_keeps_distinct_faces_with_orthogonal_embeddings():
     class Face:
-        def __init__(self, bbox, det_score):
+        def __init__(self, bbox, det_score, embedding):
             self.bbox = bbox
             self.det_score = det_score
+            self.embedding = embedding
 
-    high = Face((0, 0, 100, 100), 0.95)
-    low = Face((5, 5, 95, 95), 0.70)
-    kept, discarded = suppress_overlapping_faces([low, high], threshold=0.6)
+    v1 = np.zeros(512, dtype=np.float32)
+    v1[0] = 1.0
+    v2 = np.zeros(512, dtype=np.float32)
+    v2[1] = 1.0
+
+    # IoU > 0.90
+    high = Face((0, 0, 100, 100), 0.95, v1)
+    low = Face((1, 1, 99, 99), 0.70, v2)
+    kept, discarded = suppress_overlapping_faces([low, high])
+    assert set(kept) == {high, low}
+    assert discarded == []
+
+
+def test_suppress_overlapping_faces_keeps_faces_when_embeddings_missing():
+    class Face:
+        def __init__(self, bbox, det_score, embedding=None):
+            self.bbox = bbox
+            self.det_score = det_score
+            self.embedding = embedding
+
+    high = Face((0, 0, 100, 100), 0.95, None)
+    low = Face((1, 1, 99, 99), 0.70, None)
+    kept, discarded = suppress_overlapping_faces([low, high])
+    assert set(kept) == {high, low}
+    assert discarded == []
+
+
+def test_suppress_overlapping_faces_collapses_near_identical_boxes_and_embeddings():
+    class Face:
+        def __init__(self, bbox, det_score, embedding):
+            self.bbox = bbox
+            self.det_score = det_score
+            self.embedding = embedding
+
+    v1 = np.ones(512, dtype=np.float32)
+    v2 = v1.copy()
+
+    # IoU > 0.90
+    high = Face((0, 0, 100, 100), 0.95, v1)
+    low = Face((1, 1, 99, 99), 0.70, v2)
+    kept, discarded = suppress_overlapping_faces([low, high])
     assert kept == [high]
     assert discarded == [low]
+
