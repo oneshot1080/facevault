@@ -134,7 +134,6 @@ try {
             "--exclude-module", "jupyter",
             "--exclude-module", "pytest",
             "--exclude-module", "unittest",
-            "--exclude-module", "scipy",
             "--exclude-module", "sklearn",
             "--add-data", "$YoloModel;.",
             "--add-data", "$InsightFacePoseData;objects",
