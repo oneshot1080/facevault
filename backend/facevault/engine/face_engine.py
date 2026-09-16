@@ -24,13 +24,17 @@ logger = logging.getLogger(__name__)
 
 @dataclass
 class FaceResult:
-    has_face:    bool
-    embedding:   Optional[np.ndarray] = None
-    bbox:        Optional[tuple[int, int, int, int]] = None
-    det_score:   float = 0.0
-    face_count:  int   = 0
-    error:       Optional[str] = None
-    embeddings:  list[np.ndarray] = field(default_factory=list)
+    has_face:      bool
+    embedding:     Optional[np.ndarray] = None
+    bbox:          Optional[tuple[int, int, int, int]] = None
+    det_score:     float = 0.0
+    face_count:    int   = 0
+    error:         Optional[str] = None
+    embeddings:    list[np.ndarray] = field(default_factory=list)
+    quality_score: float = 0.0
+    pose_yaw:      Optional[float] = None
+    pose_pitch:    Optional[float] = None
+
 
 
 @dataclass
@@ -368,50 +372,112 @@ class FaceEngine:
 
         return avg_latency, is_gpu
 
-    def analyze_video(self, video_path: Path) -> FaceResult:
-        """Scan 11 frames at 2%, 10%, 20%, ..., 98% to find faces."""
+    def analyze_video_faces(self, video_path: Path) -> list[FaceResult]:
+        """Scan 11 frames and return one high-quality representative FaceResult per identity."""
         import cv2
+        from facevault.core.exemplars import cosine_distance
+        from facevault.core.quality import calculate_quality_score
+
         cap = cv2.VideoCapture(str(video_path))
         if not cap.isOpened():
-            return FaceResult(has_face=False, error="Could not open video file")
+            return [FaceResult(has_face=False, error="Could not open video file")]
 
         total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
         if total_frames <= 0:
             cap.release()
-            return FaceResult(has_face=False, error="Video has no frames")
+            return [FaceResult(has_face=False, error="Video has no frames")]
 
         ratios = [0.02, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 0.98]
         frame_indices = [int(total_frames * r) for r in ratios]
-        
-        all_detected_faces = []
+
+        candidates = []
         try:
             for idx in frame_indices:
                 cap.set(cv2.CAP_PROP_POS_FRAMES, idx)
                 ret, frame = cap.read()
                 if not ret or frame is None:
                     continue
-                
+
                 faces = self.detect_faces(frame)
-                if faces:
-                    for f in faces:
-                        all_detected_faces.append(f)
+                if not faces:
+                    continue
+
+                for f in faces:
+                    if getattr(f, "embedding", None) is None:
+                        continue
+                    pitch_val = None
+                    yaw_val = None
+                    pose_tuple = None
+                    if hasattr(f, "pose") and f.pose is not None and len(f.pose) >= 2:
+                        pitch_val = float(f.pose[0])
+                        yaw_val = float(f.pose[1])
+                        pose_tuple = (yaw_val, pitch_val)
+
+                    q_score = calculate_quality_score(frame, f.bbox, pose_tuple)
+                    if q_score < 0.3:
+                        continue
+
+                    x1, y1, x2, y2 = map(int, f.bbox)
+                    area = max(0, x2 - x1) * max(0, y2 - y1)
+                    candidates.append({
+                        "detection": f,
+                        "embedding": np.asarray(f.embedding, dtype=np.float32),
+                        "bbox": (x1, y1, x2, y2),
+                        "det_score": float(f.det_score),
+                        "quality_score": float(q_score),
+                        "pose_pitch": pitch_val,
+                        "pose_yaw": yaw_val,
+                        "area": area,
+                    })
         finally:
             cap.release()
-        
-        if not all_detected_faces:
+
+        if not candidates:
+            return [FaceResult(has_face=False, face_count=0)]
+
+        # Group candidates by cosine distance <= 0.35
+        groups: list[list[dict]] = []
+        for cand in candidates:
+            assigned_group = None
+            min_dist = float("inf")
+            for group in groups:
+                d = min(cosine_distance(cand["embedding"], member["embedding"]) for member in group)
+                if d <= 0.35 and d < min_dist:
+                    min_dist = d
+                    assigned_group = group
+            if assigned_group is not None:
+                assigned_group.append(cand)
+            else:
+                groups.append([cand])
+
+        results = []
+        for group in groups:
+            rep = max(group, key=lambda c: (c["quality_score"], c["area"]))
+            results.append(
+                FaceResult(
+                    has_face=True,
+                    embedding=rep["embedding"],
+                    bbox=rep["bbox"],
+                    det_score=rep["det_score"],
+                    face_count=len(group),
+                    quality_score=rep["quality_score"],
+                    pose_yaw=rep["pose_yaw"],
+                    pose_pitch=rep["pose_pitch"],
+                    embeddings=[c["embedding"] for c in group],
+                )
+            )
+
+        return results
+
+    def analyze_video(self, video_path: Path) -> FaceResult:
+        """Compatibility wrapper returning the best item from analyze_video_faces()."""
+        results = self.analyze_video_faces(video_path)
+        if not results:
             return FaceResult(has_face=False, face_count=0)
-            
-        # Select the single best face based on bounding-box area
-        best_face = max(all_detected_faces, key=lambda f: self._area(f.bbox))
-        
-        return FaceResult(
-            has_face=True,
-            embedding=best_face.embedding,
-            bbox=tuple(map(int, best_face.bbox)),
-            det_score=float(best_face.det_score),
-            face_count=len(all_detected_faces),
-            embeddings=[f.embedding for f in all_detected_faces],
-        )
+        valid = [r for r in results if r.has_face and r.embedding is not None]
+        if not valid:
+            return results[0]
+        return max(valid, key=lambda r: (r.quality_score, self._area(r.bbox) if r.bbox else 0))
 
     def analyze_video_multiple_faces(self, video_path: Path) -> list[np.ndarray]:
         """Scan 11 frames at 1%, 10%, 20%, ..., 99% and return all detected face embeddings."""

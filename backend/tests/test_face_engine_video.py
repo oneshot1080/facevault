@@ -105,3 +105,92 @@ def test_benchmark_uses_detect_faces(monkeypatch):
     engine.benchmark(iterations=1)
 
     assert len(calls) == 4
+
+
+def test_analyze_video_faces_groups_repeated_identity_into_one_representative(monkeypatch, tmp_path):
+    class MockFace:
+        def __init__(self, bbox, det_score, embedding, quality_score=0.8):
+            self.bbox = bbox
+            self.det_score = det_score
+            self.embedding = embedding
+            self.pose = [0.0, 0.0, 0.0]
+
+    v1 = np.ones(512, dtype=np.float32)
+
+    # Return same identity across frames with varying quality/size
+    faces_seq = [
+        [MockFace((10, 10, 60, 60), 0.90, v1)],
+        [MockFace((10, 10, 80, 80), 0.95, v1)],
+    ]
+
+    class FakeCapture:
+        def __init__(self):
+            self.idx = 0
+        def isOpened(self): return True
+        def get(self, prop): return 100
+        def set(self, prop, val): pass
+        def read(self):
+            # 200x200 textured frame so quality score doesn't gate on blur
+            frame = np.random.RandomState(42).randint(0, 256, (200, 200, 3), dtype=np.uint8)
+            return True, frame
+        def release(self): pass
+
+    call_count = [0]
+    def fake_detect(frame):
+        res = faces_seq[call_count[0] % len(faces_seq)]
+        call_count[0] += 1
+        return res
+
+    monkeypatch.setattr(cv2, "VideoCapture", lambda path: FakeCapture())
+    engine = FaceEngine()
+    engine._app = object()
+    monkeypatch.setattr(engine, "detect_faces", fake_detect)
+
+    results = engine.analyze_video_faces(tmp_path / "clip.mp4")
+
+    assert len(results) == 1
+    assert results[0].has_face is True
+    assert np.allclose(results[0].embedding, v1)
+    # Selected representative is the higher quality / larger bbox
+    assert results[0].bbox == (10, 10, 80, 80)
+    assert results[0].face_count == 11
+
+
+def test_analyze_video_faces_separates_orthogonal_identities_into_representatives(monkeypatch, tmp_path):
+    class MockFace:
+        def __init__(self, bbox, det_score, embedding):
+            self.bbox = bbox
+            self.det_score = det_score
+            self.embedding = embedding
+            self.pose = [0.0, 0.0, 0.0]
+
+    v1 = np.zeros(512, dtype=np.float32); v1[0] = 1.0
+    v2 = np.zeros(512, dtype=np.float32); v2[1] = 1.0
+
+    class FakeCapture:
+        def isOpened(self): return True
+        def get(self, prop): return 100
+        def set(self, prop, val): pass
+        def read(self):
+            frame = np.random.RandomState(42).randint(0, 256, (200, 200, 3), dtype=np.uint8)
+            return True, frame
+        def release(self): pass
+
+    # In each frame, two distinct people are visible
+    def fake_detect(frame):
+        return [
+            MockFace((10, 10, 70, 70), 0.95, v1),
+            MockFace((80, 80, 140, 140), 0.92, v2),
+        ]
+
+    monkeypatch.setattr(cv2, "VideoCapture", lambda path: FakeCapture())
+    engine = FaceEngine()
+    engine._app = object()
+    monkeypatch.setattr(engine, "detect_faces", fake_detect)
+
+    results = engine.analyze_video_faces(tmp_path / "clip.mp4")
+
+    assert len(results) == 2
+    assert any(np.allclose(r.embedding, v1) for r in results)
+    assert any(np.allclose(r.embedding, v2) for r in results)
+

@@ -126,8 +126,21 @@ class IngestionService:
                     return IngestResult(existing, IngestDisposition.INGESTED, "rebound_missing_path")
                 return IngestResult(None, IngestDisposition.SKIPPED, "existing_hash")
 
-            result = self.face_engine.analyze_video(Path(file_path)) if self.face_engine else None
-            if force_reprocess and (result is None or result.error):
+            results = []
+            has_error = False
+            error_msg = None
+            if self.face_engine:
+                if hasattr(self.face_engine, "analyze_video_faces"):
+                    results = self.face_engine.analyze_video_faces(Path(file_path))
+                elif hasattr(self.face_engine, "analyze_video"):
+                    single = self.face_engine.analyze_video(Path(file_path))
+                    results = [single] if single else []
+
+            if results and len(results) == 1 and results[0].error:
+                has_error = True
+                error_msg = results[0].error
+
+            if force_reprocess and (not results or has_error):
                 self.uow.rollback()
                 return IngestResult(None, IngestDisposition.CORRUPT, "decoder_failed_preserved_existing")
             if removal is not None:
@@ -135,18 +148,20 @@ class IngestionService:
                 photo.file_path = file_path
                 photo.file_hash = file_hash
                 photo.import_batch_id = batch_id
-                photo.status = "active" if result is not None and not result.error else "corrupt"
+                photo.status = "active" if not has_error else "corrupt"
             else:
                 photo = Photo(
                     file_path=file_path,
                     file_hash=file_hash,
                     import_batch_id=batch_id,
-                    status="active" if result is not None and not result.error else "corrupt",
+                    status="active" if not has_error else "corrupt",
                 )
                 self.uow.session.add(photo)
             self.uow.session.flush()
 
-            if result is None or not result.has_face or result.embedding is None:
+            valid_results = [r for r in results if r and r.has_face and r.embedding is not None]
+
+            if not valid_results:
                 if removal is not None:
                     remap_staging_references(self.uow.session, removal, photo.photo_id)
                 self.uow.event_log.add_log(
@@ -155,7 +170,7 @@ class IngestionService:
                     target_type="photo",
                     target_id=photo.photo_id,
                     trigger_reason={"reason": "video_frame_sampling", "file_path": file_path},
-                    after_state={"faces_detected": 0, "error": result.error if result else None,
+                    after_state={"faces_detected": 0, "error": error_msg,
                                  "old_photo_id": removal.photo_id if removal else None,
                                  "replacement_photo_id": photo.photo_id if force_reprocess else None,
                                  "rebuilt_subcluster_ids": []},
@@ -164,53 +179,54 @@ class IngestionService:
                 self.uow.commit()
                 self.uow.session.refresh(photo)
                 self.uow.session.expunge(photo)
-                if result is not None and result.error:
+                if has_error:
                     return IngestResult(photo, IngestDisposition.CORRUPT, "decoder_failed")
                 return IngestResult(photo, IngestDisposition.INGESTED, "new_file")
 
-            model_ver = self._current_model_version(len(result.embedding))
+            for result in valid_results:
+                model_ver = self._current_model_version(len(result.embedding))
 
-            vector = result.embedding.astype(np.float32)
-            embedding = Embedding(
-                vector=vector.tobytes(),
-                dim=len(vector),
-                model_version_id=model_ver.model_version_id,
-            )
-            self.uow.session.add(embedding)
-            self.uow.session.flush()
-            x1, y1, x2, y2 = result.bbox or (0, 0, 0, 0)
-            face = Face(
-                photo_id=photo.photo_id,
-                bbox_x=float(x1),
-                bbox_y=float(y1),
-                bbox_w=float(x2 - x1),
-                bbox_h=float(y2 - y1),
-                detection_confidence=float(result.det_score),
-                quality_score=1.0,
-                pose_yaw=0.0,
-                pose_pitch=0.0,
-                embedding_id=embedding.embedding_id,
-                model_version_id=model_ver.model_version_id,
-            )
-            self.uow.session.add(face)
-            self.uow.session.flush()
-
-            assignment = assign_face_to_subclusters(
-                self.uow,
-                face_id=face.face_id,
-                embedding=vector,
-                subclusters_with_exemplars=load_active_subclusters_with_exemplars(
-                    self.uow.session, model_ver.model_version_id
-                ),
-            )
-            if removal is not None:
-                remap_staging_references(
-                    self.uow.session,
-                    removal,
-                    photo.photo_id,
-                    face.face_id,
-                    assignment.subcluster_id,
+                vector = result.embedding.astype(np.float32)
+                embedding = Embedding(
+                    vector=vector.tobytes(),
+                    dim=len(vector),
+                    model_version_id=model_ver.model_version_id,
                 )
+                self.uow.session.add(embedding)
+                self.uow.session.flush()
+                x1, y1, x2, y2 = result.bbox or (0, 0, 0, 0)
+                face = Face(
+                    photo_id=photo.photo_id,
+                    bbox_x=float(x1),
+                    bbox_y=float(y1),
+                    bbox_w=float(x2 - x1),
+                    bbox_h=float(y2 - y1),
+                    detection_confidence=float(result.det_score),
+                    quality_score=float(result.quality_score) if getattr(result, "quality_score", 0.0) > 0.0 else 1.0,
+                    pose_yaw=result.pose_yaw,
+                    pose_pitch=result.pose_pitch,
+                    embedding_id=embedding.embedding_id,
+                    model_version_id=model_ver.model_version_id,
+                )
+                self.uow.session.add(face)
+                self.uow.session.flush()
+
+                assignment = assign_face_to_subclusters(
+                    self.uow,
+                    face_id=face.face_id,
+                    embedding=vector,
+                    subclusters_with_exemplars=load_active_subclusters_with_exemplars(
+                        self.uow.session, model_ver.model_version_id
+                    ),
+                )
+                if removal is not None:
+                    remap_staging_references(
+                        self.uow.session,
+                        removal,
+                        photo.photo_id,
+                        face.face_id,
+                        assignment.subcluster_id,
+                    )
             rebuilt_ids |= rebuild_subclusters(self.uow.session, removal.affected_subcluster_ids) if removal else set()
             self.uow.event_log.add_log(
                 event_type="photo_force_rescanned" if force_reprocess else "video_ingested",
@@ -218,7 +234,7 @@ class IngestionService:
                 target_type="photo",
                 target_id=photo.photo_id,
                 trigger_reason={"reason": "video_frame_sampling", "file_path": file_path},
-                after_state={"faces_detected": 1, "sample_count": result.face_count,
+                after_state={"faces_detected": len(valid_results), "sample_count": sum(r.face_count for r in valid_results),
                              "old_photo_id": removal.photo_id if removal else None,
                              "replacement_photo_id": photo.photo_id if force_reprocess else None,
                              "rebuilt_subcluster_ids": sorted(rebuilt_ids)},

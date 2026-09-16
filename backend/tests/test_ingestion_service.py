@@ -173,10 +173,11 @@ class MockFace:
         self.embedding = np.array(embedding)
 
 class MockFaceEngine:
-    def __init__(self, faces, video_result=None):
+    def __init__(self, faces, video_result=None, video_faces=None):
         self._app = None
         self.faces = faces
         self.video_result = video_result
+        self.video_faces = video_faces
         self.initialized = False
         self.received_bgr = []
 
@@ -192,7 +193,16 @@ class MockFaceEngine:
         return self.faces
 
     def analyze_video(self, path):
+        if self.video_faces:
+            return self.video_faces[0]
         return self.video_result or FaceResult(has_face=False)
+
+    def analyze_video_faces(self, path):
+        if self.video_faces is not None:
+            return self.video_faces
+        if self.video_result:
+            return [self.video_result]
+        return [FaceResult(has_face=False)]
 
 class MockYoloEngine:
     def __init__(self, bodies):
@@ -457,6 +467,48 @@ def test_ingest_video_persists_one_representative_face(session_factory, tmp_path
     assert np.allclose(np.frombuffer(stored_embedding.vector, dtype=np.float32), embedding)
     assert session.get(ModelVersion, face.model_version_id).version_tag == "bgr-v1"
     assert session.query(EventLog).filter_by(event_type="video_ingested").count() == 1
+    session.close()
+
+
+def test_ingest_video_persists_multiple_identities(session_factory, tmp_path):
+    video = tmp_path / "multi.mp4"
+    video.write_bytes(b"video-content")
+    v1 = np.zeros(512, dtype=np.float32); v1[0] = 1.0
+    v2 = np.zeros(512, dtype=np.float32); v2[1] = 1.0
+    res1 = FaceResult(
+        has_face=True,
+        embedding=v1,
+        bbox=(10, 20, 70, 100),
+        det_score=0.95,
+        face_count=5,
+        quality_score=0.85,
+        pose_yaw=2.0,
+        pose_pitch=3.0,
+    )
+    res2 = FaceResult(
+        has_face=True,
+        embedding=v2,
+        bbox=(80, 20, 140, 100),
+        det_score=0.90,
+        face_count=6,
+        quality_score=0.75,
+        pose_yaw=-1.0,
+        pose_pitch=4.0,
+    )
+    face_engine = MockFaceEngine([], video_faces=[res1, res2])
+    service = IngestionService(UnitOfWork(session_factory), face_engine=face_engine)
+
+    photo = service.ingest_file(str(video)).photo
+
+    session = session_factory()
+    faces = session.query(Face).filter_by(photo_id=photo.photo_id).order_by(Face.face_id).all()
+    assert len(faces) == 2
+    assert faces[0].quality_score == pytest.approx(0.85)
+    assert faces[1].quality_score == pytest.approx(0.75)
+    assert faces[0].pose_yaw == pytest.approx(2.0)
+    assert faces[1].pose_yaw == pytest.approx(-1.0)
+    assert session.query(Embedding).count() == 2
+    assert session.query(SubclusterMember).count() == 2
     session.close()
 
 
