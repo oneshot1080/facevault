@@ -105,6 +105,19 @@ public class HttpBackendClient : IBackendClient
     public Task<ActionResult> CreatePersonAsync(string name, string samplePath) =>
         SendAsync<ActionResult>(HttpMethod.Post, "/persons", new PersonCreateRequest(name, samplePath));
 
+    public Task<ActionResult> EnrollPersonAsync(
+        string? name = null,
+        IReadOnlyList<string>? samplePaths = null,
+        IReadOnlyList<int>? faceIds = null,
+        int? personId = null)
+    {
+        var isExistingPerson = personId.HasValue && personId.Value > 0;
+        var path = isExistingPerson ? $"/persons/{personId!.Value}/enroll" : "/persons/enroll";
+        var cleanName = isExistingPerson && string.IsNullOrWhiteSpace(name) ? null : name;
+        var request = new PersonEnrollRequest(cleanName, samplePaths, faceIds);
+        return SendAsync<ActionResult>(HttpMethod.Post, path, request);
+    }
+
     public Task<ActionResult> UpdatePersonAsync(int personId, PersonPatchRequest request) =>
         SendAsync<ActionResult>(HttpMethod.Patch, $"/persons/{personId}", request);
 
@@ -166,6 +179,15 @@ public class HttpBackendClient : IBackendClient
 
     public Task<ActionResult> ResolveStagingItemAsync(int stagingId, string resolution) =>
         ResolveStagingItemsAsync(new[] { stagingId }, resolution);
+
+    public Task<ActionResult> ApproveMergeSuggestionAsync(int stagingId) =>
+        SendAsync<ActionResult>(HttpMethod.Post, $"/staging/{stagingId}/approve");
+
+    public Task<ActionResult> DismissMergeSuggestionAsync(int stagingId) =>
+        SendAsync<ActionResult>(HttpMethod.Post, $"/staging/{stagingId}/dismiss");
+
+    public Task<ActionResult> ApproveAllMergeSuggestionsAsync() =>
+        SendAsync<ActionResult>(HttpMethod.Post, "/staging/approve-all");
 
     public Task<StagingReplacementCheck> CheckStagingReplacementAsync(int stagingId, string replacementPath) =>
         SendAsync<StagingReplacementCheck>(HttpMethod.Post, $"/staging/{stagingId}/replacement/check", new { replacementPath });

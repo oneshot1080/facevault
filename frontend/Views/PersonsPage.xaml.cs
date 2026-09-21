@@ -155,8 +155,10 @@ namespace FaceVault.Views
         private async void AddPersonButton_Click(object sender, RoutedEventArgs e)
         {
             var nameInput = new TextBox { PlaceholderText = "Enter person name...", Margin = new Thickness(0, 0, 0, 12) };
-            var pathInput = new TextBox { PlaceholderText = "Optional sample path...", Margin = new Thickness(0, 0, 0, 8), Width = 300 };
+            var selectedSamplePaths = new List<string>();
+            var pathInput = new TextBox { PlaceholderText = "Sample photo path(s)...", Margin = new Thickness(0, 0, 0, 8), Width = 300 };
             var browseBtn = new Button { Content = "📁 Browse" };
+            var samplesCountText = new TextBlock { Text = "0 sample(s) selected (1–5 recommended)", Margin = new Thickness(0, 4, 0, 4) };
             
             var pathPanel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
             pathPanel.Children.Add(pathInput);
@@ -173,18 +175,27 @@ namespace FaceVault.Views
                 picker.FileTypeFilter.Add(".jpeg");
                 picker.FileTypeFilter.Add(".png");
 
-                var file = await picker.PickSingleFileAsync();
-                if (file != null)
+                var files = await picker.PickMultipleFilesAsync();
+                if (files != null && files.Count > 0)
                 {
-                    pathInput.Text = file.Path;
+                    foreach (var file in files)
+                    {
+                        if (!selectedSamplePaths.Contains(file.Path, StringComparer.OrdinalIgnoreCase))
+                        {
+                            selectedSamplePaths.Add(file.Path);
+                        }
+                    }
+                    pathInput.Text = string.Join("; ", selectedSamplePaths);
+                    samplesCountText.Text = $"{selectedSamplePaths.Count} sample(s) selected (1–5 recommended)";
                 }
             };
 
             var contentPanel = new StackPanel();
             contentPanel.Children.Add(new TextBlock { Text = "Name", Margin = new Thickness(0, 0, 0, 4) });
             contentPanel.Children.Add(nameInput);
-            contentPanel.Children.Add(new TextBlock { Text = "Sample Image Path (Optional)", Margin = new Thickness(0, 0, 0, 4) });
+            contentPanel.Children.Add(new TextBlock { Text = "Sample Photo(s) (1–5 multi-angle anchors recommended)", Margin = new Thickness(0, 0, 0, 4) });
             contentPanel.Children.Add(pathPanel);
+            contentPanel.Children.Add(samplesCountText);
 
             var dialog = new ContentDialog
             {
@@ -200,22 +211,29 @@ namespace FaceVault.Views
             if (result == ContentDialogResult.Primary)
             {
                 string name = nameInput.Text.Trim();
-                string samplePath = pathInput.Text.Trim();
+                var textPaths = pathInput.Text
+                    .Split(new[] { ';', ',' }, StringSplitOptions.RemoveEmptyEntries)
+                    .Select(p => p.Trim())
+                    .Where(p => !string.IsNullOrEmpty(p));
+                var allSamples = selectedSamplePaths.Union(textPaths, StringComparer.OrdinalIgnoreCase).ToList();
+
                 if (!string.IsNullOrEmpty(name))
                 {
                     try
                     {
-                        LogToConsole($"Creating person '{name}'...");
-                        var response = await _backendClient.CreatePersonAsync(name, samplePath);
+                        LogToConsole($"Enrolling person '{name}' with {allSamples.Count} sample(s)...");
+                        var response = allSamples.Count > 0
+                            ? await _backendClient.EnrollPersonAsync(name, allSamples)
+                            : await _backendClient.CreatePersonAsync(name, "");
                         if (response.Success)
                         {
-                            LogToConsole($"Successfully created person: {name}");
+                            LogToConsole($"Successfully enrolled person: {name}");
                             await LoadPersonsAsync();
                             await LoadConsoleLogsAsync();
                         }
                         else
                         {
-                            LogToConsole($"Failed to create person: {response.Message}");
+                            LogToConsole($"Failed to enroll person: {response.Message}");
                         }
                     }
                     catch (Exception ex)
@@ -271,8 +289,10 @@ namespace FaceVault.Views
             var selected = PersonsListView.SelectedItem as PersonViewModel;
             if (selected == null) return;
 
-            var pathInput = new TextBox { PlaceholderText = "Select sample image path...", Margin = new Thickness(0, 0, 0, 8), Width = 300 };
+            var selectedSamplePaths = new List<string>();
+            var pathInput = new TextBox { PlaceholderText = "Select sample image path(s)...", Margin = new Thickness(0, 0, 0, 8), Width = 300 };
             var browseBtn = new Button { Content = "📁 Browse" };
+            var samplesCountText = new TextBlock { Text = "0 sample(s) selected", Margin = new Thickness(0, 4, 0, 4) };
             
             var pathPanel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
             pathPanel.Children.Add(pathInput);
@@ -289,20 +309,29 @@ namespace FaceVault.Views
                 picker.FileTypeFilter.Add(".jpeg");
                 picker.FileTypeFilter.Add(".png");
 
-                var file = await picker.PickSingleFileAsync();
-                if (file != null)
+                var files = await picker.PickMultipleFilesAsync();
+                if (files != null && files.Count > 0)
                 {
-                    pathInput.Text = file.Path;
+                    foreach (var file in files)
+                    {
+                        if (!selectedSamplePaths.Contains(file.Path, StringComparer.OrdinalIgnoreCase))
+                        {
+                            selectedSamplePaths.Add(file.Path);
+                        }
+                    }
+                    pathInput.Text = string.Join("; ", selectedSamplePaths);
+                    samplesCountText.Text = $"{selectedSamplePaths.Count} sample(s) selected";
                 }
             };
 
             var contentPanel = new StackPanel();
-            contentPanel.Children.Add(new TextBlock { Text = $"Add new sample photo for {selected.Name}", Margin = new Thickness(0, 0, 0, 8) });
+            contentPanel.Children.Add(new TextBlock { Text = $"Add new sample photo(s) for {selected.Name}", Margin = new Thickness(0, 0, 0, 8) });
             contentPanel.Children.Add(pathPanel);
+            contentPanel.Children.Add(samplesCountText);
 
             var dialog = new ContentDialog
             {
-                Title = "Add Sample Image",
+                Title = "Add Sample Images",
                 Content = contentPanel,
                 PrimaryButtonText = "Add",
                 CloseButtonText = "Cancel",
@@ -313,22 +342,27 @@ namespace FaceVault.Views
             var result = await dialog.ShowAsync();
             if (result == ContentDialogResult.Primary)
             {
-                string samplePath = pathInput.Text.Trim();
-                if (!string.IsNullOrEmpty(samplePath))
+                var textPaths = pathInput.Text
+                    .Split(new[] { ';', ',' }, StringSplitOptions.RemoveEmptyEntries)
+                    .Select(p => p.Trim())
+                    .Where(p => !string.IsNullOrEmpty(p));
+                var allSamples = selectedSamplePaths.Union(textPaths, StringComparer.OrdinalIgnoreCase).ToList();
+
+                if (allSamples.Count > 0)
                 {
                     try
                     {
-                        LogToConsole($"Adding sample to person ID {selected.Id}...");
-                        var response = await _backendClient.AddSampleAsync(selected.Id, samplePath);
+                        LogToConsole($"Adding {allSamples.Count} sample(s) to person ID {selected.Id} ({selected.Name})...");
+                        var response = await _backendClient.EnrollPersonAsync(name: null, samplePaths: allSamples, personId: selected.Id);
                         if (response.Success)
                         {
-                            LogToConsole($"Successfully added sample photo to person ID {selected.Id}");
+                            LogToConsole($"Successfully added sample photo(s) to person ID {selected.Id}");
                             await LoadPersonsAsync();
                             await LoadConsoleLogsAsync();
                         }
                         else
                         {
-                            LogToConsole($"Failed to add sample: {response.Message}");
+                            LogToConsole($"Failed to add sample photo(s): {response.Message}");
                         }
                     }
                     catch (Exception ex)

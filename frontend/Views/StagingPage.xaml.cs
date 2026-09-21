@@ -48,6 +48,13 @@ namespace FaceVault.Views
                 "body_hint" => ("Body-context identity hint", "This suggestion is based on nearby photos and co-occurrence, not a face match.", "Accept hint", ""),
                 "bulk_import_onboarding" => ("Imported face cluster needs a person", "Assign this imported cluster or create a new person.", "Assign person", "Create person"),
                 "unidentified_group" => ("Unidentified face group", $"{GetInt("member_count")} photos appear to be the same new person. Assign them together or create one person.", "Assign person", "Create person"),
+                "merge_suggestion" => (
+                    string.IsNullOrEmpty(GetString("target_person_name"))
+                        ? "Smart merge suggestion"
+                        : $"Smart merge suggestion: {GetString("target_person_name")}",
+                    $"Cluster with {GetInt("member_count")} photo(s) matches {GetString("target_person_name")}. Merge into person?",
+                    "Gộp ngay",
+                    ""),
                 _ => ("Review item", "This item requires a manual decision.", "Accept", ""),
             };
             if (item.SourceState is "missing" or "replacement_pending")
@@ -56,7 +63,7 @@ namespace FaceVault.Views
                 Description = "The original file is unavailable. Choose a replacement image to continue this identity decision.";
             }
             var metrics = new List<string>();
-            foreach (var key in new[] { "member_count", "quality_score", "detection_confidence", "distance", "confidence", "signal", "occurrence_count" })
+            foreach (var key in new[] { "target_person_name", "similarity_percentage", "member_count", "quality_score", "detection_confidence", "distance", "confidence", "signal", "occurrence_count" })
                 if (Payload.TryGetProperty(key, out var value)) metrics.Add($"{key.Replace('_', ' ')}: {value}");
             Metrics = string.Join(" • ", metrics);
             var previewUri = StagingPreview.GetFileUri(item);
@@ -118,6 +125,8 @@ namespace FaceVault.Views
         public StagingPage()
         {
             InitializeComponent();
+            ItemTypeFilter.ItemsSource = StagingFilterPolicy.RecognizedFilterTypes;
+            ItemTypeFilter.SelectedIndex = 0;
             SourceStateFilter.ItemsSource = new[] { "", "missing", "replacement_pending", "data_error", "scan_result_changed" };
             SystemTagFilter.ItemsSource = new[] { "unidentified", "low_quality", "ambiguous_match", "missing_source", "replacement_pending", "preview_unavailable", "video", "data_error", "scan_result_changed" };
             _backendClient = App.BackendClient;
@@ -191,6 +200,34 @@ namespace FaceVault.Views
             {
                 AutoClassifyButton.Content = originalContent;
                 AutoClassifyButton.IsEnabled = true;
+            }
+        }
+        private async void ApproveAllSuggestionsButton_Click(object sender, RoutedEventArgs e)
+        {
+            var originalContent = ApproveAllSuggestionsButton.Content;
+            ApproveAllSuggestionsButton.IsEnabled = false;
+            ApproveAllSuggestionsButton.Content = "Approving...";
+            try
+            {
+                var result = await _backendClient.ApproveAllMergeSuggestionsAsync();
+                await LoadItemsAsync();
+                if (result.Success)
+                {
+                    await ShowMessageAsync("Suggestions approved", "All pending smart merge suggestions were successfully approved.");
+                }
+                else
+                {
+                    await ShowMessageAsync("Operation failed", result.Message);
+                }
+            }
+            catch (Exception ex)
+            {
+                await ShowMessageAsync("Operation failed", ex.Message);
+            }
+            finally
+            {
+                ApproveAllSuggestionsButton.IsEnabled = true;
+                ApproveAllSuggestionsButton.Content = originalContent;
             }
         }
         private async void RepairRescanButton_Click(object sender, RoutedEventArgs e)
@@ -670,8 +707,13 @@ namespace FaceVault.Views
                 _page = 0;
                 _persons = (await _backendClient.GetPersonsAsync()).Items.ToList();
                 var tags = SystemTagFilter.SelectedItems.Cast<object>().Select(item => item.ToString() ?? "").Where(tag => tag.Length > 0).ToArray();
+                var filterType = ItemTypeFilter?.SelectedItem?.ToString();
+                if (string.IsNullOrWhiteSpace(filterType) || !StagingFilterPolicy.IsRecognizedFilterType(filterType))
+                {
+                    filterType = "all";
+                }
                 var response = await _backendClient.GetStagingItemsAsync(
-                    "all",
+                    filterType,
                     tags,
                     TagModeToggle.IsOn ? "any" : "all",
                     SourceStateFilter.SelectedItem?.ToString() ?? "",
@@ -712,8 +754,13 @@ namespace FaceVault.Views
             {
                 _page++;
                 var tags = SystemTagFilter.SelectedItems.Cast<object>().Select(item => item.ToString() ?? "").Where(tag => tag.Length > 0).ToArray();
+                var filterType = ItemTypeFilter?.SelectedItem?.ToString();
+                if (string.IsNullOrWhiteSpace(filterType) || !StagingFilterPolicy.IsRecognizedFilterType(filterType))
+                {
+                    filterType = "all";
+                }
                 var response = await _backendClient.GetStagingItemsAsync(
-                    "all",
+                    filterType,
                     tags,
                     TagModeToggle.IsOn ? "any" : "all",
                     SourceStateFilter.SelectedItem?.ToString() ?? "",
@@ -746,7 +793,47 @@ namespace FaceVault.Views
             var action = button.Tag?.ToString();
             try
             {
-                if (action == "dismiss") await ResolveAsync(card, "ignored");
+                if (action == "dismiss")
+                {
+                    if (card.Item.ItemType == "merge_suggestion")
+                    {
+                        var res = await _backendClient.DismissMergeSuggestionAsync(card.Item.Id);
+                        if (res.Success)
+                        {
+                            _items.Remove(card);
+                            UpdateBatchSelectionState();
+                            if (EmptyStatePanel != null)
+                            {
+                                EmptyStatePanel.Visibility = _items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+                            }
+                        }
+                        else
+                        {
+                            await ShowMessageAsync("Dismiss failed", res.Message);
+                        }
+                    }
+                    else
+                    {
+                        await ResolveAsync(card, "ignored");
+                    }
+                }
+                else if (action == "primary" && card.Item.ItemType == "merge_suggestion")
+                {
+                    var res = await _backendClient.ApproveMergeSuggestionAsync(card.Item.Id);
+                    if (res.Success)
+                    {
+                        _items.Remove(card);
+                        UpdateBatchSelectionState();
+                        if (EmptyStatePanel != null)
+                        {
+                            EmptyStatePanel.Visibility = _items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+                        }
+                    }
+                    else
+                    {
+                        await ShowMessageAsync("Merge failed", res.Message);
+                    }
+                }
                 else if (action == "primary" && card.PrimaryAction == "Provide source") await ProvideSourceAsync(card);
                 else if (action == "primary" && card.Item.ItemType == "suggested_split") await ShowSplitDialogAsync(card);
                 else if (action == "primary" && card.Item.ItemType == "suggested_person_merge") await ApplyMergeAsync(card);

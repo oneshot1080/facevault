@@ -57,6 +57,11 @@ public sealed record PersonSampleRequest(string SamplePath);
 
 public sealed record PersonMergeRequest(int SourcePersonId, int TargetPersonId, string BatchId);
 
+public sealed record PersonEnrollRequest(
+    string? Name = null,
+    IReadOnlyList<string>? SamplePaths = null,
+    IReadOnlyList<int>? FaceIds = null);
+
 public sealed record StagingListResponse(
     IReadOnlyList<StagingItemDto> Items,
     int Limit,

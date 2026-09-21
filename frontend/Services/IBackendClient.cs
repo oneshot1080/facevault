@@ -18,6 +18,7 @@ public interface IBackendClient
 
     Task<PersonsList> GetPersonsAsync();
     Task<ActionResult> CreatePersonAsync(string name, string samplePath);
+    Task<ActionResult> EnrollPersonAsync(string? name = null, IReadOnlyList<string>? samplePaths = null, IReadOnlyList<int>? faceIds = null, int? personId = null);
     Task<ActionResult> UpdatePersonAsync(int personId, PersonPatchRequest request);
     Task<ActionResult> RenamePersonAsync(int id, string newName);
     Task<ActionResult> UpdatePersonThresholdAsync(int personId, float threshold);
@@ -40,6 +41,9 @@ public interface IBackendClient
         int offset = 0);
     Task<ActionResult> ResolveStagingItemAsync(int stagingId, string resolution);
     Task<ActionResult> ResolveStagingItemsAsync(IReadOnlyList<int> stagingIds, string resolution);
+    Task<ActionResult> ApproveMergeSuggestionAsync(int stagingId);
+    Task<ActionResult> DismissMergeSuggestionAsync(int stagingId);
+    Task<ActionResult> ApproveAllMergeSuggestionsAsync();
     Task<StagingReplacementCheck> CheckStagingReplacementAsync(int stagingId, string replacementPath);
     Task<ActionResult> AttachStagingReplacementAsync(int stagingId, string replacementPath, bool confirmed);
     Task<AutoClassifyResult> AutoClassifyStagingAsync();

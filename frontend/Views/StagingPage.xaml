@@ -21,6 +21,7 @@
                     </StackPanel>
                 </Button>
                 <Button x:Name="AutoClassifyButton" Content="Auto-classify staging" Style="{ThemeResource AccentButtonStyle}" Click="AutoClassifyButton_Click" />
+                <Button x:Name="ApproveAllSuggestionsButton" Content="Approve all suggestions" Click="ApproveAllSuggestionsButton_Click" />
                 <Button x:Name="RepairRescanButton" Content="Repair paths &amp; rescan sources" Click="RepairRescanButton_Click" />
             </StackPanel>
         </Grid>
@@ -28,6 +29,7 @@
             <TextBlock Text="Review each suggestion with its image, reason, and safe next action." Foreground="{ThemeResource TextSecondaryBrush}" />
             <TextBlock Text="System tags and source state" Foreground="{ThemeResource TextSecondaryBrush}" />
             <StackPanel Orientation="Horizontal" Spacing="8">
+                <ComboBox x:Name="ItemTypeFilter" PlaceholderText="Item type" Width="180" SelectionChanged="TagFilterChanged" />
                 <ListView x:Name="SystemTagFilter" Width="220" Height="72" SelectionMode="Multiple" SelectionChanged="TagFilterChanged" />
                 <ToggleSwitch x:Name="TagModeToggle" Header="Match any tag" OffContent="AND" OnContent="OR" Toggled="ToggleFilterChanged" />
                 <ComboBox x:Name="SourceStateFilter" PlaceholderText="Source state" Width="180" SelectionChanged="TagFilterChanged" />

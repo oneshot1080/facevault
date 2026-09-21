@@ -180,6 +180,54 @@ namespace FaceVault.Tests.Services
         }
 
         [Fact]
+        public async Task EnrollPersonAsync_WithoutPersonId_SendsPostToPersonsEnroll()
+        {
+            string? capturedBody = null;
+            var handler = new TestHttpMessageHandler(async req =>
+            {
+                req.Method.Should().Be(HttpMethod.Post);
+                req.RequestUri!.AbsolutePath.Should().Be("/persons/enroll");
+                capturedBody = await req.Content!.ReadAsStringAsync();
+                return JsonResponse(new ActionResult(true, "Person enrolled"));
+            });
+            var client = new HttpClient(handler);
+            var backend = new HttpBackendClient(client, new Uri("http://127.0.0.1:54321"), "secret-token");
+
+            var result = await backend.EnrollPersonAsync("Alice", new[] { "C:/samples/alice1.jpg", "C:/samples/alice2.jpg" }, new[] { 10, 20 });
+
+            result.Success.Should().BeTrue();
+            result.Message.Should().Be("Person enrolled");
+            capturedBody.Should().NotBeNull();
+            capturedBody.Should().Contain("\"name\":\"Alice\"");
+            capturedBody.Should().Contain("\"samplePaths\":[\"C:/samples/alice1.jpg\",\"C:/samples/alice2.jpg\"]");
+            capturedBody.Should().Contain("\"faceIds\":[10,20]");
+        }
+
+        [Fact]
+        public async Task EnrollPersonAsync_WithPersonId_SendsPostToPersonsIdEnroll()
+        {
+            string? capturedBody = null;
+            var handler = new TestHttpMessageHandler(async req =>
+            {
+                req.Method.Should().Be(HttpMethod.Post);
+                req.RequestUri!.AbsolutePath.Should().Be("/persons/42/enroll");
+                capturedBody = await req.Content!.ReadAsStringAsync();
+                return JsonResponse(new ActionResult(true, "Enrolled into person"));
+            });
+            var client = new HttpClient(handler);
+            var backend = new HttpBackendClient(client, new Uri("http://127.0.0.1:54321"), "secret-token");
+
+            var result = await backend.EnrollPersonAsync(name: null, samplePaths: new[] { "C:/samples/alice3.jpg" }, faceIds: new[] { 30 }, personId: 42);
+
+            result.Success.Should().BeTrue();
+            result.Message.Should().Be("Enrolled into person");
+            capturedBody.Should().NotBeNull();
+            capturedBody.Should().NotContain("\"name\"");
+            capturedBody.Should().Contain("\"samplePaths\":[\"C:/samples/alice3.jpg\"]");
+            capturedBody.Should().Contain("\"faceIds\":[30]");
+        }
+
+        [Fact]
         public async Task UpdatePersonAsync_SendsPatchWithJsonBody_AndOmitsNullFields()
         {
             string? capturedBody = null;
@@ -318,6 +366,60 @@ namespace FaceVault.Tests.Services
 
             result.Accepted.Should().BeTrue();
             attached.Success.Should().BeTrue();
+        }
+
+        [Fact]
+        public async Task ApproveMergeSuggestionAsync_SendsPostToStagingIdApprove()
+        {
+            var handler = new TestHttpMessageHandler(req =>
+            {
+                req.Method.Should().Be(HttpMethod.Post);
+                req.RequestUri!.AbsolutePath.Should().Be("/staging/7/approve");
+                return JsonResponse(new ActionResult(true, "Suggestion approved"));
+            });
+            var client = new HttpClient(handler);
+            var backend = new HttpBackendClient(client, new Uri("http://127.0.0.1:54321"), "secret-token");
+
+            var result = await backend.ApproveMergeSuggestionAsync(7);
+
+            result.Success.Should().BeTrue();
+            result.Message.Should().Be("Suggestion approved");
+        }
+
+        [Fact]
+        public async Task DismissMergeSuggestionAsync_SendsPostToStagingIdDismiss()
+        {
+            var handler = new TestHttpMessageHandler(req =>
+            {
+                req.Method.Should().Be(HttpMethod.Post);
+                req.RequestUri!.AbsolutePath.Should().Be("/staging/8/dismiss");
+                return JsonResponse(new ActionResult(true, "Suggestion dismissed"));
+            });
+            var client = new HttpClient(handler);
+            var backend = new HttpBackendClient(client, new Uri("http://127.0.0.1:54321"), "secret-token");
+
+            var result = await backend.DismissMergeSuggestionAsync(8);
+
+            result.Success.Should().BeTrue();
+            result.Message.Should().Be("Suggestion dismissed");
+        }
+
+        [Fact]
+        public async Task ApproveAllMergeSuggestionsAsync_SendsPostToStagingApproveAll()
+        {
+            var handler = new TestHttpMessageHandler(req =>
+            {
+                req.Method.Should().Be(HttpMethod.Post);
+                req.RequestUri!.AbsolutePath.Should().Be("/staging/approve-all");
+                return JsonResponse(new ActionResult(true, "All suggestions approved"));
+            });
+            var client = new HttpClient(handler);
+            var backend = new HttpBackendClient(client, new Uri("http://127.0.0.1:54321"), "secret-token");
+
+            var result = await backend.ApproveAllMergeSuggestionsAsync();
+
+            result.Success.Should().BeTrue();
+            result.Message.Should().Be("All suggestions approved");
         }
 
         [Fact]
