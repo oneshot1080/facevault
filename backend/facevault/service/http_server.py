@@ -155,6 +155,28 @@ class _HttpHandler(BaseHTTPRequestHandler):
                 self.rfile.read(content_length)
             self._invoke(api.auto_classify_staging)
             return
+        if path == "/staging/approve-all":
+            content_length = int(self.headers.get("Content-Length", 0) or 0)
+            if content_length > 0:
+                self.rfile.read(content_length)
+            self._invoke(api.approve_all_merge_suggestions)
+            return
+        if path.startswith("/staging/") and path.endswith("/approve"):
+            parts = path.strip("/").split("/")
+            if len(parts) == 3:
+                content_length = int(self.headers.get("Content-Length", 0) or 0)
+                if content_length > 0:
+                    self.rfile.read(content_length)
+                self._invoke(api.approve_merge_suggestion, self._route_id(parts[1], "staging id"))
+                return
+        if path.startswith("/staging/") and path.endswith("/dismiss"):
+            parts = path.strip("/").split("/")
+            if len(parts) == 3:
+                content_length = int(self.headers.get("Content-Length", 0) or 0)
+                if content_length > 0:
+                    self.rfile.read(content_length)
+                self._invoke(api.dismiss_merge_suggestion, self._route_id(parts[1], "staging id"))
+                return
         if path.startswith("/events/") and path.endswith("/undo"):
             parts = path.strip("/").split("/")
             if len(parts) == 3:
@@ -201,6 +223,16 @@ class _HttpHandler(BaseHTTPRequestHandler):
                 raise ValidationError("sinceUnix must be non-negative")
             self._send_json(202, api.start_refinement(max_candidates, request_id, since_unix))
             return
+        if path == "/persons/enroll":
+            self._fields(body, {"name"}, {"samplePaths", "faceIds"})
+            name = self._string(body, "name", nonempty=True)
+            sample_paths = self._string_list(body, "samplePaths") if "samplePaths" in body else []
+            face_ids = self._integer_list(body, "faceIds", positive=True) if "faceIds" in body else []
+            if not sample_paths and not face_ids:
+                raise ValidationError("At least one sample path or face ID is required for enrollment")
+            res = api.enroll_person(name=name, sample_paths=sample_paths, face_ids=face_ids)
+            self._send_json(201, res)
+            return
         if path == "/persons":
             self._fields(body, {"name", "samplePath"})
             self._invoke(api.create_person, self._string(body, "name"), self._string(body, "samplePath"))
@@ -222,6 +254,21 @@ class _HttpHandler(BaseHTTPRequestHandler):
                 self._route_id(parts[1], "person id"),
                 self._string(body, "samplePath"),
             )
+            return
+        if len(parts) == 3 and parts[0] == "persons" and parts[2] == "enroll":
+            self._fields(body, set(), {"samplePaths", "faceIds", "name"})
+            sample_paths = self._string_list(body, "samplePaths") if "samplePaths" in body else []
+            face_ids = self._integer_list(body, "faceIds", positive=True) if "faceIds" in body else []
+            if not sample_paths and not face_ids:
+                raise ValidationError("At least one sample path or face ID is required for enrollment")
+            name = self._string(body, "name") if "name" in body else None
+            res = api.enroll_person(
+                name=name,
+                sample_paths=sample_paths,
+                face_ids=face_ids,
+                person_id=self._route_id(parts[1], "person id"),
+            )
+            self._send_json(200, res)
             return
         if path == "/staging/resolve":
             self._fields(body, {"stagingIds", "resolution"})

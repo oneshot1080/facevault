@@ -2163,6 +2163,210 @@ class BackendApi:
             record["cancelled"] = True
             return {"success": True, "message": "Operation cancellation requested."}
 
+    def enroll_person(
+        self,
+        name: str | None = None,
+        sample_paths: list[str] | None = None,
+        face_ids: list[int] | None = None,
+        person_id: int | None = None,
+    ) -> dict:
+        from facevault.core.uow import UnitOfWork
+        from facevault.core.enrollment_service import EnrollmentService
+
+        sample_paths = sample_paths or []
+        face_ids = face_ids or []
+
+        if person_id is None:
+            if not name or not name.strip():
+                raise ValidationError("Person name is required for new enrollment")
+            name = name.strip()
+            session = self._session_factory()
+            try:
+                error = _validate_person_name(name, session)
+                if error:
+                    raise ValidationError(error)
+            finally:
+                session.close()
+        else:
+            session = self._session_factory()
+            try:
+                person = session.get(Person, person_id)
+                if person is None or person.status != "active":
+                    raise NotFoundError(f"Person with ID {person_id} not found")
+            finally:
+                session.close()
+
+        if not sample_paths and not face_ids:
+            raise ValidationError("At least one sample path or face ID is required for enrollment")
+
+        uow = UnitOfWork(self._session_factory)
+        face_engine = None
+        if sample_paths:
+            with uow:
+                cfg = Config(uow.session)
+                backend = cfg.gpu_backend or "directml"
+                device_id = cfg.gpu_device_id or 0
+            face_engine, _ = self._get_engines(backend, device_id)
+
+        service = EnrollmentService(uow, face_engine=face_engine)
+        try:
+            res = service.enroll_person(
+                name=name or "",
+                sample_paths=sample_paths,
+                face_ids=face_ids,
+                person_id=person_id,
+            )
+        except ValueError as exc:
+            raise ValidationError(str(exc)) from exc
+        except Exception as exc:
+            if isinstance(exc, (ValidationError, NotFoundError)):
+                raise
+            raise InternalApiError("Internal server error") from exc
+
+        enrolled_person_id = res["person_id"]
+
+        op_id = str(uuid.uuid4())
+        cancel_event = threading.Event()
+        record = {
+            "id": op_id,
+            "kind": "retroactive_match",
+            "personId": enrolled_person_id,
+            "running": True,
+            "finished": False,
+            "cancelled": False,
+            "total": 0,
+            "processed": 0,
+            "errors": 0,
+            "autoMergedCount": 0,
+            "suggestedCount": 0,
+            "statusMessage": "Scanning library for matches...",
+        }
+        with self._operations_lock:
+            self._operations[op_id] = record
+            self._cancel_events[op_id] = cancel_event
+
+        worker = threading.Thread(
+            target=self._run_retroactive_match,
+            args=(op_id, enrolled_person_id, cancel_event),
+            name=f"facevault-retro-{op_id}",
+            daemon=True,
+        )
+        self._operation_threads[op_id] = worker
+        worker.start()
+
+        return {
+            "success": True,
+            "personId": res["person_id"],
+            "displayName": res["display_name"],
+            "samplesEnrolled": res["samples_enrolled"],
+            "primarySubclusterId": res["primary_subcluster_id"],
+            "retroOperationId": op_id,
+        }
+
+    def _run_retroactive_match(
+        self,
+        op_id: str,
+        person_id: int,
+        cancel_event: threading.Event,
+    ) -> None:
+        try:
+            if cancel_event.is_set():
+                self._update_operation(
+                    op_id,
+                    running=False,
+                    finished=True,
+                    cancelled=True,
+                    statusMessage="Retroactive match cancelled.",
+                )
+                return
+
+            from facevault.core.uow import UnitOfWork
+            from facevault.core.retroactive_matcher import RetroactiveMatcher
+
+            uow = UnitOfWork(self._session_factory)
+            matcher = RetroactiveMatcher(uow)
+            results = matcher.match_and_triage(person_id)
+
+            auto_merged = results.get("auto_merged_subclusters", [])
+            suggested = results.get("suggested_subclusters", [])
+            total_scanned = results.get("total_scanned", 0)
+
+            self._update_operation(
+                op_id,
+                running=False,
+                finished=True,
+                total=total_scanned,
+                processed=total_scanned,
+                autoMergedCount=len(auto_merged),
+                suggestedCount=len(suggested),
+                statusMessage=(
+                    f"Retroactive match complete: {len(auto_merged)} auto-merged, "
+                    f"{len(suggested)} suggestions."
+                ),
+            )
+        except Exception as exc:
+            logger.error("Retroactive match operation failed: %s", exc)
+            self._update_operation(
+                op_id,
+                running=False,
+                finished=True,
+                errors=1,
+                statusMessage="Retroactive match failed due to an error.",
+            )
+        finally:
+            with self._operations_lock:
+                if op_id in self._operations:
+                    self._operations[op_id]["running"] = False
+
+    def approve_merge_suggestion(self, staging_id: int) -> dict:
+        from facevault.core.uow import UnitOfWork
+        from facevault.core.staging_merge_service import StagingMergeService
+
+        with UnitOfWork(self._session_factory) as uow:
+            try:
+                service = StagingMergeService(uow)
+                return service.approve_suggestion(staging_id)
+            except ValueError as exc:
+                msg = str(exc)
+                if "not found" in msg.lower():
+                    raise NotFoundError(msg) from exc
+                raise ValidationError(msg) from exc
+            except Exception as exc:
+                if isinstance(exc, (ValidationError, NotFoundError)):
+                    raise
+                raise InternalApiError("Internal server error") from exc
+
+    def dismiss_merge_suggestion(self, staging_id: int) -> dict:
+        from facevault.core.uow import UnitOfWork
+        from facevault.core.staging_merge_service import StagingMergeService
+
+        with UnitOfWork(self._session_factory) as uow:
+            try:
+                service = StagingMergeService(uow)
+                return service.dismiss_suggestion(staging_id)
+            except ValueError as exc:
+                msg = str(exc)
+                if "not found" in msg.lower():
+                    raise NotFoundError(msg) from exc
+                raise ValidationError(msg) from exc
+            except Exception as exc:
+                if isinstance(exc, (ValidationError, NotFoundError)):
+                    raise
+                raise InternalApiError("Internal server error") from exc
+
+    def approve_all_merge_suggestions(self) -> dict:
+        from facevault.core.uow import UnitOfWork
+        from facevault.core.staging_merge_service import StagingMergeService
+
+        with UnitOfWork(self._session_factory) as uow:
+            try:
+                service = StagingMergeService(uow)
+                res = service.approve_all()
+                count = res.get("approved_count", 0)
+                return {"success": True, "approvedCount": count, "approved_count": count}
+            except Exception as exc:
+                raise InternalApiError("Internal server error") from exc
+
     def shutdown(self, wait_timeout: float = 2.0) -> None:
         with self._operations_lock:
             for op_id, event in self._cancel_events.items():
