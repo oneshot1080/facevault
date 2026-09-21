@@ -40,6 +40,9 @@ EVENT_TYPES = frozenset({
     "staging_replacement_attached",
     "person_enrolled",
     "retroactive_scan_completed",
+    "merge_suggestion_approved",
+    "merge_suggestion_dismissed",
+    "merge_suggestions_batch_approved",
 })
 
 
