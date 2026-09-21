@@ -1903,12 +1903,12 @@ class BackendApi:
                             except Exception as exc:
                                 move_session.rollback()
                                 errors += 1
-                                logger.exception("Error moving media: %s", exc)
+                                logger.error("Error moving media: %s", type(exc).__name__)
                             finally:
                                 move_session.close()
                 except Exception as exc:
                     errors += 1
-                    logger.exception("Error ingesting media: %s", exc)
+                    logger.error("Error ingesting media: %s", type(exc).__name__)
                     try:
                         uow.rollback()
                     except Exception:
