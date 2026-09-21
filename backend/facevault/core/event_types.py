@@ -38,6 +38,8 @@ EVENT_TYPES = frozenset({
     "staging_preview_generated",
     "staging_source_relinked",
     "staging_replacement_attached",
+    "person_enrolled",
+    "retroactive_scan_completed",
 })
 
 
