@@ -1,0 +1,123 @@
+# Review package: 34d933b..3abfa0e
+
+## Commits
+3abfa0e feat: register application scan session
+
+## Files changed
+ frontend.tests/FaceVault.Tests.csproj               |  1 +
+ .../Services/ScanSessionRegistrationTests.cs        | 21 +++++++++++++++++++++
+ frontend/App.xaml.cs                                |  4 ++++
+ frontend/Services/ScanSessionRegistration.cs        |  7 +++++++
+ 4 files changed, 33 insertions(+)
+
+## Diff
+diff --git a/frontend.tests/FaceVault.Tests.csproj b/frontend.tests/FaceVault.Tests.csproj
+index 74dbe93..09ad32c 100644
+--- a/frontend.tests/FaceVault.Tests.csproj
++++ b/frontend.tests/FaceVault.Tests.csproj
+@@ -29,14 +29,15 @@
+     <Compile Include="..\frontend\Services\BackendStartupCoordinator.cs" Link="Services\BackendStartupCoordinator.cs" />
+     <Compile Include="..\frontend\Services\BackendLifecyclePolicy.cs" Link="Services\BackendLifecyclePolicy.cs" />
+     <Compile Include="..\frontend\Services\StagingPreview.cs" Link="Services\StagingPreview.cs" />
+     <Compile Include="..\frontend\Services\StagingResolutionPolicy.cs" Link="Services\StagingResolutionPolicy.cs" />
+     <Compile Include="..\frontend\Services\ScanDepthPolicy.cs" Link="Services\ScanDepthPolicy.cs" />
+     <Compile Include="..\frontend\Services\ScanProgressPresenter.cs" Link="Services\ScanProgressPresenter.cs" />
+     <Compile Include="..\frontend\Services\AppDataChangeNotifier.cs" Link="Services\AppDataChangeNotifier.cs" />
+     <Compile Include="..\frontend\Services\ScanSessionSnapshot.cs" Link="Services\ScanSessionSnapshot.cs" />
+     <Compile Include="..\frontend\Services\IScanSessionCoordinator.cs" Link="Services\IScanSessionCoordinator.cs" />
+     <Compile Include="..\frontend\Services\ScanSessionCoordinator.cs" Link="Services\ScanSessionCoordinator.cs" />
++    <Compile Include="..\frontend\Services\ScanSessionRegistration.cs" Link="Services\ScanSessionRegistration.cs" />
+     <Compile Include="..\frontend\Protos\Photomgmt.cs" Link="Protos\Photomgmt.cs" />
+     <Compile Include="..\frontend\Protos\PhotomgmtGrpc.cs" Link="Protos\PhotomgmtGrpc.cs" />
+   </ItemGroup>
+ </Project>
+diff --git a/frontend.tests/Services/ScanSessionRegistrationTests.cs b/frontend.tests/Services/ScanSessionRegistrationTests.cs
+new file mode 100644
+index 0000000..1b6b030
+--- /dev/null
++++ b/frontend.tests/Services/ScanSessionRegistrationTests.cs
+@@ -0,0 +1,21 @@
++using FaceVault.Services;
++using FluentAssertions;
++using NSubstitute;
++using Xunit;
++
++namespace FaceVault.Tests.Services;
++
++public class ScanSessionRegistrationTests
++{
++    [Fact]
++    public void CreateScanSession_ReturnsSingleCoordinatorInstancePerCallSite()
++    {
++        var grpc = Substitute.For<IGrpcService>();
++        var completed = 0;
++
++        var session = ScanSessionRegistration.Create(grpc, () => completed++);
++
++        session.Should().BeOfType<ScanSessionCoordinator>();
++        session.Current.Should().Be(ScanSessionSnapshot.Idle);
++    }
++}
+diff --git a/frontend/App.xaml.cs b/frontend/App.xaml.cs
+index aa297e5..54c298a 100644
+--- a/frontend/App.xaml.cs
++++ b/frontend/App.xaml.cs
+@@ -5,20 +5,21 @@ using Microsoft.UI.Windowing;
+ using System.Diagnostics;
+ using System;
+ using System.Threading.Tasks;
+ using FaceVault.Services;
+ 
+ namespace FaceVault
+ {
+     public partial class App : Application
+     {
+         public static Window? MainWindow { get; private set; }
++        public static IScanSessionCoordinator ScanSession { get; private set; } = null!;
+         private Window? m_window;
+         private Process? _backendProcess;
+         private DispatcherQueueTimer? _heartbeatTimer;
+         private readonly BackendRestartPolicy _restartPolicy = new();
+         private readonly BackendStartupCoordinator _startupCoordinator = new();
+         private AppWindow? _appWindow;
+         private bool _shutdownInProgress;
+         private bool _shutdownComplete;
+ 
+         public App()
+@@ -45,20 +46,23 @@ namespace FaceVault
+                     await dialog.ShowAsync();
+                 }
+             }
+             catch { }
+             finally { _ = RestartBackendIfAllowedAsync(); }
+         }
+ 
+         protected override async void OnLaunched(LaunchActivatedEventArgs args)
+         {
+             await EnsureBackendReadyAsync();
++            ScanSession ??= ScanSessionRegistration.Create(
++                new GrpcService(),
++                AppDataChangeNotifier.PublishScanCompleted);
+             m_window = new MainWindow();
+             MainWindow = m_window;
+             _appWindow = m_window.AppWindow;
+             _appWindow.Closing += AppWindow_Closing;
+             StartHeartbeat();
+             m_window.Activate();
+         }
+ 
+         private void StartHeartbeat()
+         {
+diff --git a/frontend/Services/ScanSessionRegistration.cs b/frontend/Services/ScanSessionRegistration.cs
+new file mode 100644
+index 0000000..1a565f9
+--- /dev/null
++++ b/frontend/Services/ScanSessionRegistration.cs
+@@ -0,0 +1,7 @@
++namespace FaceVault.Services;
++
++public static class ScanSessionRegistration
++{
++    public static IScanSessionCoordinator Create(IGrpcService grpc, Action completed) =>
++        new ScanSessionCoordinator(grpc, completed);
++}

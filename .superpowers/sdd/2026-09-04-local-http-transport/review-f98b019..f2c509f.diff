@@ -1,0 +1,3669 @@
+diff --git a/frontend.tests/FaceVault.Tests.csproj b/frontend.tests/FaceVault.Tests.csproj
+index 4bf7f75..7f58167 100644
+--- a/frontend.tests/FaceVault.Tests.csproj
++++ b/frontend.tests/FaceVault.Tests.csproj
+@@ -22,8 +22,9 @@
+   </ItemGroup>
+ 
+   <ItemGroup>
+-    <Compile Include="..\frontend\Services\IGrpcService.cs" Link="Services\IGrpcService.cs" />
+-    <Compile Include="..\frontend\Services\GrpcService.cs" Link="Services\GrpcService.cs" />
++    <Compile Include="..\frontend\Services\IBackendClient.cs" Link="Services\IBackendClient.cs" />
++    <Compile Include="..\frontend\Services\HttpBackendClient.cs" Link="Services\HttpBackendClient.cs" />
++    <Compile Include="..\frontend\Services\BackendContracts.cs" Link="Services\BackendContracts.cs" />
+     <Compile Include="..\frontend\Services\UserActionCommands.cs" Link="Services\UserActionCommands.cs" />
+     <Compile Include="..\frontend\Services\BackendRestartPolicy.cs" Link="Services\BackendRestartPolicy.cs" />
+     <Compile Include="..\frontend\Services\BackendStartupCoordinator.cs" Link="Services\BackendStartupCoordinator.cs" />
+diff --git a/frontend.tests/Services/GrpcServiceTests.cs b/frontend.tests/Services/GrpcServiceTests.cs
+deleted file mode 100644
+index d47b182..0000000
+--- a/frontend.tests/Services/GrpcServiceTests.cs
++++ /dev/null
+@@ -1,142 +0,0 @@
+-// FaceVault.Tests/Services/GrpcServiceTests.cs
+-using System;
+-using System.Threading.Tasks;
+-using System.Collections.Generic;
+-using Xunit;
+-using FluentAssertions;
+-using NSubstitute;
+-using FaceVault.Services;
+-using FaceVault.Proto;
+-using MediatR;
+-
+-namespace FaceVault.Tests.Services
+-{
+-    public sealed class GrpcServiceTests
+-    {
+-        private readonly IGrpcService _mockService = Substitute.For<IGrpcService>();
+-
+-        [Fact]
+-        public void DefaultEndpoint_UsesLoopbackTcp()
+-        {
+-            GrpcService.DefaultEndpoint.Should().Be("http://127.0.0.1:50051");
+-        }
+-
+-        [Fact]
+-        public async Task GetDashboardAsync_ReturnsData_WhenBackendIsOnline()
+-        {
+-            // Arrange
+-            var expectedData = new DashboardData
+-            {
+-                TotalPhotos = 100,
+-                ActivePersons = 5,
+-                StagingItemsCount = 2,
+-                CorruptPhotos = 0,
+-                DbSizeBytes = "1.5 MB"
+-            };
+-            _mockService.GetDashboardAsync().Returns(Task.FromResult(expectedData));
+-
+-            // Act
+-            var result = await _mockService.GetDashboardAsync();
+-
+-            // Assert
+-            result.Should().NotBeNull();
+-            result.TotalPhotos.Should().Be(100);
+-            result.ActivePersons.Should().Be(5);
+-            result.DbSizeBytes.Should().Be("1.5 MB");
+-        }
+-
+-        [Fact]
+-        public async Task RenamePersonAsync_ReturnsSuccess_WhenRequestIsValid()
+-        {
+-            // Arrange
+-            var expectedResponse = new ActionResponse { Success = true, Message = "Renamed" };
+-            _mockService.RenamePersonAsync(1, "New Name").Returns(Task.FromResult(expectedResponse));
+-
+-            // Act
+-            var result = await _mockService.RenamePersonAsync(1, "New Name");
+-
+-            // Assert
+-            result.Should().NotBeNull();
+-            result.Success.Should().BeTrue();
+-            result.Message.Should().Be("Renamed");
+-        }
+-
+-        [Fact]
+-        public async Task UserActionCommandBus_DispatchesStagingMutation()
+-        {
+-            var expected = new ActionResponse { Success = true, Message = "accepted" };
+-            _mockService.ResolveStagingItemAsync(7, "accepted").Returns(Task.FromResult(expected));
+-            var bus = new UserActionCommandBus(_mockService);
+-
+-            var result = await bus.ExecuteAsync(new ResolveStagingCommand(7, "accepted"));
+-
+-            result.Success.Should().BeTrue();
+-            await _mockService.Received(1).ResolveStagingItemAsync(7, "accepted");
+-        }
+-
+-        [Fact]
+-        public async Task StagingReplacementMethods_AreAvailableOnTheGrpcContract()
+-        {
+-            var check = new StagingReplacementCheck { Accepted = true, Distance = 0.2 };
+-            _mockService.CheckStagingReplacementAsync(7, "C:/replacement.jpg").Returns(Task.FromResult(check));
+-            _mockService.AttachStagingReplacementAsync(7, "C:/replacement.jpg", false)
+-                .Returns(Task.FromResult(new ActionResponse { Success = true }));
+-
+-            var result = await _mockService.CheckStagingReplacementAsync(7, "C:/replacement.jpg");
+-            var attached = await _mockService.AttachStagingReplacementAsync(7, "C:/replacement.jpg", false);
+-
+-            result.Accepted.Should().BeTrue();
+-            attached.Success.Should().BeTrue();
+-        }
+-
+-        [Fact]
+-        public async Task UserActionCommandBus_UsesMediatRHandlerForRename()
+-        {
+-            var expected = new ActionResponse { Success = true, Message = "Renamed" };
+-            _mockService.RenamePersonAsync(3, "Alice").Returns(Task.FromResult(expected));
+-            var bus = UserActionCommandBus.Create(_mockService);
+-
+-            var result = await bus.SendAsync(new RenamePersonCommand(3, "Alice"));
+-
+-            result.Success.Should().BeTrue();
+-            await _mockService.Received(1).RenamePersonAsync(3, "Alice");
+-        }
+-
+-        [Fact]
+-        public async Task UserActionCommandBus_DispatchesCompositePreviewAndApply()
+-        {
+-            var preview = new CompositeActionPreview
+-            {
+-                Allowed = true,
+-                PreviewJson = "[{\"target_id\":7}]",
+-                Message = "Ready to apply"
+-            };
+-            _mockService.PreviewCompositeActionAsync("merge_persons", 3, 4)
+-                .Returns(Task.FromResult(preview));
+-            _mockService.ApplyCompositeActionAsync("merge_persons", 3, 4, "batch-1")
+-                .Returns(Task.FromResult(new ActionResponse { Success = true }));
+-            var bus = UserActionCommandBus.Create(_mockService);
+-
+-            var shown = await bus.SendAsync(new PreviewCompositeActionCommand("merge_persons", 3, 4));
+-            var applied = await bus.SendAsync(new ApplyCompositeActionCommand("merge_persons", 3, 4, "batch-1"));
+-
+-            shown.Allowed.Should().BeTrue();
+-            applied.Success.Should().BeTrue();
+-            await _mockService.Received(1).PreviewCompositeActionAsync("merge_persons", 3, 4);
+-            await _mockService.Received(1).ApplyCompositeActionAsync("merge_persons", 3, 4, "batch-1");
+-        }
+-
+-        [Fact]
+-        public void BackendRestartPolicy_AllowsOnlyTwoRestartsUntilHeartbeatSucceeds()
+-        {
+-            var policy = new BackendRestartPolicy();
+-
+-            policy.TryAcquireRestart().Should().BeTrue();
+-            policy.TryAcquireRestart().Should().BeTrue();
+-            policy.TryAcquireRestart().Should().BeFalse();
+-
+-            policy.RecordHeartbeatSuccess();
+-            policy.TryAcquireRestart().Should().BeTrue();
+-        }
+-    }
+-}
+diff --git a/frontend.tests/Services/HttpBackendClientTests.cs b/frontend.tests/Services/HttpBackendClientTests.cs
+new file mode 100644
+index 0000000..ffefa4d
+--- /dev/null
++++ b/frontend.tests/Services/HttpBackendClientTests.cs
+@@ -0,0 +1,350 @@
++using System;
++using System.Collections.Generic;
++using System.Linq;
++using System.Net;
++using System.Net.Http;
++using System.Text;
++using System.Text.Json;
++using System.Threading;
++using System.Threading.Tasks;
++using Xunit;
++using FluentAssertions;
++using NSubstitute;
++using FaceVault.Services;
++
++namespace FaceVault.Tests.Services
++{
++    public sealed class HttpBackendClientTests
++    {
++        private sealed class TestHttpMessageHandler : HttpMessageHandler
++        {
++            private readonly Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> _handler;
++            public List<HttpRequestMessage> Requests { get; } = new();
++            public int CallCount => Requests.Count;
++
++            public TestHttpMessageHandler(Func<HttpRequestMessage, HttpResponseMessage> handler)
++            {
++                _handler = (req, _) => Task.FromResult(handler(req));
++            }
++
++            public TestHttpMessageHandler(Func<HttpRequestMessage, Task<HttpResponseMessage>> handler)
++            {
++                _handler = (req, _) => handler(req);
++            }
++
++            protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
++            {
++                if (request.Content != null)
++                {
++                    await request.Content.LoadIntoBufferAsync();
++                }
++                Requests.Add(request);
++                return await _handler(request, cancellationToken);
++            }
++        }
++
++        private static HttpResponseMessage JsonResponse<T>(T payload, HttpStatusCode statusCode = HttpStatusCode.OK)
++        {
++            var json = JsonSerializer.Serialize(payload, BackendSerialization.Options);
++            return new HttpResponseMessage(statusCode)
++            {
++                Content = new StringContent(json, Encoding.UTF8, "application/json")
++            };
++        }
++
++        private static HttpResponseMessage ErrorResponse(string code, string message, HttpStatusCode statusCode = HttpStatusCode.BadRequest)
++        {
++            var json = JsonSerializer.Serialize(new ApiErrorResponse(code, message), BackendSerialization.Options);
++            return new HttpResponseMessage(statusCode)
++            {
++                Content = new StringContent(json, Encoding.UTF8, "application/json")
++            };
++        }
++
++        [Fact]
++        public async Task PingAsync_SendsGetToHealth_WithAuthHeader_AndParsesResponse()
++        {
++            var handler = new TestHttpMessageHandler(req =>
++            {
++                req.Method.Should().Be(HttpMethod.Get);
++                req.RequestUri!.AbsolutePath.Should().Be("/health");
++                req.Headers.GetValues("X-FaceVault-Token").Single().Should().Be("secret-token");
++                return JsonResponse(new HealthResponse("ok", "2026-09-06T00:00:00Z"));
++            });
++            var client = new HttpClient(handler);
++            var backend = new HttpBackendClient(client, new Uri("http://127.0.0.1:50051"), "secret-token");
++
++            var result = await backend.PingAsync();
++
++            result.Should().NotBeNull();
++            result.Status.Should().Be("ok");
++            result.Timestamp.Should().Be("2026-09-06T00:00:00Z");
++            handler.CallCount.Should().Be(1);
++        }
++
++        [Fact]
++        public async Task GetDashboardAsync_SendsGetToDashboard_AndParsesData()
++        {
++            var expected = new DashboardData(
++                TotalPhotos: 120,
++                ActivePersons: 8,
++                StagingItemsCount: 3,
++                CorruptPhotos: 1,
++                DbSizeBytes: "2.4 MB",
++                RecentLogsSummary: new[] { "Scanned 100 photos" },
++                MovedToday: 5);
++
++            var handler = new TestHttpMessageHandler(req =>
++            {
++                req.Method.Should().Be(HttpMethod.Get);
++                req.RequestUri!.AbsolutePath.Should().Be("/dashboard");
++                return JsonResponse(expected);
++            });
++            var client = new HttpClient(handler);
++            var backend = new HttpBackendClient(client, new Uri("http://127.0.0.1:50051"), "secret-token");
++
++            var result = await backend.GetDashboardAsync();
++
++            result.Should().NotBeNull();
++            result.TotalPhotos.Should().Be(120);
++            result.ActivePersons.Should().Be(8);
++            result.StagingItemsCount.Should().Be(3);
++            result.CorruptPhotos.Should().Be(1);
++            result.DbSizeBytes.Should().Be("2.4 MB");
++            result.MovedToday.Should().Be(5);
++        }
++
++        [Fact]
++        public async Task GetStagingItemsAsync_BuildsQueryParameters_AndParsesResponse()
++        {
++            var expected = new StagingListResponse(
++                Items: new[]
++                {
++                    new StagingItemDto(1, "unmatched", "{}", "2026-09-04", 10, 20, "C:/preview.jpg", "pending", new[] { "front" }, "pending")
++                },
++                Limit: 25,
++                Offset: 10,
++                Total: 1);
++
++            var handler = new TestHttpMessageHandler(req =>
++            {
++                req.Method.Should().Be(HttpMethod.Get);
++                req.RequestUri!.AbsolutePath.Should().Be("/staging");
++                var query = req.RequestUri.Query;
++                query.Should().Contain("filterType=low_confidence");
++                query.Should().Contain("tag=front");
++                query.Should().Contain("tagMode=any");
++                query.Should().Contain("sourceState=pending");
++                query.Should().Contain("limit=25");
++                query.Should().Contain("offset=10");
++                return JsonResponse(expected);
++            });
++            var client = new HttpClient(handler);
++            var backend = new HttpBackendClient(client, new Uri("http://127.0.0.1:50051"), "secret-token");
++
++            var result = await backend.GetStagingItemsAsync(
++                filterType: "low_confidence",
++                tags: new[] { "front" },
++                tagMode: "any",
++                sourceState: "pending",
++                limit: 25,
++                offset: 10);
++
++            result.Should().NotBeNull();
++            result.Total.Should().Be(1);
++            result.Items.Should().HaveCount(1);
++            result.Items[0].Id.Should().Be(1);
++        }
++
++        [Fact]
++        public async Task CreatePersonAsync_SendsPostWithCamelCaseJsonBody()
++        {
++            string? capturedBody = null;
++            var handler = new TestHttpMessageHandler(async req =>
++            {
++                req.Method.Should().Be(HttpMethod.Post);
++                req.RequestUri!.AbsolutePath.Should().Be("/persons");
++                capturedBody = await req.Content!.ReadAsStringAsync();
++                return JsonResponse(new ActionResult(true, "Person created"));
++            });
++            var client = new HttpClient(handler);
++            var backend = new HttpBackendClient(client, new Uri("http://127.0.0.1:50051"), "secret-token");
++
++            var result = await backend.CreatePersonAsync("Alice", "C:/samples/alice.jpg");
++
++            result.Success.Should().BeTrue();
++            result.Message.Should().Be("Person created");
++            capturedBody.Should().NotBeNull();
++            capturedBody.Should().Contain("\"name\":\"Alice\"");
++            capturedBody.Should().Contain("\"samplePath\":\"C:/samples/alice.jpg\"");
++        }
++
++        [Fact]
++        public async Task UpdatePersonAsync_SendsPatchWithJsonBody_AndOmitsNullFields()
++        {
++            string? capturedBody = null;
++            var handler = new TestHttpMessageHandler(async req =>
++            {
++                req.Method.Should().Be(HttpMethod.Patch);
++                req.RequestUri!.AbsolutePath.Should().Be("/persons/42");
++                capturedBody = await req.Content!.ReadAsStringAsync();
++                return JsonResponse(new ActionResult(true, "Updated"));
++            });
++            var client = new HttpClient(handler);
++            var backend = new HttpBackendClient(client, new Uri("http://127.0.0.1:50051"), "secret-token");
++
++            var result = await backend.UpdatePersonAsync(42, new PersonPatchRequest(Name: "Bob"));
++
++            result.Success.Should().BeTrue();
++            capturedBody.Should().NotBeNull();
++            capturedBody.Should().Contain("\"name\":\"Bob\"");
++            capturedBody.Should().NotContain("customThreshold");
++        }
++
++        [Fact]
++        public async Task DeletePersonAsync_SendsDeleteMethod()
++        {
++            var handler = new TestHttpMessageHandler(req =>
++            {
++                req.Method.Should().Be(HttpMethod.Delete);
++                req.RequestUri!.AbsolutePath.Should().Be("/persons/15");
++                return JsonResponse(new ActionResult(true, "Deleted"));
++            });
++            var client = new HttpClient(handler);
++            var backend = new HttpBackendClient(client, new Uri("http://127.0.0.1:50051"), "secret-token");
++
++            var result = await backend.DeletePersonAsync(15);
++
++            result.Success.Should().BeTrue();
++            handler.CallCount.Should().Be(1);
++        }
++
++        [Fact]
++        public async Task ErrorResponse_400WithApiErrorResponse_ThrowsBackendExceptionWithCodeAndMessage()
++        {
++            var handler = new TestHttpMessageHandler(_ =>
++                ErrorResponse("invalid_argument", "Person name cannot be empty", HttpStatusCode.BadRequest));
++            var client = new HttpClient(handler);
++            var backend = new HttpBackendClient(client, new Uri("http://127.0.0.1:50051"), "secret-token");
++
++            var act = async () => await backend.CreatePersonAsync("", "");
++
++            var ex = await act.Should().ThrowAsync<BackendException>();
++            ex.Which.Code.Should().Be("invalid_argument");
++            ex.Which.Message.Should().Be("Person name cannot be empty");
++        }
++
++        [Fact]
++        public async Task ErrorResponse_401Unauthorized_ThrowsBackendException()
++        {
++            var handler = new TestHttpMessageHandler(_ =>
++                ErrorResponse("unauthorized", "Invalid or missing launch token", HttpStatusCode.Unauthorized));
++            var client = new HttpClient(handler);
++            var backend = new HttpBackendClient(client, new Uri("http://127.0.0.1:50051"), "bad-token");
++
++            var act = async () => await backend.GetDashboardAsync();
++
++            var ex = await act.Should().ThrowAsync<BackendException>();
++            ex.Which.Code.Should().Be("unauthorized");
++            ex.Which.Message.Should().Be("Invalid or missing launch token");
++        }
++
++        [Fact]
++        public async Task MutatingRequest_OnHttpFailure_ThrowsImmediatelyWithoutRetrying()
++        {
++            var invocations = 0;
++            var handler = new TestHttpMessageHandler(_ =>
++            {
++                invocations++;
++                return ErrorResponse("server_error", "Internal database error", HttpStatusCode.InternalServerError);
++            });
++            var client = new HttpClient(handler);
++            var backend = new HttpBackendClient(client, new Uri("http://127.0.0.1:50051"), "secret-token");
++
++            var act = async () => await backend.CreatePersonAsync("Alice", "sample.jpg");
++
++            await act.Should().ThrowAsync<BackendException>();
++            invocations.Should().Be(1, "mutating requests must not be automatically retried");
++        }
++
++        [Fact]
++        public async Task UserActionCommandBus_DispatchesStagingMutation()
++        {
++            var mockBackend = Substitute.For<IBackendClient>();
++            var expected = new ActionResult(true, "accepted");
++            mockBackend.ResolveStagingItemAsync(7, "accepted").Returns(Task.FromResult(expected));
++            var bus = new UserActionCommandBus(mockBackend);
++
++            var result = await bus.ExecuteAsync(new ResolveStagingCommand(7, "accepted"));
++
++            result.Success.Should().BeTrue();
++            await mockBackend.Received(1).ResolveStagingItemAsync(7, "accepted");
++        }
++
++        [Fact]
++        public async Task StagingReplacementMethods_AreAvailableOnBackendContract()
++        {
++            var mockBackend = Substitute.For<IBackendClient>();
++            var check = new StagingReplacementCheck(true, false, 0.2f, "Replacement valid");
++            mockBackend.CheckStagingReplacementAsync(7, "C:/replacement.jpg").Returns(Task.FromResult(check));
++            mockBackend.AttachStagingReplacementAsync(7, "C:/replacement.jpg", false)
++                .Returns(Task.FromResult(new ActionResult(true)));
++
++            var result = await mockBackend.CheckStagingReplacementAsync(7, "C:/replacement.jpg");
++            var attached = await mockBackend.AttachStagingReplacementAsync(7, "C:/replacement.jpg", false);
++
++            result.Accepted.Should().BeTrue();
++            attached.Success.Should().BeTrue();
++        }
++
++        [Fact]
++        public async Task UserActionCommandBus_UsesMediatRHandlerForRename()
++        {
++            var mockBackend = Substitute.For<IBackendClient>();
++            var expected = new ActionResult(true, "Renamed");
++            mockBackend.RenamePersonAsync(3, "Alice").Returns(Task.FromResult(expected));
++            var bus = UserActionCommandBus.Create(mockBackend);
++
++            var result = await bus.SendAsync(new RenamePersonCommand(3, "Alice"));
++
++            result.Success.Should().BeTrue();
++            await mockBackend.Received(1).RenamePersonAsync(3, "Alice");
++        }
++
++        [Fact]
++        public async Task UserActionCommandBus_DispatchesCompositePreviewAndApply()
++        {
++            var mockBackend = Substitute.For<IBackendClient>();
++            var preview = new CompositeActionPreview(
++                Allowed: true,
++                PreviewJson: "[{\"target_id\":7}]",
++                Message: "Ready to apply");
++            mockBackend.PreviewCompositeActionAsync("merge_persons", 3, 4)
++                .Returns(Task.FromResult(preview));
++            mockBackend.ApplyCompositeActionAsync("merge_persons", 3, 4, "batch-1")
++                .Returns(Task.FromResult(new ActionResult(true)));
++            var bus = UserActionCommandBus.Create(mockBackend);
++
++            var shown = await bus.SendAsync(new PreviewCompositeActionCommand("merge_persons", 3, 4));
++            var applied = await bus.SendAsync(new ApplyCompositeActionCommand("merge_persons", 3, 4, "batch-1"));
++
++            shown.Allowed.Should().BeTrue();
++            applied.Success.Should().BeTrue();
++            await mockBackend.Received(1).PreviewCompositeActionAsync("merge_persons", 3, 4);
++            await mockBackend.Received(1).ApplyCompositeActionAsync("merge_persons", 3, 4, "batch-1");
++        }
++
++        [Fact]
++        public void BackendRestartPolicy_AllowsOnlyTwoRestartsUntilHeartbeatSucceeds()
++        {
++            var policy = new BackendRestartPolicy();
++
++            policy.TryAcquireRestart().Should().BeTrue();
++            policy.TryAcquireRestart().Should().BeTrue();
++            policy.TryAcquireRestart().Should().BeFalse();
++
++            policy.RecordHeartbeatSuccess();
++            policy.TryAcquireRestart().Should().BeTrue();
++        }
++    }
++}
+diff --git a/frontend.tests/Services/ScanPageStateMapperTests.cs b/frontend.tests/Services/ScanPageStateMapperTests.cs
+index 3cf99a6..134a94b 100644
+--- a/frontend.tests/Services/ScanPageStateMapperTests.cs
++++ b/frontend.tests/Services/ScanPageStateMapperTests.cs
+@@ -1,4 +1,3 @@
+-using FaceVault.Proto;
+ using FaceVault.Services;
+ using FluentAssertions;
+ using Xunit;
+@@ -12,7 +11,7 @@ public class ScanPageStateMapperTests
+     {
+         var snapshot = new ScanSessionSnapshot(
+             true, false, @"C:\photos", "Scanning...",
+-            new ProgressUpdate { Total = 10, Processed = 4, CurrentFile = "four.jpg" },
++            new OperationDto("op1", "scan", true, false, false, 10, 4, 0, 0, 0, 0, "four.jpg", "Scanning..."),
+             "line one");
+ 
+         var view = ScanPageStateMapper.Map(snapshot);
+diff --git a/frontend.tests/Services/ScanProgressPresenterTests.cs b/frontend.tests/Services/ScanProgressPresenterTests.cs
+index adaf8b1..c93d85d 100644
+--- a/frontend.tests/Services/ScanProgressPresenterTests.cs
++++ b/frontend.tests/Services/ScanProgressPresenterTests.cs
+@@ -1,5 +1,5 @@
++using System;
+ using FaceVault.Services;
+-using FaceVault.Proto;
+ using Xunit;
+ 
+ namespace FaceVault.Tests.Services;
+@@ -35,14 +35,9 @@ public sealed class ScanProgressPresenterTests
+     [Fact]
+     public void FormatSummary_includes_all_progress_counters()
+     {
+-        var update = new ProgressUpdate
+-        {
+-            Processed = 12,
+-            Ingested = 8,
+-            Moved = 7,
+-            Skipped = 3,
+-            Errors = 2
+-        };
++        var update = new OperationDto(
++            "op1", "scan", true, false, false,
++            20, 12, 8, 3, 7, 2, "test.jpg", "Scanning");
+ 
+         Assert.Equal("Processed: 12 | Ingested: 8 | Moved: 7 | Skipped: 3 | Errors: 2",
+             ScanProgressPresenter.FormatSummary(update));
+diff --git a/frontend.tests/Services/ScanSessionCoordinatorTests.cs b/frontend.tests/Services/ScanSessionCoordinatorTests.cs
+index 1046513..bbf3b23 100644
+--- a/frontend.tests/Services/ScanSessionCoordinatorTests.cs
++++ b/frontend.tests/Services/ScanSessionCoordinatorTests.cs
+@@ -1,10 +1,12 @@
+-using FaceVault.Services;
+-using FaceVault.Proto;
+-using FluentAssertions;
+-using NSubstitute;
++using System;
+ using System.Collections.Generic;
++using System.Threading;
+ using System.Threading.Channels;
++using System.Threading.Tasks;
+ using Xunit;
++using FluentAssertions;
++using NSubstitute;
++using FaceVault.Services;
+ 
+ namespace FaceVault.Tests.Services;
+ 
+@@ -46,11 +48,19 @@ public class ManualScanNotificationSchedulerTests
+ 
+         delay.IsCanceled.Should().BeTrue();
+     }
+-
+ }
+ 
+ public class ScanSessionCoordinatorTests
+ {
++    private sealed class ImmediateScanNotificationScheduler : IScanNotificationScheduler
++    {
++        public DateTimeOffset UtcNow { get; set; } = DateTimeOffset.UtcNow;
++        public Task DelayAsync(TimeSpan delay, CancellationToken cancellationToken)
++        {
++            cancellationToken.ThrowIfCancellationRequested();
++            return Task.CompletedTask;
++        }
++    }
+ 
+     private sealed class CountingSynchronizationContext : SynchronizationContext
+     {
+@@ -65,24 +75,48 @@ public class ScanSessionCoordinatorTests
+         }
+     }
+ 
+-    private static async IAsyncEnumerable<ProgressUpdate> ReadUpdates(ChannelReader<ProgressUpdate> reader)
++    private static OperationDto CreateOp(
++        string id = "op-1",
++        string kind = "scan",
++        bool running = true,
++        bool finished = false,
++        bool cancelled = false,
++        int total = 0,
++        int processed = 0,
++        int ingested = 0,
++        int skipped = 0,
++        int moved = 0,
++        int errors = 0,
++        string currentFile = "",
++        string statusMessage = "")
+     {
+-        await foreach (var update in reader.ReadAllAsync()) yield return update;
++        return new OperationDto(id, kind, running, finished, cancelled, total, processed, ingested, skipped, moved, errors, currentFile, statusMessage);
+     }
+ 
+-    private static async IAsyncEnumerable<ProgressUpdate> ReadUpdatesWithoutContext(ChannelReader<ProgressUpdate> reader)
++    private static (IBackendClient Backend, Channel<OperationDto> Updates) CreateControlledBackend(
++        string opId = "op-1",
++        OperationDto? startResponse = null)
+     {
+-        await foreach (var update in reader.ReadAllAsync().ConfigureAwait(false))
+-            yield return update;
+-    }
++        var backend = Substitute.For<IBackendClient>();
++        var updates = Channel.CreateUnbounded<OperationDto>();
+ 
+-    private static (IGrpcService Grpc, Channel<ProgressUpdate> Updates) CreateControlledGrpc()
+-    {
+-        var grpc = Substitute.For<IGrpcService>();
+-        var updates = Channel.CreateUnbounded<ProgressUpdate>();
+-        grpc.IngestPhotosAsync(Arg.Any<List<string>>()).Returns(_ => ReadUpdates(updates.Reader));
+-        grpc.StopScanAsync().Returns(Task.FromResult(new ActionResponse { Success = true }));
+-        return (grpc, updates);
++        startResponse ??= CreateOp(
++            id: opId,
++            running: true,
++            finished: false,
++            cancelled: false,
++            statusMessage: "Starting scan...");
++
++        backend.StartScanAsync(Arg.Any<ScanStartRequest>())
++            .Returns(Task.FromResult(startResponse));
++
++        backend.GetOperationAsync(Arg.Any<string>())
++            .Returns(_ => updates.Reader.ReadAsync().AsTask());
++
++        backend.CancelOperationAsync(Arg.Any<string>())
++            .Returns(Task.FromResult(new ActionResult(true, "Cancelled")));
++
++        return (backend, updates);
+     }
+ 
+     private static async Task WaitUntilAsync(Func<bool> predicate)
+@@ -92,12 +126,53 @@ public class ScanSessionCoordinatorTests
+     }
+ 
+     [Fact]
+-    public async Task StartAsync_StreamProcessing_DoesNotPostToCapturedSynchronizationContext()
++    public async Task PollingInterval_PollsOperationEvery750Milliseconds()
++    {
++        var backend = Substitute.For<IBackendClient>();
++        var scheduler = new ManualScanNotificationScheduler();
++        var pollCount = 0;
++        var opId = "scan-op-1";
++
++        backend.StartScanAsync(Arg.Any<ScanStartRequest>())
++            .Returns(Task.FromResult(CreateOp(
++                id: opId, running: true, finished: false, cancelled: false,
++                total: 10, processed: 0, statusMessage: "Starting")));
++
++        backend.GetOperationAsync(opId).Returns(_ =>
++        {
++            pollCount++;
++            var finished = pollCount >= 2;
++            return Task.FromResult(CreateOp(
++                id: opId, running: !finished, finished: finished, cancelled: false,
++                total: 10, processed: pollCount * 5, statusMessage: finished ? "Completed" : "Scanning"));
++        });
++
++        var coordinator = new ScanSessionCoordinator(backend, () => { }, scheduler);
++        var running = coordinator.StartAsync(@"C:\photos");
++
++        pollCount.Should().Be(0, "operation is not polled until after first 750 ms interval");
++
++        await WaitUntilAsync(() => scheduler.PendingCount > 0);
++        scheduler.AdvanceBy(TimeSpan.FromMilliseconds(749));
++        pollCount.Should().Be(0, "operation is not polled at 749 ms");
++
++        scheduler.AdvanceBy(TimeSpan.FromMilliseconds(1));
++        await WaitUntilAsync(() => pollCount == 1);
++        pollCount.Should().Be(1, "first poll occurs at exactly 750 ms");
++
++        await WaitUntilAsync(() => scheduler.PendingCount > 0);
++        scheduler.AdvanceBy(TimeSpan.FromMilliseconds(750));
++        await running;
++
++        pollCount.Should().Be(2, "second poll occurs at 1500 ms and finishes the scan");
++        coordinator.Current.Status.Should().Be("Completed");
++    }
++
++    [Fact]
++    public async Task StartAsync_Processing_DoesNotPostToCapturedSynchronizationContext()
+     {
+-        var grpc = Substitute.For<IGrpcService>();
+-        var updates = Channel.CreateUnbounded<ProgressUpdate>();
+-        grpc.IngestPhotosAsync(Arg.Any<List<string>>()).Returns(_ => ReadUpdatesWithoutContext(updates.Reader));
+-        var coordinator = new ScanSessionCoordinator(grpc, () => { });
++        var (backend, updates) = CreateControlledBackend();
++        var coordinator = new ScanSessionCoordinator(backend, () => { }, new ImmediateScanNotificationScheduler());
+         var originalContext = SynchronizationContext.Current;
+         var context = new CountingSynchronizationContext();
+ 
+@@ -107,10 +182,11 @@ public class ScanSessionCoordinatorTests
+             var running = coordinator.StartAsync("x");
+             SynchronizationContext.SetSynchronizationContext(originalContext);
+ 
+-            await Task.Run(() =>
++            await Task.Run(async () =>
+             {
+-                updates.Writer.TryWrite(new ProgressUpdate { StatusMessage = "Ingesting file 1/1" });
+-                updates.Writer.TryComplete();
++                await updates.Writer.WriteAsync(CreateOp(
++                    id: "op-1", running: false, finished: true, cancelled: false,
++                    total: 1, processed: 1, currentFile: "1.jpg", statusMessage: "Ingesting file 1/1"));
+             });
+ 
+             await running.WaitAsync(TimeSpan.FromSeconds(2));
+@@ -135,16 +211,72 @@ public class ScanSessionCoordinatorTests
+         snapshot.LogText.Should().BeEmpty();
+     }
+ 
+-    [Fact] public async Task StartAsync_UpdatesCurrentWithoutAnySubscriber() { var (grpc, updates) = CreateControlledGrpc(); var coordinator = new ScanSessionCoordinator(grpc, () => { }); var running = coordinator.StartAsync(@"C:\photos"); await updates.Writer.WriteAsync(new ProgressUpdate { Total=10, Processed=4, CurrentFile="four.jpg", StatusMessage="Ingesting file 4/10" }); await WaitUntilAsync(() => coordinator.Current.LatestProgress?.Processed == 4); coordinator.Current.IsRunning.Should().BeTrue(); coordinator.Current.Path.Should().Be(@"C:\photos"); coordinator.Current.LatestProgress!.CurrentFile.Should().Be("four.jpg"); updates.Writer.TryComplete(); await running; }
+-    [Fact] public async Task LateReader_SeesLatestSnapshot() { var (grpc, updates) = CreateControlledGrpc(); var coordinator = new ScanSessionCoordinator(grpc, () => { }); var running = coordinator.StartAsync(@"C:\photos"); await updates.Writer.WriteAsync(new ProgressUpdate { Total=8, Processed=3 }); await WaitUntilAsync(() => coordinator.Current.LatestProgress?.Processed == 3); coordinator.Current.LatestProgress!.Processed.Should().Be(3); updates.Writer.TryComplete(); await running; }
+-    [Fact] public async Task CancelAsync_SetsCancellingAndCallsBackendOnce() { var (grpc, updates) = CreateControlledGrpc(); var coordinator = new ScanSessionCoordinator(grpc, () => { }); var running = coordinator.StartAsync(@"C:\photos"); await coordinator.CancelAsync(); await grpc.Received(1).StopScanAsync(); coordinator.Current.IsCancelling.Should().BeTrue(); updates.Writer.TryComplete(); await running; }
++    [Fact]
++    public async Task StartAsync_UpdatesCurrentWithoutAnySubscriber()
++    {
++        var (backend, updates) = CreateControlledBackend();
++        var coordinator = new ScanSessionCoordinator(backend, () => { }, new ImmediateScanNotificationScheduler());
++        var running = coordinator.StartAsync(@"C:\photos");
++
++        await updates.Writer.WriteAsync(CreateOp(
++            id: "op-1", running: true, finished: false, cancelled: false,
++            total: 10, processed: 4, currentFile: "four.jpg", statusMessage: "Ingesting file 4/10"));
++
++        await WaitUntilAsync(() => coordinator.Current.LatestProgress?.Processed == 4);
++        coordinator.Current.IsRunning.Should().BeTrue();
++        coordinator.Current.Path.Should().Be(@"C:\photos");
++        coordinator.Current.LatestProgress!.CurrentFile.Should().Be("four.jpg");
++
++        await updates.Writer.WriteAsync(CreateOp(
++            id: "op-1", running: false, finished: true, cancelled: false,
++            total: 10, processed: 10, statusMessage: "Done"));
++        await running;
++    }
++
++    [Fact]
++    public async Task LateReader_SeesLatestSnapshot()
++    {
++        var (backend, updates) = CreateControlledBackend();
++        var coordinator = new ScanSessionCoordinator(backend, () => { }, new ImmediateScanNotificationScheduler());
++        var running = coordinator.StartAsync(@"C:\photos");
++
++        await updates.Writer.WriteAsync(CreateOp(
++            id: "op-1", running: true, finished: false, cancelled: false,
++            total: 8, processed: 3, statusMessage: "Scanning"));
++
++        await WaitUntilAsync(() => coordinator.Current.LatestProgress?.Processed == 3);
++        coordinator.Current.LatestProgress!.Processed.Should().Be(3);
++
++        await updates.Writer.WriteAsync(CreateOp(
++            id: "op-1", running: false, finished: true, cancelled: false,
++            total: 8, processed: 8, statusMessage: "Done"));
++        await running;
++    }
++
++    [Fact]
++    public async Task CancelAsync_SetsCancellingAndCallsBackendOnce()
++    {
++        var (backend, updates) = CreateControlledBackend();
++        var coordinator = new ScanSessionCoordinator(backend, () => { }, new ImmediateScanNotificationScheduler());
++        var running = coordinator.StartAsync(@"C:\photos");
++
++        await coordinator.CancelAsync();
++        await backend.Received(1).CancelOperationAsync("op-1");
++        coordinator.Current.IsCancelling.Should().BeTrue();
++
++        await updates.Writer.WriteAsync(CreateOp(
++            id: "op-1", running: false, finished: true, cancelled: true,
++            statusMessage: "Scan cancelled"));
++        await running;
++    }
++
+     [Fact]
+     public async Task ConcurrentCancelAsync_CallsBackendOnceAndAllCallersComplete()
+     {
+-        var (grpc, updates) = CreateControlledGrpc();
+-        var stop = new TaskCompletionSource<ActionResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
+-        grpc.StopScanAsync().Returns(stop.Task);
+-        var coordinator = new ScanSessionCoordinator(grpc, () => { });
++        var (backend, updates) = CreateControlledBackend();
++        var stop = new TaskCompletionSource<ActionResult>(TaskCreationOptions.RunContinuationsAsynchronously);
++        backend.CancelOperationAsync(Arg.Any<string>()).Returns(stop.Task);
++        var coordinator = new ScanSessionCoordinator(backend, () => { }, new ImmediateScanNotificationScheduler());
+         var running = coordinator.StartAsync("x");
+ 
+         var first = coordinator.CancelAsync();
+@@ -152,20 +284,40 @@ public class ScanSessionCoordinatorTests
+         var second = coordinator.CancelAsync();
+ 
+         await Task.Delay(50);
+-        stop.SetResult(new ActionResponse { Success = true });
++        stop.SetResult(new ActionResult(true));
+         await Task.WhenAll(first, second);
+ 
+-        await grpc.Received(1).StopScanAsync();
++        await backend.Received(1).CancelOperationAsync("op-1");
+         coordinator.Current.IsCancelling.Should().BeTrue();
+-        updates.Writer.TryComplete();
++
++        await updates.Writer.WriteAsync(CreateOp(
++            id: "op-1", running: false, finished: true, cancelled: true,
++            statusMessage: "Scan cancelled"));
+         await running;
+     }
+-    [Fact] public async Task ConcurrentStart_DoesNotOpenSecondStream() { var (grpc, updates) = CreateControlledGrpc(); var coordinator = new ScanSessionCoordinator(grpc, () => { }); var first = coordinator.StartAsync(@"C:\one"); await coordinator.StartAsync(@"C:\two"); grpc.Received(1).IngestPhotosAsync(Arg.Any<List<string>>()); coordinator.Current.Path.Should().Be(@"C:\one"); updates.Writer.TryComplete(); await first; }
++
++    [Fact]
++    public async Task ConcurrentStart_DoesNotOpenSecondOperation()
++    {
++        var (backend, updates) = CreateControlledBackend();
++        var coordinator = new ScanSessionCoordinator(backend, () => { }, new ImmediateScanNotificationScheduler());
++        var first = coordinator.StartAsync(@"C:\one");
++        await coordinator.StartAsync(@"C:\two");
++
++        await backend.Received(1).StartScanAsync(Arg.Any<ScanStartRequest>());
++        coordinator.Current.Path.Should().Be(@"C:\one");
++
++        await updates.Writer.WriteAsync(CreateOp(
++            id: "op-1", running: false, finished: true, cancelled: false,
++            total: 1, processed: 1, statusMessage: "Done"));
++        await first;
++    }
++
+     [Fact]
+-    public async Task StateChangedReentrantStart_DoesNotOpenSecondStream()
++    public async Task StateChangedReentrantStart_DoesNotOpenSecondOperation()
+     {
+-        var (grpc, updates) = CreateControlledGrpc();
+-        var coordinator = new ScanSessionCoordinator(grpc, () => { });
++        var (backend, updates) = CreateControlledBackend();
++        var coordinator = new ScanSessionCoordinator(backend, () => { }, new ImmediateScanNotificationScheduler());
+         var reentered = false;
+         Task? reentrantStart = null;
+         coordinator.StateChanged += (_, snapshot) =>
+@@ -178,52 +330,115 @@ public class ScanSessionCoordinatorTests
+         };
+ 
+         var first = coordinator.StartAsync("first");
+-        updates.Writer.TryComplete();
++        await updates.Writer.WriteAsync(CreateOp(
++            id: "op-1", running: false, finished: true, cancelled: false,
++            total: 1, processed: 1, statusMessage: "Done"));
+         await first;
+         if (reentrantStart is not null) await reentrantStart;
+ 
+-        grpc.Received(1).IngestPhotosAsync(Arg.Any<List<string>>());
++        await backend.Received(1).StartScanAsync(Arg.Any<ScanStartRequest>());
+     }
+-    [Fact] public async Task TerminalSuccess_InvokesCompletionOnce() { var (grpc, updates) = CreateControlledGrpc(); var completed=0; var c=new ScanSessionCoordinator(grpc,()=>completed++); var run=c.StartAsync("x"); await updates.Writer.WriteAsync(new ProgressUpdate { Finished=true, Processed=1, Total=1, StatusMessage="Done"}); updates.Writer.TryComplete(); await run; completed.Should().Be(1); c.Current.Status.Should().Be("Completed"); c.Current.IsRunning.Should().BeFalse(); }
+-    [Fact] public async Task TerminalCancellation_DoesNotInvokeCompletion() { var (grpc, updates) = CreateControlledGrpc(); var completed=0; var c=new ScanSessionCoordinator(grpc,()=>completed++); var run=c.StartAsync("x"); await updates.Writer.WriteAsync(new ProgressUpdate { Finished=true, StatusMessage="Scan cancelled"}); updates.Writer.TryComplete(); await run; completed.Should().Be(0); c.Current.Status.Should().Be("Cancelled"); }
+-    [Fact] public async Task ExceptionPublishesError() { var grpc=Substitute.For<IGrpcService>(); grpc.IngestPhotosAsync(Arg.Any<List<string>>()).Returns(_ => Throwing()); var c=new ScanSessionCoordinator(grpc,()=>{}); await c.StartAsync("x"); c.Current.Status.Should().Be("Error"); c.Current.IsRunning.Should().BeFalse(); }
+ 
+     [Fact]
+-    public async Task RefreshProgress_DoesNotOverwriteCompletedStreamSnapshot()
++    public async Task TerminalSuccess_InvokesCompletionOnce()
+     {
+-        var (grpc, updates) = CreateControlledGrpc();
+-        grpc.GetScanProgressAsync().Returns(new ScanProgressResponse { Total = 0, Processed = 0 });
+-        var c = new ScanSessionCoordinator(grpc, () => { });
++        var (backend, updates) = CreateControlledBackend();
++        var completed = 0;
++        var c = new ScanSessionCoordinator(backend, () => completed++, new ImmediateScanNotificationScheduler());
+         var run = c.StartAsync("x");
+-        await updates.Writer.WriteAsync(new ProgressUpdate { Total = 4, Processed = 4, Finished = true, StatusMessage = "Done" });
+-        updates.Writer.TryComplete();
++
++        await updates.Writer.WriteAsync(CreateOp(
++            id: "op-1", running: false, finished: true, cancelled: false,
++            total: 1, processed: 1, statusMessage: "Done"));
+         await run;
++
++        completed.Should().Be(1);
++        c.Current.Status.Should().Be("Completed");
++        c.Current.IsRunning.Should().BeFalse();
++    }
++
++    [Fact]
++    public async Task TerminalCancellation_DoesNotInvokeCompletion()
++    {
++        var (backend, updates) = CreateControlledBackend();
++        var completed = 0;
++        var c = new ScanSessionCoordinator(backend, () => completed++, new ImmediateScanNotificationScheduler());
++        var run = c.StartAsync("x");
++
++        await updates.Writer.WriteAsync(CreateOp(
++            id: "op-1", running: false, finished: true, cancelled: true,
++            total: 1, processed: 0, statusMessage: "Scan cancelled"));
++        await run;
++
++        completed.Should().Be(0);
++        c.Current.Status.Should().Be("Cancelled");
++    }
++
++    [Fact]
++    public async Task ExceptionPublishesError()
++    {
++        var backend = Substitute.For<IBackendClient>();
++        backend.StartScanAsync(Arg.Any<ScanStartRequest>())
++            .Returns(Task.FromException<OperationDto>(new InvalidOperationException("boom")));
++        var c = new ScanSessionCoordinator(backend, () => { }, new ImmediateScanNotificationScheduler());
++
++        await c.StartAsync("x");
++
++        c.Current.Status.Should().Be("Error");
++        c.Current.IsRunning.Should().BeFalse();
++    }
++
++    [Fact]
++    public async Task RefreshProgress_DoesNotOverwriteCompletedSnapshot()
++    {
++        var (backend, updates) = CreateControlledBackend();
++        var c = new ScanSessionCoordinator(backend, () => { }, new ImmediateScanNotificationScheduler());
++        var run = c.StartAsync("x");
++
++        await updates.Writer.WriteAsync(CreateOp(
++            id: "op-1", running: false, finished: true, cancelled: false,
++            total: 4, processed: 4, statusMessage: "Done"));
++        await run;
++
+         await c.RefreshProgressAsync();
++
+         c.Current.Status.Should().Be("Completed");
+         c.Current.LatestProgress!.Processed.Should().Be(4);
+     }
+ 
+     [Fact]
+-    public async Task RefreshProgress_DoesNotRegressActiveStreamSnapshot()
++    public async Task RefreshProgress_DoesNotRegressActiveSnapshot()
+     {
+-        var (grpc, updates) = CreateControlledGrpc();
+-        grpc.GetScanProgressAsync().Returns(new ScanProgressResponse { Total = 2, Processed = 1 });
+-        var c = new ScanSessionCoordinator(grpc, () => { });
++        var (backend, updates) = CreateControlledBackend();
++        var c = new ScanSessionCoordinator(backend, () => { }, new ImmediateScanNotificationScheduler());
+         var run = c.StartAsync("x");
+-        await updates.Writer.WriteAsync(new ProgressUpdate { Total = 5, Processed = 3, StatusMessage = "Ingesting" });
++
++        await updates.Writer.WriteAsync(CreateOp(
++            id: "op-1", running: true, finished: false, cancelled: false,
++            total: 5, processed: 3, statusMessage: "Ingesting"));
+         await WaitUntilAsync(() => c.Current.LatestProgress?.Processed == 3);
++
++        var regress = CreateOp(id: "op-1", running: true, finished: false, cancelled: false, total: 2, processed: 1);
++        backend.GetOperationAsync("op-1")
++            .Returns(_ => Task.FromResult(regress), _ => updates.Reader.ReadAsync().AsTask());
++
+         await c.RefreshProgressAsync();
+         c.Current.LatestProgress!.Processed.Should().Be(3);
+         c.Current.LatestProgress.Total.Should().Be(5);
+-        updates.Writer.TryComplete();
++
++        await updates.Writer.WriteAsync(CreateOp(
++            id: "op-1", running: false, finished: true, cancelled: false,
++            total: 5, processed: 5, statusMessage: "Done"));
+         await run;
+     }
++
+     [Fact]
+-    public async Task CancelAsync_WhenStopRpcFails_KeepsStreamRunningAndSurfacesFailure()
++    public async Task CancelAsync_WhenCancelFails_KeepsScanRunningAndSurfacesFailure()
+     {
+-        var (grpc, updates) = CreateControlledGrpc();
+-        grpc.StopScanAsync().Returns(Task.FromException<ActionResponse>(new InvalidOperationException("stop failed")));
+-        var coordinator = new ScanSessionCoordinator(grpc, () => { });
++        var (backend, updates) = CreateControlledBackend();
++        backend.CancelOperationAsync(Arg.Any<string>())
++            .Returns(Task.FromException<ActionResult>(new InvalidOperationException("cancel failed")));
++        var coordinator = new ScanSessionCoordinator(backend, () => { }, new ImmediateScanNotificationScheduler());
+         var running = coordinator.StartAsync("x");
+ 
+         await coordinator.CancelAsync();
+@@ -231,16 +446,20 @@ public class ScanSessionCoordinatorTests
+         coordinator.Current.IsRunning.Should().BeTrue();
+         coordinator.Current.IsCancelling.Should().BeFalse();
+         coordinator.Current.Status.Should().Be("Error");
+-        updates.Writer.TryComplete();
++
++        await updates.Writer.WriteAsync(CreateOp(
++            id: "op-1", running: false, finished: true, cancelled: false,
++            statusMessage: "Done"));
+         await running;
+     }
+ 
+     [Fact]
+-    public async Task CancelAsync_WhenStopRpcReturnsFailure_KeepsStreamRunningAndPublishesError()
++    public async Task CancelAsync_WhenCancelReturnsFailure_KeepsScanRunningAndPublishesError()
+     {
+-        var (grpc, updates) = CreateControlledGrpc();
+-        grpc.StopScanAsync().Returns(Task.FromResult(new ActionResponse { Success = false, Message = "stop rejected" }));
+-        var coordinator = new ScanSessionCoordinator(grpc, () => { });
++        var (backend, updates) = CreateControlledBackend();
++        backend.CancelOperationAsync(Arg.Any<string>())
++            .Returns(Task.FromResult(new ActionResult(false, "cancel rejected")));
++        var coordinator = new ScanSessionCoordinator(backend, () => { }, new ImmediateScanNotificationScheduler());
+         var running = coordinator.StartAsync("x");
+ 
+         await coordinator.CancelAsync();
+@@ -248,28 +467,32 @@ public class ScanSessionCoordinatorTests
+         coordinator.Current.IsRunning.Should().BeTrue();
+         coordinator.Current.IsCancelling.Should().BeFalse();
+         coordinator.Current.Status.Should().Be("Error");
+-        updates.Writer.TryComplete();
++
++        await updates.Writer.WriteAsync(CreateOp(
++            id: "op-1", running: false, finished: true, cancelled: false,
++            statusMessage: "Done"));
+         await running;
+     }
+ 
+     [Fact]
+-    public async Task CancelAsync_StaleFailureAfterStreamFinished_DoesNotRepublishRunningState()
++    public async Task CancelAsync_StaleFailureAfterScanFinished_DoesNotRepublishRunningState()
+     {
+-        var (grpc, updates) = CreateControlledGrpc();
+-        var stop = new TaskCompletionSource<ActionResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
+-        grpc.StopScanAsync().Returns(stop.Task);
+-        var coordinator = new ScanSessionCoordinator(grpc, () => { });
++        var (backend, updates) = CreateControlledBackend();
++        var stop = new TaskCompletionSource<ActionResult>(TaskCreationOptions.RunContinuationsAsynchronously);
++        backend.CancelOperationAsync(Arg.Any<string>()).Returns(stop.Task);
++        var coordinator = new ScanSessionCoordinator(backend, () => { }, new ImmediateScanNotificationScheduler());
+         var running = coordinator.StartAsync("x");
+         var cancelling = coordinator.CancelAsync();
+         await WaitUntilAsync(() => coordinator.Current.IsCancelling);
+ 
+-        await updates.Writer.WriteAsync(new ProgressUpdate { Finished = true, StatusMessage = "Done" });
+-        updates.Writer.TryComplete();
++        await updates.Writer.WriteAsync(CreateOp(
++            id: "op-1", running: false, finished: true, cancelled: false,
++            total: 1, processed: 1, statusMessage: "Done"));
+         await running;
+         coordinator.Current.IsRunning.Should().BeFalse();
+         coordinator.Current.Status.Should().Be("Completed");
+ 
+-        stop.SetException(new InvalidOperationException("stop failed"));
++        stop.SetException(new InvalidOperationException("cancel failed"));
+         await cancelling;
+ 
+         coordinator.Current.IsRunning.Should().BeFalse();
+@@ -280,12 +503,12 @@ public class ScanSessionCoordinatorTests
+     [Fact]
+     public async Task TerminalSnapshot_WinsWhenStopFailureOverlapsPublication()
+     {
+-        var (grpc, updates) = CreateControlledGrpc();
+-        var stop = new TaskCompletionSource<ActionResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
+-        grpc.StopScanAsync().Returns(stop.Task);
++        var (backend, updates) = CreateControlledBackend();
++        var stop = new TaskCompletionSource<ActionResult>(TaskCreationOptions.RunContinuationsAsynchronously);
++        backend.CancelOperationAsync(Arg.Any<string>()).Returns(stop.Task);
+         var terminalEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+         var releaseTerminal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+-        var coordinator = new ScanSessionCoordinator(grpc, () => { });
++        var coordinator = new ScanSessionCoordinator(backend, () => { }, new ImmediateScanNotificationScheduler());
+         coordinator.StateChanged += (_, snapshot) =>
+         {
+             if (snapshot.Status == "Completed")
+@@ -299,30 +522,39 @@ public class ScanSessionCoordinatorTests
+         var cancelling = coordinator.CancelAsync();
+         await WaitUntilAsync(() => coordinator.Current.IsCancelling);
+ 
+-        await updates.Writer.WriteAsync(new ProgressUpdate { Finished = true, StatusMessage = "Done" });
++        await updates.Writer.WriteAsync(CreateOp(
++            id: "op-1", running: false, finished: true, cancelled: false,
++            total: 1, processed: 1, statusMessage: "Done"));
+         await terminalEntered.Task;
+-        stop.SetException(new InvalidOperationException("stop failed"));
++        stop.SetException(new InvalidOperationException("cancel failed"));
+         await Task.Delay(50);
+ 
+         coordinator.Current.IsRunning.Should().BeFalse();
+         coordinator.Current.Status.Should().Be("Completed");
+ 
+         releaseTerminal.SetResult();
+-        updates.Writer.TryComplete();
+         await running;
+         await cancelling;
+     }
+ 
+     [Fact]
+-    public async Task StreamUpdates_KeepCoordinatorLogCappedAtPresenterLimit()
++    public async Task ProgressUpdates_KeepCoordinatorLogCappedAtPresenterLimit()
+     {
+-        var (grpc, updates) = CreateControlledGrpc();
+-        var coordinator = new ScanSessionCoordinator(grpc, () => { });
++        var (backend, updates) = CreateControlledBackend(
++            startResponse: CreateOp(id: "op-1", running: true, finished: false, statusMessage: "", currentFile: ""));
++        var coordinator = new ScanSessionCoordinator(backend, () => { }, new ImmediateScanNotificationScheduler());
+         var running = coordinator.StartAsync("x");
+ 
+         for (var i = 0; i < 205; i++)
+-            await updates.Writer.WriteAsync(new ProgressUpdate { StatusMessage = $"line {i}" });
+-        updates.Writer.TryComplete();
++        {
++            await updates.Writer.WriteAsync(CreateOp(
++                id: "op-1", running: true, finished: false, cancelled: false,
++                total: 205, processed: i, currentFile: $"file_{i}.jpg", statusMessage: $"line {i}"));
++        }
++
++        await updates.Writer.WriteAsync(CreateOp(
++            id: "op-1", running: false, finished: true, cancelled: false,
++            total: 205, processed: 205, statusMessage: "", currentFile: ""));
+         await running;
+ 
+         var lines = coordinator.Current.LogText.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
+@@ -332,59 +564,65 @@ public class ScanSessionCoordinatorTests
+     }
+ 
+     [Fact]
+-    public async Task BurstProgress_UpdatesEverySnapshotButCoalescesPresentationNotifications()
++    public async Task RapidProgressUpdates_CoalescePresentationNotifications()
+     {
+-        var (grpc, updates) = CreateControlledGrpc();
++        var currentOp = CreateOp(id: "op-1", running: true, finished: false, total: 100, processed: 0);
++        var backend = Substitute.For<IBackendClient>();
++        backend.StartScanAsync(Arg.Any<ScanStartRequest>())
++            .Returns(Task.FromResult(currentOp));
++        backend.GetOperationAsync(Arg.Any<string>())
++            .Returns(_ => Task.FromResult(currentOp));
++
+         var scheduler = new ManualScanNotificationScheduler();
+-        var coordinator = new ScanSessionCoordinator(grpc, () => { }, scheduler);
++        var coordinator = new ScanSessionCoordinator(backend, () => { }, scheduler);
+         var notifications = 0;
+         coordinator.StateChanged += (_, _) => Interlocked.Increment(ref notifications);
+ 
+         var running = coordinator.StartAsync("x");
+-        for (var i = 1; i <= 1_000; i++)
++        notifications.Should().Be(1);
++
++        for (var i = 1; i <= 5; i++)
+         {
+-            await updates.Writer.WriteAsync(new ProgressUpdate
+-            {
+-                Total = 1_000,
+-                Processed = i,
+-                CurrentFile = $"{i}.jpg",
+-                StatusMessage = $"Ingesting file {i}/1000"
+-            });
++            currentOp = CreateOp(id: "op-1", running: true, finished: false, total: 100, processed: i * 10, statusMessage: $"Progress {i}");
++            await coordinator.RefreshProgressAsync();
+         }
+-        await WaitUntilAsync(() => coordinator.Current.LatestProgress?.Processed == 1_000);
+ 
+-        coordinator.Current.LatestProgress!.Processed.Should().Be(1_000);
+-        notifications.Should().BeLessThan(1_000);
++        notifications.Should().Be(1, "rapid updates within 100 ms are throttled");
+ 
+         scheduler.AdvanceBy(TimeSpan.FromMilliseconds(100));
+-        await WaitUntilAsync(() => notifications > 0);
+-        coordinator.Current.LatestProgress!.Processed.Should().Be(1_000);
++        await WaitUntilAsync(() => notifications == 2);
++        coordinator.Current.LatestProgress!.Processed.Should().Be(50);
+ 
+-        updates.Writer.TryComplete();
++        currentOp = CreateOp(id: "op-1", running: false, finished: true, total: 100, processed: 100, statusMessage: "Done");
++        await WaitUntilAsync(() => scheduler.PendingCount > 0);
++        scheduler.AdvanceBy(TimeSpan.FromMilliseconds(750));
+         await running;
+     }
+ 
+     [Fact]
+     public async Task TerminalUpdate_BypassesPendingThrottleAndCannotBeOverwritten()
+     {
+-        var (grpc, updates) = CreateControlledGrpc();
++        var currentOp = CreateOp(id: "op-1", running: true, finished: false, total: 2, processed: 1, currentFile: "1.jpg", statusMessage: "Ingesting file 1/2");
++        var backend = Substitute.For<IBackendClient>();
++        backend.StartScanAsync(Arg.Any<ScanStartRequest>())
++            .Returns(Task.FromResult(currentOp));
++        backend.GetOperationAsync(Arg.Any<string>())
++            .Returns(_ => Task.FromResult(currentOp));
++
+         var scheduler = new ManualScanNotificationScheduler();
+-        var coordinator = new ScanSessionCoordinator(grpc, () => { }, scheduler);
++        var coordinator = new ScanSessionCoordinator(backend, () => { }, scheduler);
+         var statuses = new List<string>();
+         coordinator.StateChanged += (_, snapshot) => statuses.Add(snapshot.Status);
+ 
+         var running = coordinator.StartAsync("x");
+-        await updates.Writer.WriteAsync(new ProgressUpdate
+-        {
+-            Total = 2, Processed = 1, StatusMessage = "Ingesting file 1/2"
+-        });
+-        await WaitUntilAsync(() => coordinator.Current.LatestProgress?.Processed == 1);
++        statuses.Should().ContainSingle();
+ 
+-        await updates.Writer.WriteAsync(new ProgressUpdate
+-        {
+-            Total = 2, Processed = 2, Finished = true, StatusMessage = "Done"
+-        });
+-        updates.Writer.TryComplete();
++        currentOp = CreateOp(id: "op-1", running: true, finished: false, total: 2, processed: 1, currentFile: "1.jpg", statusMessage: "Ingesting file 1/2");
++        await coordinator.RefreshProgressAsync();
++
++        currentOp = CreateOp(id: "op-1", running: false, finished: true, total: 2, processed: 2, statusMessage: "Done");
++        await WaitUntilAsync(() => scheduler.PendingCount > 0);
++        scheduler.AdvanceBy(TimeSpan.FromMilliseconds(750));
+         await running;
+ 
+         statuses[^1].Should().Be("Completed");
+@@ -396,18 +634,25 @@ public class ScanSessionCoordinatorTests
+     [Fact]
+     public async Task DelayedRunningNotification_CannotPublishAfterTerminalNotification()
+     {
+-        var (grpc, updates) = CreateControlledGrpc();
++        var currentOp = CreateOp(id: "op-1", running: true, finished: false, total: 2, processed: 0);
++        var backend = Substitute.For<IBackendClient>();
++        backend.StartScanAsync(Arg.Any<ScanStartRequest>())
++            .Returns(Task.FromResult(currentOp));
++        backend.GetOperationAsync(Arg.Any<string>())
++            .Returns(_ => Task.FromResult(currentOp));
++
+         var scheduler = new ManualScanNotificationScheduler();
+-        var coordinator = new ScanSessionCoordinator(grpc, () => { }, scheduler);
++        var coordinator = new ScanSessionCoordinator(backend, () => { }, scheduler);
+         var delayedRunningEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+         var releaseDelayedRunning = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+         var statuses = new List<string>();
+ 
+         var running = coordinator.StartAsync("x");
+         await WaitUntilAsync(() => coordinator.Current.IsRunning);
++
+         coordinator.StateChanged += (_, snapshot) =>
+         {
+-            if (snapshot.Status == "Scanning...")
++            if (snapshot.Status == "Scanning..." && snapshot.LatestProgress?.Processed == 1)
+             {
+                 delayedRunningEntered.TrySetResult();
+                 releaseDelayedRunning.Task.GetAwaiter().GetResult();
+@@ -415,20 +660,15 @@ public class ScanSessionCoordinatorTests
+         };
+         coordinator.StateChanged += (_, snapshot) => statuses.Add(snapshot.Status);
+ 
+-        await updates.Writer.WriteAsync(new ProgressUpdate
+-        {
+-            Total = 2, Processed = 1, StatusMessage = "Ingesting file 1/2"
+-        });
+-        await WaitUntilAsync(() => coordinator.Current.LatestProgress?.Processed == 1);
++        currentOp = CreateOp(id: "op-1", running: true, finished: false, total: 2, processed: 1, currentFile: "1.jpg", statusMessage: "Ingesting file 1/2");
++        await coordinator.RefreshProgressAsync();
+ 
+         scheduler.AdvanceBy(TimeSpan.FromMilliseconds(100));
+         await delayedRunningEntered.Task;
+ 
+-        await updates.Writer.WriteAsync(new ProgressUpdate
+-        {
+-            Total = 2, Processed = 2, Finished = true, StatusMessage = "Done"
+-        });
+-        updates.Writer.TryComplete();
++        currentOp = CreateOp(id: "op-1", running: false, finished: true, total: 2, processed: 2, statusMessage: "Done");
++        await WaitUntilAsync(() => scheduler.PendingCount > 0);
++        scheduler.AdvanceBy(TimeSpan.FromMilliseconds(750));
+         await WaitUntilAsync(() => coordinator.Current.Status == "Completed");
+ 
+         releaseDelayedRunning.SetResult();
+@@ -436,6 +676,4 @@ public class ScanSessionCoordinatorTests
+ 
+         statuses.Should().Equal("Scanning...", "Completed");
+     }
+-
+-    private static async IAsyncEnumerable<ProgressUpdate> Throwing() { await Task.Yield(); throw new InvalidOperationException("boom"); yield break; }
+ }
+diff --git a/frontend.tests/Services/ScanSessionRegistrationTests.cs b/frontend.tests/Services/ScanSessionRegistrationTests.cs
+index a4fae02..13c9c33 100644
+--- a/frontend.tests/Services/ScanSessionRegistrationTests.cs
++++ b/frontend.tests/Services/ScanSessionRegistrationTests.cs
+@@ -1,8 +1,8 @@
++using System;
++using System.Threading.Tasks;
+ using FaceVault.Services;
+ using FluentAssertions;
+ using NSubstitute;
+-using FaceVault.Proto;
+-using System.Threading.Channels;
+ using Xunit;
+ 
+ namespace FaceVault.Tests.Services;
+@@ -12,10 +12,10 @@ public class ScanSessionRegistrationTests
+     [Fact]
+     public void CreateScanSession_ReturnsSingleCoordinatorInstancePerCallSite()
+     {
+-        var grpc = Substitute.For<IGrpcService>();
++        var backend = Substitute.For<IBackendClient>();
+         var completed = 0;
+ 
+-        var session = ScanSessionRegistration.Create(grpc, () => completed++);
++        var session = ScanSessionRegistration.Create(backend, () => completed++);
+ 
+         session.Should().BeOfType<ScanSessionCoordinator>();
+         session.Current.Should().Be(ScanSessionSnapshot.Idle);
+@@ -24,25 +24,16 @@ public class ScanSessionRegistrationTests
+     [Fact]
+     public async Task Create_WithScheduler_UsesSuppliedSchedulerForPendingRunningNotification()
+     {
+-        var grpc = Substitute.For<IGrpcService>();
+-        var updates = Channel.CreateUnbounded<ProgressUpdate>();
+-        grpc.IngestPhotosAsync(Arg.Any<List<string>>()).Returns(_ => ReadUpdates(updates.Reader));
++        var backend = Substitute.For<IBackendClient>();
++        backend.StartScanAsync(Arg.Any<ScanStartRequest>())
++            .Returns(Task.FromResult(new OperationDto("op-1", "scan", true, false, false, 2, 1, 0, 0, 0, 0, "file1.jpg", "Ingesting file 1/2")));
+         var scheduler = new ManualScanNotificationScheduler();
+-        var session = ScanSessionRegistration.Create(grpc, () => { }, scheduler);
++        var session = ScanSessionRegistration.Create(backend, () => { }, scheduler);
+ 
+         var running = session.StartAsync("x");
+-        await updates.Writer.WriteAsync(new ProgressUpdate { Processed = 1, Total = 2, StatusMessage = "Ingesting file 1/2" });
+         await WaitUntilAsync(() => session.Current.LatestProgress?.Processed == 1);
+ 
+         scheduler.PendingCount.Should().BeGreaterThan(0);
+-        updates.Writer.TryComplete();
+-        await running;
+-    }
+-
+-    private static async IAsyncEnumerable<ProgressUpdate> ReadUpdates(ChannelReader<ProgressUpdate> reader)
+-    {
+-        await foreach (var update in reader.ReadAllAsync())
+-            yield return update;
+     }
+ 
+     private static async Task WaitUntilAsync(Func<bool> predicate)
+diff --git a/frontend.tests/Services/StagingResolutionPolicyTests.cs b/frontend.tests/Services/StagingResolutionPolicyTests.cs
+index 6ce5e69..d04d5a3 100644
+--- a/frontend.tests/Services/StagingResolutionPolicyTests.cs
++++ b/frontend.tests/Services/StagingResolutionPolicyTests.cs
+@@ -1,4 +1,4 @@
+-using FaceVault.Proto;
++using System;
+ using FaceVault.Services;
+ using Xunit;
+ 
+@@ -20,7 +20,7 @@ public sealed class StagingResolutionPolicyTests
+     [Fact]
+     public void TryBuildPersonResolution_builds_assign_for_the_selected_person()
+     {
+-        var person = new PersonItem { Id = 42, Name = "Alice" };
++        var person = new PersonDto(42, "Alice", 0, 0f, null, null, null, Array.Empty<string>(), Array.Empty<FaceItemDto>());
+ 
+         var valid = StagingResolutionPolicy.TryBuildPersonResolution(
+             create: false, name: "", selectedPerson: person, out var resolution, out var error);
+@@ -33,7 +33,7 @@ public sealed class StagingResolutionPolicyTests
+     [Fact]
+     public void FailureMessage_preserves_the_backend_reason()
+     {
+-        var response = new ActionResponse { Success = false, Message = "Source photo is unavailable" };
++        var response = new ActionResult(false, "Source photo is unavailable");
+ 
+         Assert.Equal("Source photo is unavailable", StagingResolutionPolicy.FailureMessage(response));
+     }
+@@ -41,8 +41,8 @@ public sealed class StagingResolutionPolicyTests
+     [Fact]
+     public void ShouldRemoveCard_requires_backend_success()
+     {
+-        Assert.True(StagingResolutionPolicy.ShouldRemoveCard(new ActionResponse { Success = true }));
+-        Assert.False(StagingResolutionPolicy.ShouldRemoveCard(new ActionResponse { Success = false }));
++        Assert.True(StagingResolutionPolicy.ShouldRemoveCard(new ActionResult(true)));
++        Assert.False(StagingResolutionPolicy.ShouldRemoveCard(new ActionResult(false)));
+     }
+ 
+     [Fact]
+@@ -85,7 +85,7 @@ public sealed class StagingResolutionPolicyTests
+     [Fact]
+     public void Replacement_reload_only_happens_after_successful_attach()
+     {
+-        Assert.False(StagingResolutionPolicy.ShouldReloadAfterReplacement(new ActionResponse { Success = false }));
+-        Assert.True(StagingResolutionPolicy.ShouldReloadAfterReplacement(new ActionResponse { Success = true }));
++        Assert.False(StagingResolutionPolicy.ShouldReloadAfterReplacement(new ActionResult(false)));
++        Assert.True(StagingResolutionPolicy.ShouldReloadAfterReplacement(new ActionResult(true)));
+     }
+ }
+diff --git a/frontend/App.xaml.cs b/frontend/App.xaml.cs
+index 54c298a..65bb524 100644
+--- a/frontend/App.xaml.cs
++++ b/frontend/App.xaml.cs
+@@ -54,7 +54,7 @@ namespace FaceVault
+         {
+             await EnsureBackendReadyAsync();
+             ScanSession ??= ScanSessionRegistration.Create(
+-                new GrpcService(),
++                new HttpBackendClient(),
+                 AppDataChangeNotifier.PublishScanCompleted);
+             m_window = new MainWindow();
+             MainWindow = m_window;
+@@ -76,7 +76,7 @@ namespace FaceVault
+         {
+             try
+             {
+-                var ping = new GrpcService().PingAsync();
++                var ping = new HttpBackendClient().PingAsync();
+                 if (await Task.WhenAny(ping, Task.Delay(TimeSpan.FromSeconds(3))) != ping)
+                     throw new TimeoutException("Backend heartbeat timed out");
+                 await ping;
+@@ -117,7 +117,7 @@ namespace FaceVault
+         {
+             try
+             {
+-                var ping = new GrpcService().PingAsync();
++                var ping = new HttpBackendClient().PingAsync();
+                 if (await Task.WhenAny(ping, Task.Delay(TimeSpan.FromSeconds(2))) != ping)
+                     return false;
+                 await ping;
+@@ -196,7 +196,7 @@ namespace FaceVault
+                     var deadline = DateTime.UtcNow.Add(BackendLifecyclePolicy.ShutdownGracePeriod);
+                     try
+                     {
+-                        var shutdown = new GrpcService().ShutdownAsync();
++                        var shutdown = new HttpBackendClient().ShutdownAsync();
+                         await Task.WhenAny(shutdown, Task.Delay(Remaining(deadline)));
+                     }
+                     catch { }
+diff --git a/frontend/MainWindow.xaml.cs b/frontend/MainWindow.xaml.cs
+index f30e051..8f0a15c 100644
+--- a/frontend/MainWindow.xaml.cs
++++ b/frontend/MainWindow.xaml.cs
+@@ -10,7 +10,7 @@ namespace FaceVault
+ {
+     public sealed partial class MainWindow : Window
+     {
+-        private readonly IGrpcService _grpcService = new Services.GrpcService();
++        private readonly IBackendClient _backendClient = new Services.HttpBackendClient();
+ 
+         public MainWindow()
+         {
+@@ -64,7 +64,7 @@ namespace FaceVault
+         {
+             try
+             {
+-                var result = await _grpcService.RunGpuBenchmarkAsync();
++                var result = await _backendClient.RunGpuBenchmarkAsync();
+                 GpuNameText.Text = result.DeviceName;
+                 GpuDetailText.Text = $"{result.BackendUsed} — {result.IterationsPerSecond:F1} it/s";
+             }
+diff --git a/frontend/Services/BackendContracts.cs b/frontend/Services/BackendContracts.cs
+new file mode 100644
+index 0000000..9e0d188
+--- /dev/null
++++ b/frontend/Services/BackendContracts.cs
+@@ -0,0 +1,180 @@
++using System;
++using System.Collections.Generic;
++using System.Text.Json;
++using System.Text.Json.Serialization;
++
++namespace FaceVault.Services;
++
++public sealed record ActionResult(bool Success, string Message = "");
++
++public sealed record HealthResponse(string Status, string Timestamp);
++
++public sealed record DashboardData(
++    int TotalPhotos,
++    int ActivePersons,
++    int StagingItemsCount,
++    int CorruptPhotos,
++    string DbSizeBytes,
++    IReadOnlyList<string> RecentLogsSummary,
++    int MovedToday);
++
++public sealed record ConfigResponse(IReadOnlyDictionary<string, string> Settings);
++
++public sealed record FoldersResponse(
++    IReadOnlyList<string> WatchedFolders,
++    IReadOnlyList<string> ExcludeFolders);
++
++public sealed record FolderUpdateRequest(
++    IReadOnlyList<string> WatchedFolders,
++    IReadOnlyList<string> ExcludeFolders);
++
++public sealed record PersonDto(
++    int Id,
++    string Name,
++    int SampleCount,
++    float AverageSimilarity,
++    float? CustomThreshold,
++    float? DynamicThreshold,
++    string? ClusterThresholdsJson,
++    IReadOnlyList<string> PhotoPaths,
++    IReadOnlyList<FaceItemDto> Faces);
++
++public sealed record FaceItemDto(
++    int FaceId,
++    string PhotoPath,
++    float BboxX,
++    float BboxY,
++    float BboxW,
++    float BboxH);
++
++public sealed record PersonsList(IReadOnlyList<PersonDto> Items);
++
++public sealed record PersonCreateRequest(string Name, string SamplePath);
++
++public sealed record PersonPatchRequest(string? Name = null, float? CustomThreshold = null);
++
++public sealed record PersonSampleRequest(string SamplePath);
++
++public sealed record PersonMergeRequest(int SourcePersonId, int TargetPersonId, string BatchId);
++
++public sealed record StagingListResponse(
++    IReadOnlyList<StagingItemDto> Items,
++    int Limit,
++    int Offset,
++    int Total);
++
++public sealed record StagingItemDto(
++    int Id,
++    string ItemType,
++    string PayloadJson,
++    string CreatedAt,
++    int PhotoId,
++    int RepresentativeFaceId,
++    string PreviewPath,
++    string SourceState,
++    IReadOnlyList<string> Tags,
++    string ReviewState);
++
++public sealed record StagingResolveRequest(IReadOnlyList<int> StagingIds, string Resolution);
++
++public sealed record StagingReplacementCheck(
++    bool Accepted,
++    bool ConfirmationRequired,
++    float Distance,
++    string Message);
++
++public sealed record StagingReplacementAttachRequest(string ReplacementPath, bool Confirmed);
++
++public sealed record EventLogListResponse(
++    IReadOnlyList<EventLogEntryDto> Items,
++    int Limit,
++    int Offset,
++    int Total);
++
++public sealed record EventLogEntryDto(
++    int EventId,
++    string Timestamp,
++    string EventType,
++    string Actor,
++    string TargetType,
++    int TargetId,
++    string BeforeState,
++    string AfterState,
++    string TriggerReason,
++    string BatchId);
++
++public sealed record UndoBatchRequest(string BatchId);
++
++public sealed record OperationDto(
++    string Id,
++    string Kind,
++    bool Running,
++    bool Finished,
++    bool Cancelled,
++    int Total,
++    int Processed,
++    int Ingested,
++    int Skipped,
++    int Moved,
++    int Errors,
++    string CurrentFile,
++    string StatusMessage);
++
++public sealed record ScanStartRequest(IReadOnlyList<string> Paths, bool forceReprocess = false);
++
++public sealed record RefinementStartRequest(
++    int? MaxCandidates = null,
++    string? RequestId = null,
++    double? SinceUnix = null);
++
++public sealed record FaceAssignmentRequest(
++    IReadOnlyList<int> FaceIds,
++    int PersonId = 0,
++    int SubclusterId = 0,
++    string RequestId = "");
++
++public sealed record CompositeActionPreview(bool Allowed, string PreviewJson, string Message);
++
++public sealed record CompositeActionRequest(
++    string ActionType,
++    int SourcePersonId = 0,
++    int TargetPersonId = 0,
++    IReadOnlyList<int>? TargetIds = null,
++    string RequestId = "")
++{
++    public IReadOnlyList<int> TargetIds { get; init; } = TargetIds ?? Array.Empty<int>();
++}
++
++public sealed record GpuBenchmarkResponse(
++    string DeviceName,
++    double IterationsPerSecond,
++    string BackendUsed);
++
++public sealed record ApiErrorResponse(string Code, string Message);
++
++public class BackendException : Exception
++{
++    public string Code { get; }
++
++    public BackendException(string code, string message)
++        : base(message)
++    {
++        Code = code;
++    }
++
++    public BackendException(string code, string message, Exception? innerException)
++        : base(message, innerException)
++    {
++        Code = code;
++    }
++}
++
++public static class BackendSerialization
++{
++    public static readonly JsonSerializerOptions Options = new()
++    {
++        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
++        PropertyNameCaseInsensitive = true,
++        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
++    };
++}
+diff --git a/frontend/Services/GrpcService.cs b/frontend/Services/GrpcService.cs
+deleted file mode 100644
+index 805b8ca..0000000
+--- a/frontend/Services/GrpcService.cs
++++ /dev/null
+@@ -1,309 +0,0 @@
+-// FaceVault.Core/Services/GrpcService.cs
+-using System;
+-using System.Threading.Tasks;
+-using System.Collections.Generic;
+-using System.Linq;
+-using System.IO.Pipes;
+-using System.Net.Http;
+-using Grpc.Core;
+-using Grpc.Net.Client;
+-using FaceVault.Proto;
+-
+-namespace FaceVault.Services
+-{
+-    public class GrpcService : IGrpcService
+-    {
+-        public const string DefaultEndpoint = "http://127.0.0.1:50051";
+-        private readonly PhotoManagement.PhotoManagementClient _client;
+-        private static readonly object CircuitLock = new object();
+-        private static int _consecutiveFailures;
+-        private static DateTime _circuitOpenUntilUtc;
+-
+-        public GrpcService()
+-        {
+-            var endpoint = Environment.GetEnvironmentVariable("FACEVAULT_GRPC_ENDPOINT") ?? DefaultEndpoint;
+-            if (endpoint.StartsWith("npipe://", StringComparison.OrdinalIgnoreCase))
+-            {
+-                var handler = new SocketsHttpHandler
+-                {
+-                    ConnectCallback = async (context, cancellationToken) =>
+-                    {
+-                        var pipeName = endpoint[(endpoint.LastIndexOf('/') + 1)..];
+-                        var stream = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
+-                        await stream.ConnectAsync(cancellationToken);
+-                        return stream;
+-                    }
+-                };
+-                _client = new PhotoManagement.PhotoManagementClient(
+-                    GrpcChannel.ForAddress("http://localhost", new GrpcChannelOptions { HttpHandler = handler }));
+-                return;
+-            }
+-            _client = new PhotoManagement.PhotoManagementClient(GrpcChannel.ForAddress(endpoint));
+-        }
+-
+-        private static async Task<T> WithRetry<T>(Func<Task<T>> operation)
+-        {
+-            lock (CircuitLock)
+-            {
+-                if (DateTime.UtcNow < _circuitOpenUntilUtc)
+-                    throw new RpcException(new Status(StatusCode.Unavailable, "Backend circuit breaker is open"));
+-            }
+-            RpcException? last = null;
+-            for (var attempt = 0; attempt < 3; attempt++)
+-            {
+-                try
+-                {
+-                    var result = await operation();
+-                    lock (CircuitLock) _consecutiveFailures = 0;
+-                    return result;
+-                }
+-                catch (RpcException ex) when (ex.StatusCode == StatusCode.Unavailable || ex.StatusCode == StatusCode.DeadlineExceeded)
+-                {
+-                    last = ex;
+-                    await Task.Delay(TimeSpan.FromMilliseconds(100 * (attempt + 1)));
+-                }
+-            }
+-            lock (CircuitLock)
+-            {
+-                _consecutiveFailures++;
+-                if (_consecutiveFailures >= 5)
+-                    _circuitOpenUntilUtc = DateTime.UtcNow.AddSeconds(60);
+-            }
+-            throw last ?? new RpcException(new Status(StatusCode.Unavailable, "RPC failed"));
+-        }
+-
+-        public async Task<Pong> PingAsync()
+-        {
+-            return await _client.PingAsync(new Empty());
+-        }
+-
+-        public async Task<ActionResponse> ShutdownAsync()
+-        {
+-            return await WithRetry(() => _client.ShutdownAsync(new Empty()).ResponseAsync);
+-        }
+-
+-        public async Task<DashboardData> GetDashboardAsync()
+-        {
+-            return await _client.GetDashboardAsync(new Empty());
+-        }
+-
+-        public async IAsyncEnumerable<StagingItem> GetStagingItemsAsync(string filterType, IEnumerable<string>? tags = null, string tagMode = "all", string sourceState = "", int offset = 0)
+-        {
+-            var request = new GetStagingRequest { Limit = 50, Offset = offset, FilterType = filterType ?? "", TagMode = tagMode ?? "all", SourceState = sourceState ?? "" };
+-            request.Tags.AddRange(tags ?? Enumerable.Empty<string>());
+-            using var call = _client.GetStagingItems(request);
+-            while (await call.ResponseStream.MoveNext(default))
+-            {
+-                yield return call.ResponseStream.Current;
+-            }
+-        }
+-
+-        public async Task<ActionResponse> ResolveStagingItemAsync(int stagingId, string resolution)
+-        {
+-            var request = new ResolveRequest { StagingIds = { stagingId }, Resolution = resolution };
+-            return await _client.ResolveStagingItemsAsync(request);
+-        }
+-
+-        public async Task<StagingReplacementCheck> CheckStagingReplacementAsync(int stagingId, string replacementPath)
+-        {
+-            return await _client.CheckStagingReplacementAsync(new StagingReplacementRequest
+-            {
+-                StagingId = stagingId, ReplacementPath = replacementPath ?? ""
+-            });
+-        }
+-
+-        public async Task<ActionResponse> AttachStagingReplacementAsync(int stagingId, string replacementPath, bool confirmed)
+-        {
+-            return await _client.AttachStagingReplacementAsync(new AttachStagingReplacementRequest
+-            {
+-                StagingId = stagingId, ReplacementPath = replacementPath ?? "", Confirmed = confirmed
+-            });
+-        }
+-
+-        public async Task<PersonsList> GetPersonsAsync()
+-        {
+-            return await _client.GetPersonsAsync(new Empty());
+-        }
+-
+-        public async Task<ActionResponse> RenamePersonAsync(int id, string newName)
+-        {
+-            var request = new RenameRequest { PersonId = id, NewName = newName };
+-            return await _client.RenamePersonAsync(request);
+-        }
+-
+-        public async Task<ActionResponse> MergePersonsAsync(int sourceId, int targetId, string batchId = "")
+-        {
+-            var request = new MergeRequest { SourcePersonId = sourceId, TargetPersonId = targetId, BatchId = batchId ?? "" };
+-            return await _client.MergePersonsAsync(request);
+-        }
+-
+-        public async IAsyncEnumerable<EventLogEntry> GetEventLogAsync(string filterActor)
+-        {
+-            var request = new GetLogRequest { Limit = 100, Offset = 0, FilterActor = filterActor };
+-            using var call = _client.GetEventLog(request);
+-            while (await call.ResponseStream.MoveNext(default))
+-            {
+-                yield return call.ResponseStream.Current;
+-            }
+-        }
+-
+-        public async Task<ConfigResponse> GetConfigAsync()
+-        {
+-            return await _client.GetConfigAsync(new Empty());
+-        }
+-
+-        public async Task<ConfigResponse> UpdateConfigAsync(Dictionary<string, string> settings)
+-        {
+-            var request = new ConfigUpdateRequest();
+-            if (settings != null)
+-            {
+-                foreach (var kvp in settings)
+-                {
+-                    request.Settings.Add(kvp.Key, kvp.Value);
+-                }
+-            }
+-            return await _client.UpdateConfigAsync(request);
+-        }
+-
+-        public async Task<ActionResponse> CreatePersonAsync(string name, string samplePath)
+-        {
+-            var request = new CreatePersonRequest { Name = name, SamplePath = samplePath ?? "" };
+-            return await _client.CreatePersonAsync(request);
+-        }
+-
+-        public async Task<ActionResponse> AddSampleAsync(int personId, string samplePath)
+-        {
+-            var request = new AddSampleRequest { PersonId = personId, SamplePath = samplePath };
+-            return await _client.AddSampleAsync(request);
+-        }
+-
+-        public async Task<ActionResponse> DeletePersonAsync(int personId)
+-        {
+-            var request = new DeleteRequest { PersonId = personId, DeletePhysicalPhotos = false };
+-            return await _client.DeletePersonAsync(request);
+-        }
+-
+-        public async Task<ActionResponse> UndoAsync(int eventId)
+-        {
+-            var request = new UndoRequest { EventId = eventId };
+-            return await _client.UndoAsync(request);
+-        }
+-
+-        public async Task<ActionResponse> ResetDatabaseAsync()
+-        {
+-            return await _client.ResetDatabaseAsync(new Empty());
+-        }
+-
+-        public async IAsyncEnumerable<ProgressUpdate> IngestPhotosAsync(List<string> paths, bool forceReprocess = false)
+-        {
+-            var request = new IngestRequest { ForceReprocess = forceReprocess };
+-            foreach (var path in paths)
+-            {
+-                request.Paths.Add(path);
+-            }
+-            using var call = _client.IngestPhotos(request);
+-            while (await call.ResponseStream.MoveNext(default).ConfigureAwait(false))
+-            {
+-                yield return call.ResponseStream.Current;
+-            }
+-        }
+-
+-        public async Task<ActionResponse> UndoBatchAsync(string batchId)
+-        {
+-            return await WithRetry(() => _client.UndoBatchAsync(new UndoBatchRequest { BatchId = batchId ?? "" }).ResponseAsync);
+-        }
+-
+-        public async IAsyncEnumerable<ProgressUpdate> TriggerRefinementAsync(int maxCandidates = 5000, string requestId = "")
+-        {
+-            var request = new RefineRequest { MaxCandidates = maxCandidates, RequestId = requestId ?? "" };
+-            using var call = _client.TriggerRefinement(request);
+-            while (await call.ResponseStream.MoveNext(default))
+-            {
+-                yield return call.ResponseStream.Current;
+-            }
+-        }
+-
+-        public async Task<ActionResponse> AssignFacesAsync(IEnumerable<int> faceIds, int personId = 0, int subclusterId = 0, string requestId = "")
+-        {
+-            var request = new AssignFacesRequest { PersonId = personId, SubclusterId = subclusterId, RequestId = requestId ?? "" };
+-            request.FaceIds.AddRange(faceIds ?? Enumerable.Empty<int>());
+-            return await WithRetry(() => _client.AssignFacesAsync(request).ResponseAsync);
+-        }
+-
+-        public async IAsyncEnumerable<ProgressUpdate> GetOperationProgressAsync(string jobId)
+-        {
+-            using var call = _client.GetOperationProgress(new OperationRequest { JobId = jobId ?? "" });
+-            while (await call.ResponseStream.MoveNext(default)) yield return call.ResponseStream.Current;
+-        }
+-
+-        public async Task<CompositeActionPreview> PreviewCompositeActionAsync(string actionType, int sourcePersonId = 0, int targetPersonId = 0)
+-        {
+-            return await WithRetry(() => _client.PreviewCompositeActionAsync(new CompositeActionRequest
+-            {
+-                ActionType = actionType ?? "", SourcePersonId = sourcePersonId, TargetPersonId = targetPersonId
+-            }).ResponseAsync);
+-        }
+-
+-        public async Task<ActionResponse> ApplyCompositeActionAsync(string actionType, int sourcePersonId = 0, int targetPersonId = 0, string requestId = "")
+-        {
+-            return await WithRetry(() => _client.ApplyCompositeActionAsync(new CompositeActionRequest
+-            {
+-                ActionType = actionType ?? "", SourcePersonId = sourcePersonId, TargetPersonId = targetPersonId, RequestId = requestId ?? ""
+-            }).ResponseAsync);
+-        }
+-
+-        public async Task<ScanProgressResponse> GetScanProgressAsync()
+-        {
+-            return await _client.GetScanProgressAsync(new Empty());
+-        }
+-
+-        public async Task<ActionResponse> StopScanAsync()
+-        {
+-            return await _client.StopScanAsync(new Empty());
+-        }
+-
+-        public async Task<FoldersResponse> GetFoldersAsync()
+-        {
+-            return await _client.GetFoldersAsync(new Empty());
+-        }
+-
+-        public async Task<ActionResponse> UpdateFoldersAsync(List<string> watchedFolders, List<string> excludeFolders)
+-        {
+-            var request = new FoldersUpdateRequest();
+-            request.WatchedFolders.AddRange(watchedFolders);
+-            request.ExcludeFolders.AddRange(excludeFolders);
+-            return await _client.UpdateFoldersAsync(request);
+-        }
+-
+-        public async IAsyncEnumerable<EventLogEntry> GetAuditLogsAsync()
+-        {
+-            var request = new GetLogRequest { Limit = 100, Offset = 0, FilterActor = "all" };
+-            using var call = _client.GetEventLog(request);
+-            while (await call.ResponseStream.MoveNext(default))
+-            {
+-                yield return call.ResponseStream.Current;
+-            }
+-        }
+-
+-        public async Task<GpuBenchmarkResponse> RunGpuBenchmarkAsync()
+-        {
+-            return await _client.RunGpuBenchmarkAsync(new Empty());
+-        }
+-
+-        public async Task<ActionResponse> Launch3DSphereVisualizerAsync()
+-        {
+-            return await _client.Launch3DSphereVisualizerAsync(new Empty());
+-        }
+-
+-        public async Task<EerThresholdsResponse> GetEerThresholdsAsync()
+-        {
+-            return await _client.GetEerThresholdsAsync(new Empty());
+-        }
+-
+-        public async Task<ActionResponse> UpdatePersonThresholdAsync(int personId, float threshold)
+-        {
+-            var request = new UpdateThresholdRequest { PersonId = personId, Threshold = threshold };
+-            return await _client.UpdatePersonThresholdAsync(request);
+-        }
+-    }
+-}
+diff --git a/frontend/Services/HttpBackendClient.cs b/frontend/Services/HttpBackendClient.cs
+new file mode 100644
+index 0000000..b582336
+--- /dev/null
++++ b/frontend/Services/HttpBackendClient.cs
+@@ -0,0 +1,233 @@
++using System;
++using System.Collections.Generic;
++using System.Linq;
++using System.Net.Http;
++using System.Text;
++using System.Text.Json;
++using System.Threading;
++using System.Threading.Tasks;
++
++namespace FaceVault.Services;
++
++public class HttpBackendClient : IBackendClient
++{
++    private static readonly HttpClient s_defaultClient = new();
++    private readonly HttpClient _client;
++    private readonly Uri _baseUri;
++    private readonly string _launchToken;
++
++    public HttpBackendClient(HttpClient client, Uri baseUri, string launchToken)
++    {
++        _client = client ?? throw new ArgumentNullException(nameof(client));
++        _baseUri = baseUri ?? throw new ArgumentNullException(nameof(baseUri));
++        _launchToken = launchToken ?? string.Empty;
++    }
++
++    public HttpBackendClient()
++        : this(
++            s_defaultClient,
++            new Uri(Environment.GetEnvironmentVariable("FACEVAULT_HTTP_ENDPOINT") ?? "http://127.0.0.1:50051"),
++            Environment.GetEnvironmentVariable("FACEVAULT_LAUNCH_TOKEN") ?? string.Empty)
++    {
++    }
++
++    private Uri BuildUri(string relativePath, string? queryString = null)
++    {
++        var baseStr = _baseUri.AbsoluteUri.TrimEnd('/') + "/";
++        var trimmedRelative = relativePath.TrimStart('/');
++        var full = trimmedRelative + (string.IsNullOrEmpty(queryString) ? string.Empty : queryString);
++        return new Uri(new Uri(baseStr), full);
++    }
++
++    private async Task<T> SendAsync<T>(
++        HttpMethod method,
++        string relativePath,
++        object? body = null,
++        string? queryString = null,
++        CancellationToken cancellationToken = default)
++    {
++        var uri = BuildUri(relativePath, queryString);
++        using var request = new HttpRequestMessage(method, uri);
++        if (!string.IsNullOrEmpty(_launchToken))
++        {
++            request.Headers.TryAddWithoutValidation("X-FaceVault-Token", _launchToken);
++        }
++        if (body is not null)
++        {
++            var json = JsonSerializer.Serialize(body, BackendSerialization.Options);
++            request.Content = new StringContent(json, Encoding.UTF8, "application/json");
++        }
++
++        using var response = await _client.SendAsync(request, cancellationToken).ConfigureAwait(false);
++        if (!response.IsSuccessStatusCode)
++        {
++            var errorBody = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
++            ApiErrorResponse? error = null;
++            try
++            {
++                error = JsonSerializer.Deserialize<ApiErrorResponse>(errorBody, BackendSerialization.Options);
++            }
++            catch
++            {
++                // Fall back to HTTP status message if not a valid error response JSON.
++            }
++            throw new BackendException(
++                error?.Code ?? "http_error",
++                !string.IsNullOrWhiteSpace(error?.Message) ? error.Message : $"Request failed with status {(int)response.StatusCode}");
++        }
++
++        var responseJson = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
++        return JsonSerializer.Deserialize<T>(responseJson, BackendSerialization.Options)
++            ?? throw new BackendException("deserialization_error", "Failed to deserialize response.");
++    }
++
++    public Task<HealthResponse> PingAsync() =>
++        SendAsync<HealthResponse>(HttpMethod.Get, "/health");
++
++    public Task<ActionResult> ShutdownAsync() =>
++        SendAsync<ActionResult>(HttpMethod.Post, "/backend/shutdown");
++
++    public Task<DashboardData> GetDashboardAsync() =>
++        SendAsync<DashboardData>(HttpMethod.Get, "/dashboard");
++
++    public Task<ConfigResponse> GetConfigAsync() =>
++        SendAsync<ConfigResponse>(HttpMethod.Get, "/config");
++
++    public Task<ConfigResponse> UpdateConfigAsync(IReadOnlyDictionary<string, string> settings) =>
++        SendAsync<ConfigResponse>(HttpMethod.Patch, "/config", new { settings });
++
++    public Task<ConfigResponse> UpdateConfigAsync(Dictionary<string, string> settings) =>
++        UpdateConfigAsync((IReadOnlyDictionary<string, string>)settings);
++
++    public Task<FoldersResponse> GetFoldersAsync() =>
++        SendAsync<FoldersResponse>(HttpMethod.Get, "/folders");
++
++    public Task<ActionResult> UpdateFoldersAsync(IReadOnlyList<string> watchedFolders, IReadOnlyList<string> excludeFolders) =>
++        SendAsync<ActionResult>(HttpMethod.Patch, "/folders", new FolderUpdateRequest(watchedFolders, excludeFolders));
++
++    public Task<ActionResult> UpdateFoldersAsync(List<string> watchedFolders, List<string> excludeFolders) =>
++        UpdateFoldersAsync((IReadOnlyList<string>)watchedFolders, (IReadOnlyList<string>)excludeFolders);
++
++    public Task<PersonsList> GetPersonsAsync() =>
++        SendAsync<PersonsList>(HttpMethod.Get, "/persons");
++
++    public Task<ActionResult> CreatePersonAsync(string name, string samplePath) =>
++        SendAsync<ActionResult>(HttpMethod.Post, "/persons", new PersonCreateRequest(name, samplePath));
++
++    public Task<ActionResult> UpdatePersonAsync(int personId, PersonPatchRequest request) =>
++        SendAsync<ActionResult>(HttpMethod.Patch, $"/persons/{personId}", request);
++
++    public Task<ActionResult> RenamePersonAsync(int id, string newName) =>
++        UpdatePersonAsync(id, new PersonPatchRequest(Name: newName));
++
++    public Task<ActionResult> UpdatePersonThresholdAsync(int personId, float threshold) =>
++        UpdatePersonAsync(personId, new PersonPatchRequest(CustomThreshold: threshold));
++
++    public Task<ActionResult> AddSampleAsync(int personId, string samplePath) =>
++        SendAsync<ActionResult>(HttpMethod.Post, $"/persons/{personId}/samples", new PersonSampleRequest(samplePath));
++
++    public Task<ActionResult> DeletePersonAsync(int personId) =>
++        SendAsync<ActionResult>(HttpMethod.Delete, $"/persons/{personId}");
++
++    public Task<ActionResult> MergePersonsAsync(int sourcePersonId, int targetPersonId, string batchId = "") =>
++        SendAsync<ActionResult>(HttpMethod.Post, "/persons/merge", new PersonMergeRequest(sourcePersonId, targetPersonId, batchId));
++
++    public Task<StagingListResponse> GetStagingItemsAsync(
++        string filterType = "all",
++        IReadOnlyList<string>? tags = null,
++        string tagMode = "all",
++        string sourceState = "",
++        int limit = 50,
++        int offset = 0)
++    {
++        var queryParams = new List<string>();
++        if (!string.IsNullOrEmpty(filterType))
++            queryParams.Add($"filterType={Uri.EscapeDataString(filterType)}");
++        if (tags != null)
++        {
++            foreach (var tag in tags)
++            {
++                if (!string.IsNullOrWhiteSpace(tag))
++                    queryParams.Add($"tag={Uri.EscapeDataString(tag)}");
++            }
++        }
++        if (!string.IsNullOrEmpty(tagMode))
++            queryParams.Add($"tagMode={Uri.EscapeDataString(tagMode)}");
++        if (!string.IsNullOrEmpty(sourceState))
++            queryParams.Add($"sourceState={Uri.EscapeDataString(sourceState)}");
++        queryParams.Add($"limit={limit}");
++        queryParams.Add($"offset={offset}");
++
++        var queryString = "?" + string.Join("&", queryParams);
++        return SendAsync<StagingListResponse>(HttpMethod.Get, "/staging", queryString: queryString);
++    }
++
++    public Task<StagingListResponse> GetStagingItemsAsync(
++        string filterType,
++        IEnumerable<string>? tags = null,
++        string tagMode = "all",
++        string sourceState = "",
++        int offset = 0) =>
++        GetStagingItemsAsync(filterType, tags?.ToList(), tagMode, sourceState, limit: 50, offset: offset);
++
++    public Task<ActionResult> ResolveStagingItemsAsync(IReadOnlyList<int> stagingIds, string resolution) =>
++        SendAsync<ActionResult>(HttpMethod.Post, "/staging/resolve", new StagingResolveRequest(stagingIds, resolution));
++
++    public Task<ActionResult> ResolveStagingItemAsync(int stagingId, string resolution) =>
++        ResolveStagingItemsAsync(new[] { stagingId }, resolution);
++
++    public Task<StagingReplacementCheck> CheckStagingReplacementAsync(int stagingId, string replacementPath) =>
++        SendAsync<StagingReplacementCheck>(HttpMethod.Post, $"/staging/{stagingId}/replacement/check", new { replacementPath });
++
++    public Task<ActionResult> AttachStagingReplacementAsync(int stagingId, string replacementPath, bool confirmed) =>
++        SendAsync<ActionResult>(HttpMethod.Post, $"/staging/{stagingId}/replacement", new StagingReplacementAttachRequest(replacementPath, confirmed));
++
++    public Task<EventLogListResponse> GetEventLogAsync(string filterActor = "all", int limit = 100, int offset = 0)
++    {
++        var actor = string.IsNullOrWhiteSpace(filterActor) ? "all" : filterActor.ToLowerInvariant();
++        var query = $"?filterActor={Uri.EscapeDataString(actor)}&limit={limit}&offset={offset}";
++        return SendAsync<EventLogListResponse>(HttpMethod.Get, "/events", queryString: query);
++    }
++
++    public Task<EventLogListResponse> GetAuditLogsAsync(int limit = 100, int offset = 0) =>
++        GetEventLogAsync("all", limit, offset);
++
++    public Task<ActionResult> UndoAsync(int eventId) =>
++        SendAsync<ActionResult>(HttpMethod.Post, $"/events/{eventId}/undo");
++
++    public Task<ActionResult> UndoBatchAsync(string batchId) =>
++        SendAsync<ActionResult>(HttpMethod.Post, "/events/undo-batch", new UndoBatchRequest(batchId));
++
++    public Task<OperationDto> StartScanAsync(ScanStartRequest request) =>
++        SendAsync<OperationDto>(HttpMethod.Post, "/operations/scan", request);
++
++    public Task<OperationDto> StartRefinementAsync(RefinementStartRequest? request = null) =>
++        SendAsync<OperationDto>(HttpMethod.Post, "/operations/refinement", request ?? new RefinementStartRequest());
++
++    public Task<OperationDto> GetOperationAsync(string operationId) =>
++        SendAsync<OperationDto>(HttpMethod.Get, $"/operations/{operationId}");
++
++    public Task<ActionResult> CancelOperationAsync(string operationId) =>
++        SendAsync<ActionResult>(HttpMethod.Post, $"/operations/{operationId}/cancel");
++
++    public Task<ActionResult> AssignFacesAsync(FaceAssignmentRequest request) =>
++        SendAsync<ActionResult>(HttpMethod.Post, "/operations/faces/assign", request);
++
++    public Task<ActionResult> AssignFacesAsync(IEnumerable<int> faceIds, int personId = 0, int subclusterId = 0, string requestId = "") =>
++        AssignFacesAsync(new FaceAssignmentRequest(faceIds.ToList(), personId, subclusterId, requestId));
++
++    public Task<CompositeActionPreview> PreviewCompositeActionAsync(CompositeActionRequest request) =>
++        SendAsync<CompositeActionPreview>(HttpMethod.Post, "/operations/composite/preview", request);
++
++    public Task<CompositeActionPreview> PreviewCompositeActionAsync(string actionType, int sourcePersonId = 0, int targetPersonId = 0) =>
++        PreviewCompositeActionAsync(new CompositeActionRequest(actionType, sourcePersonId, targetPersonId));
++
++    public Task<ActionResult> ApplyCompositeActionAsync(CompositeActionRequest request) =>
++        SendAsync<ActionResult>(HttpMethod.Post, "/operations/composite/apply", request);
++
++    public Task<ActionResult> ApplyCompositeActionAsync(string actionType, int sourcePersonId = 0, int targetPersonId = 0, string requestId = "") =>
++        ApplyCompositeActionAsync(new CompositeActionRequest(actionType, sourcePersonId, targetPersonId, RequestId: requestId));
++
++    public Task<GpuBenchmarkResponse> RunGpuBenchmarkAsync() =>
++        SendAsync<GpuBenchmarkResponse>(HttpMethod.Post, "/operations/gpu-benchmark");
++}
+diff --git a/frontend/Services/IBackendClient.cs b/frontend/Services/IBackendClient.cs
+new file mode 100644
+index 0000000..d1260a9
+--- /dev/null
++++ b/frontend/Services/IBackendClient.cs
+@@ -0,0 +1,65 @@
++using System;
++using System.Collections.Generic;
++using System.Threading.Tasks;
++
++namespace FaceVault.Services;
++
++public interface IBackendClient
++{
++    Task<HealthResponse> PingAsync();
++    Task<ActionResult> ShutdownAsync();
++    Task<DashboardData> GetDashboardAsync();
++    Task<ConfigResponse> GetConfigAsync();
++    Task<ConfigResponse> UpdateConfigAsync(Dictionary<string, string> settings);
++    Task<ConfigResponse> UpdateConfigAsync(IReadOnlyDictionary<string, string> settings);
++    Task<FoldersResponse> GetFoldersAsync();
++    Task<ActionResult> UpdateFoldersAsync(List<string> watchedFolders, List<string> excludeFolders);
++    Task<ActionResult> UpdateFoldersAsync(IReadOnlyList<string> watchedFolders, IReadOnlyList<string> excludeFolders);
++
++    Task<PersonsList> GetPersonsAsync();
++    Task<ActionResult> CreatePersonAsync(string name, string samplePath);
++    Task<ActionResult> UpdatePersonAsync(int personId, PersonPatchRequest request);
++    Task<ActionResult> RenamePersonAsync(int id, string newName);
++    Task<ActionResult> UpdatePersonThresholdAsync(int personId, float threshold);
++    Task<ActionResult> AddSampleAsync(int personId, string samplePath);
++    Task<ActionResult> DeletePersonAsync(int personId);
++    Task<ActionResult> MergePersonsAsync(int sourcePersonId, int targetPersonId, string batchId = "");
++
++    Task<StagingListResponse> GetStagingItemsAsync(
++        string filterType = "all",
++        IReadOnlyList<string>? tags = null,
++        string tagMode = "all",
++        string sourceState = "",
++        int limit = 50,
++        int offset = 0);
++    Task<StagingListResponse> GetStagingItemsAsync(
++        string filterType,
++        IEnumerable<string>? tags = null,
++        string tagMode = "all",
++        string sourceState = "",
++        int offset = 0);
++    Task<ActionResult> ResolveStagingItemAsync(int stagingId, string resolution);
++    Task<ActionResult> ResolveStagingItemsAsync(IReadOnlyList<int> stagingIds, string resolution);
++    Task<StagingReplacementCheck> CheckStagingReplacementAsync(int stagingId, string replacementPath);
++    Task<ActionResult> AttachStagingReplacementAsync(int stagingId, string replacementPath, bool confirmed);
++
++    Task<EventLogListResponse> GetEventLogAsync(string filterActor = "all", int limit = 100, int offset = 0);
++    Task<EventLogListResponse> GetAuditLogsAsync(int limit = 100, int offset = 0);
++    Task<ActionResult> UndoAsync(int eventId);
++    Task<ActionResult> UndoBatchAsync(string batchId);
++
++    Task<OperationDto> StartScanAsync(ScanStartRequest request);
++    Task<OperationDto> StartRefinementAsync(RefinementStartRequest? request = null);
++    Task<OperationDto> GetOperationAsync(string operationId);
++    Task<ActionResult> CancelOperationAsync(string operationId);
++
++    Task<ActionResult> AssignFacesAsync(FaceAssignmentRequest request);
++    Task<ActionResult> AssignFacesAsync(IEnumerable<int> faceIds, int personId = 0, int subclusterId = 0, string requestId = "");
++
++    Task<CompositeActionPreview> PreviewCompositeActionAsync(CompositeActionRequest request);
++    Task<CompositeActionPreview> PreviewCompositeActionAsync(string actionType, int sourcePersonId = 0, int targetPersonId = 0);
++    Task<ActionResult> ApplyCompositeActionAsync(CompositeActionRequest request);
++    Task<ActionResult> ApplyCompositeActionAsync(string actionType, int sourcePersonId = 0, int targetPersonId = 0, string requestId = "");
++
++    Task<GpuBenchmarkResponse> RunGpuBenchmarkAsync();
++}
+diff --git a/frontend/Services/IGrpcService.cs b/frontend/Services/IGrpcService.cs
+deleted file mode 100644
+index 64613e0..0000000
+--- a/frontend/Services/IGrpcService.cs
++++ /dev/null
+@@ -1,46 +0,0 @@
+-// FaceVault.Core/Services/IGrpcService.cs
+-using System.Threading.Tasks;
+-using System.Collections.Generic;
+-using FaceVault.Proto;
+-
+-namespace FaceVault.Services
+-{
+-    public interface IGrpcService
+-    {
+-        Task<Pong> PingAsync();
+-        Task<ActionResponse> ShutdownAsync();
+-        Task<DashboardData> GetDashboardAsync();
+-        IAsyncEnumerable<StagingItem> GetStagingItemsAsync(string filterType, IEnumerable<string>? tags = null, string tagMode = "all", string sourceState = "", int offset = 0);
+-        Task<ActionResponse> ResolveStagingItemAsync(int stagingId, string resolution);
+-        Task<StagingReplacementCheck> CheckStagingReplacementAsync(int stagingId, string replacementPath);
+-        Task<ActionResponse> AttachStagingReplacementAsync(int stagingId, string replacementPath, bool confirmed);
+-
+-        Task<PersonsList> GetPersonsAsync();
+-        Task<ActionResponse> RenamePersonAsync(int id, string newName);
+-        Task<ActionResponse> MergePersonsAsync(int sourceId, int targetId, string batchId = "");
+-        IAsyncEnumerable<EventLogEntry> GetEventLogAsync(string filterActor);
+-        Task<ConfigResponse> GetConfigAsync();
+-        Task<ConfigResponse> UpdateConfigAsync(Dictionary<string, string> settings);
+-        Task<ActionResponse> CreatePersonAsync(string name, string samplePath);
+-        Task<ActionResponse> AddSampleAsync(int personId, string samplePath);
+-        Task<ActionResponse> DeletePersonAsync(int personId);
+-        Task<ActionResponse> UndoAsync(int eventId);
+-        Task<ActionResponse> UndoBatchAsync(string batchId);
+-        Task<ActionResponse> ResetDatabaseAsync();
+-        IAsyncEnumerable<ProgressUpdate> IngestPhotosAsync(List<string> paths, bool forceReprocess = false);
+-        IAsyncEnumerable<ProgressUpdate> TriggerRefinementAsync(int maxCandidates = 5000, string requestId = "");
+-        Task<ActionResponse> AssignFacesAsync(IEnumerable<int> faceIds, int personId = 0, int subclusterId = 0, string requestId = "");
+-        IAsyncEnumerable<ProgressUpdate> GetOperationProgressAsync(string jobId);
+-        Task<CompositeActionPreview> PreviewCompositeActionAsync(string actionType, int sourcePersonId = 0, int targetPersonId = 0);
+-        Task<ActionResponse> ApplyCompositeActionAsync(string actionType, int sourcePersonId = 0, int targetPersonId = 0, string requestId = "");
+-        Task<ScanProgressResponse> GetScanProgressAsync();
+-        Task<ActionResponse> StopScanAsync();
+-        Task<FoldersResponse> GetFoldersAsync();
+-        Task<ActionResponse> UpdateFoldersAsync(List<string> watchedFolders, List<string> excludeFolders);
+-        IAsyncEnumerable<EventLogEntry> GetAuditLogsAsync();
+-        Task<GpuBenchmarkResponse> RunGpuBenchmarkAsync();
+-        Task<ActionResponse> Launch3DSphereVisualizerAsync();
+-        Task<EerThresholdsResponse> GetEerThresholdsAsync();
+-        Task<ActionResponse> UpdatePersonThresholdAsync(int personId, float threshold);
+-    }
+-}
+diff --git a/frontend/Services/ScanPageStateMapper.cs b/frontend/Services/ScanPageStateMapper.cs
+index 8eb3e95..0d1bc02 100644
+--- a/frontend/Services/ScanPageStateMapper.cs
++++ b/frontend/Services/ScanPageStateMapper.cs
+@@ -1,4 +1,4 @@
+-using FaceVault.Proto;
++using System;
+ 
+ namespace FaceVault.Services;
+ 
+@@ -16,6 +16,9 @@ public sealed record ScanPageViewState(
+ 
+ public static class ScanPageStateMapper
+ {
++    private static readonly OperationDto s_emptyOperation = new(
++        string.Empty, "scan", false, false, false, 0, 0, 0, 0, 0, 0, string.Empty, string.Empty);
++
+     public static ScanPageViewState Map(ScanSessionSnapshot snapshot)
+     {
+         ArgumentNullException.ThrowIfNull(snapshot);
+@@ -32,7 +35,7 @@ public static class ScanPageStateMapper
+             value,
+             $"{percent}%",
+             progress is null ? string.Empty : $"Current File: {progress.CurrentFile}",
+-            progress is null ? ScanProgressPresenter.FormatSummary(new ProgressUpdate()) : ScanProgressPresenter.FormatSummary(progress),
++            progress is null ? ScanProgressPresenter.FormatSummary(s_emptyOperation) : ScanProgressPresenter.FormatSummary(progress),
+             snapshot.LogText);
+     }
+ }
+diff --git a/frontend/Services/ScanProgressPresenter.cs b/frontend/Services/ScanProgressPresenter.cs
+index 94ab0f7..b86f3e8 100644
+--- a/frontend/Services/ScanProgressPresenter.cs
++++ b/frontend/Services/ScanProgressPresenter.cs
+@@ -1,6 +1,5 @@
+ using System;
+ using System.Collections.Generic;
+-using FaceVault.Proto;
+ 
+ namespace FaceVault.Services;
+ 
+@@ -13,7 +12,7 @@ public sealed class ScanProgressPresenter
+ 
+     public string LogText => string.Join(Environment.NewLine, _logLines);
+ 
+-    public static string FormatSummary(ProgressUpdate update)
++    public static string FormatSummary(OperationDto update)
+     {
+         ArgumentNullException.ThrowIfNull(update);
+         return $"Processed: {update.Processed} | Ingested: {update.Ingested} | Moved: {update.Moved} | Skipped: {update.Skipped} | Errors: {update.Errors}";
+diff --git a/frontend/Services/ScanSessionCoordinator.cs b/frontend/Services/ScanSessionCoordinator.cs
+index 8cca8dc..eb1021a 100644
+--- a/frontend/Services/ScanSessionCoordinator.cs
++++ b/frontend/Services/ScanSessionCoordinator.cs
+@@ -1,11 +1,13 @@
+-using FaceVault.Proto;
++using System;
++using System.Threading;
++using System.Threading.Tasks;
+ 
+ namespace FaceVault.Services;
+ 
+ public sealed class ScanSessionCoordinator : IScanSessionCoordinator
+ {
+     private static readonly TimeSpan NotificationInterval = TimeSpan.FromMilliseconds(100);
+-    private readonly IGrpcService _grpc;
++    private readonly IBackendClient _backend;
+     private readonly Action _scanCompleted;
+     private readonly IScanNotificationScheduler _notificationScheduler;
+     private ScanProgressPresenter _presenter = new();
+@@ -13,6 +15,8 @@ public sealed class ScanSessionCoordinator : IScanSessionCoordinator
+     private readonly object _deliveryGate = new();
+     private Task? _activeScan;
+     private Task? _cancellationTask;
++    private string? _activeOperationId;
++    private CancellationTokenSource? _scanCts;
+     private bool _completionRaised;
+     private DateTimeOffset _lastNotificationUtc = DateTimeOffset.MinValue;
+     private CancellationTokenSource? _pendingNotification;
+@@ -23,17 +27,17 @@ public sealed class ScanSessionCoordinator : IScanSessionCoordinator
+     public ScanSessionSnapshot Current { get; private set; } = ScanSessionSnapshot.Idle;
+     public event EventHandler<ScanSessionSnapshot>? StateChanged;
+ 
+-    public ScanSessionCoordinator(IGrpcService grpc, Action scanCompleted)
+-        : this(grpc, scanCompleted, new SystemScanNotificationScheduler())
++    public ScanSessionCoordinator(IBackendClient backend, Action scanCompleted)
++        : this(backend, scanCompleted, new SystemScanNotificationScheduler())
+     {
+     }
+ 
+     public ScanSessionCoordinator(
+-        IGrpcService grpc,
++        IBackendClient backend,
+         Action scanCompleted,
+         IScanNotificationScheduler notificationScheduler)
+     {
+-        _grpc = grpc;
++        _backend = backend;
+         _scanCompleted = scanCompleted;
+         _notificationScheduler = notificationScheduler;
+     }
+@@ -47,7 +51,8 @@ public sealed class ScanSessionCoordinator : IScanSessionCoordinator
+             var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+             _activeScan = completion.Task;
+             _cancellationTask = null;
+-            _ = RunScanAsync(path, completion);
++            _scanCts = new CancellationTokenSource();
++            _ = RunScanAsync(path, completion, _scanCts);
+             return completion.Task;
+         }
+     }
+@@ -77,29 +82,23 @@ public sealed class ScanSessionCoordinator : IScanSessionCoordinator
+ 
+     public async Task RefreshProgressAsync()
+     {
+-        ScanProgressResponse progress;
+-        try { progress = await _grpc.GetScanProgressAsync().ConfigureAwait(false); }
++        string? opId;
++        lock (_gate) { opId = _activeOperationId; }
++        if (string.IsNullOrEmpty(opId)) return;
++        OperationDto progress;
++        try { progress = await _backend.GetOperationAsync(opId).ConfigureAwait(false); }
+         catch { return; }
+-        var update = new ProgressUpdate {
+-            Total = progress.Total,
+-            Processed = progress.Processed,
+-            Moved = progress.Moved,
+-            CurrentFile = progress.CurrentFile,
+-            Finished = false,
+-            StatusMessage = "Scanning..."
+-        };
++
+         NotificationPlan plan;
+         ScanSessionSnapshot snapshot;
+         lock (_gate)
+         {
+-            // Re-check and apply under the same lock: a stream terminal update
+-            // may arrive while the RPC was in flight.
+             if (!Current.IsRunning) return;
+             var latest = Current.LatestProgress;
+             if (latest is not null &&
+                 (progress.Processed < latest.Processed || progress.Total < latest.Total))
+                 return;
+-            snapshot = Current with { LatestProgress = update };
++            snapshot = Current with { LatestProgress = progress };
+             Current = snapshot;
+             plan = CreateNotificationPlanLocked(snapshot, terminal: false);
+         }
+@@ -116,9 +115,14 @@ public sealed class ScanSessionCoordinator : IScanSessionCoordinator
+     {
+         try
+         {
+-            var response = await _grpc.StopScanAsync();
+-            if (!response.Success)
+-                PublishCancellationFailureIfStillRunning();
++            string? opId;
++            lock (_gate) { opId = _activeOperationId; }
++            if (!string.IsNullOrEmpty(opId))
++            {
++                var response = await _backend.CancelOperationAsync(opId).ConfigureAwait(false);
++                if (!response.Success)
++                    PublishCancellationFailureIfStillRunning();
++            }
+         }
+         catch
+         {
+@@ -134,50 +138,92 @@ public sealed class ScanSessionCoordinator : IScanSessionCoordinator
+             terminal: true);
+     }
+ 
+-    private async Task RunScanAsync(string path, TaskCompletionSource completion)
++    private async Task RunScanAsync(string path, TaskCompletionSource completion, CancellationTokenSource pollCts)
+     {
+         _presenter = new ScanProgressPresenter();
+         _completionRaised = false;
+         _receivedProgressCount = 0;
+         _emittedNotificationCount = 0;
+         UpdateCurrent(new ScanSessionSnapshot(true, false, path, "Scanning...", null, _presenter.LogText), terminal: false);
++        string? opId = null;
+         try
+         {
+-            await foreach (var update in _grpc
+-                .IngestPhotosAsync(new List<string> { path })
+-                .ConfigureAwait(false))
++            var startResponse = await _backend.StartScanAsync(new ScanStartRequest(new[] { path }, false)).ConfigureAwait(false);
++            opId = startResponse.Id;
++            lock (_gate)
++            {
++                _activeOperationId = opId;
++            }
++
++            ProcessProgressUpdate(path, startResponse, out var isTerminal);
++            if (isTerminal) return;
++
++            while (!pollCts.Token.IsCancellationRequested)
+             {
+-                Interlocked.Increment(ref _receivedProgressCount);
+-                _presenter.AppendLog($"{update.StatusMessage} - File: {update.CurrentFile}");
+-                var cancelled = update.Finished && update.StatusMessage.StartsWith("Scan cancelled", StringComparison.OrdinalIgnoreCase);
+-                var status = !update.Finished ? (update.StatusMessage.StartsWith("Discovering", StringComparison.OrdinalIgnoreCase) ? "Discovering files..." : "Scanning...")
+-                    : cancelled ? "Cancelled" : update.Errors > 0 ? "Completed with errors" : "Completed";
+-                var cancelling = IsCurrentCancelling();
+-                var terminal = update.Finished;
+-                UpdateCurrent(new ScanSessionSnapshot(!terminal, cancelling && !terminal, path, status, update, _presenter.LogText), terminal);
+-                if (terminal && !cancelled && !_completionRaised)
++                try
++                {
++                    await _notificationScheduler.DelayAsync(TimeSpan.FromMilliseconds(750), pollCts.Token).ConfigureAwait(false);
++                }
++                catch (OperationCanceledException) when (pollCts.IsCancellationRequested)
++                {
++                    break;
++                }
++
++                OperationDto update;
++                try
++                {
++                    update = await _backend.GetOperationAsync(opId).ConfigureAwait(false);
++                }
++                catch (Exception ex)
+                 {
+-                    _completionRaised = true;
+-                    _scanCompleted();
++                    var failure = new OperationDto(
++                        opId, "scan", false, true, false, 0, 0, 0, 0, 0, 1, string.Empty, $"Scan failed: {ex.Message}");
++                    UpdateCurrent(Current with { IsRunning = false, IsCancelling = false, Path = path, Status = "Error", LatestProgress = failure }, terminal: true);
++                    return;
+                 }
++
++                ProcessProgressUpdate(path, update, out isTerminal);
++                if (isTerminal) return;
+             }
+-            if (IsCurrentRunning())
+-                UpdateCurrent(Current with { IsRunning = false, IsCancelling = false, Status = "Completed" }, terminal: true);
+         }
+         catch (Exception exception)
+         {
+-            var failure = new ProgressUpdate { Finished = true, Errors = 1,
+-                StatusMessage = $"Scan failed: {exception.Message}" };
+-            UpdateCurrent(Current with { IsRunning = false, IsCancelling = false,
+-                Path = path, Status = "Error", LatestProgress = failure }, terminal: true);
++            var failure = new OperationDto(
++                opId ?? string.Empty, "scan", false, true, false, 0, 0, 0, 0, 0, 1, string.Empty, $"Scan failed: {exception.Message}");
++            UpdateCurrent(Current with { IsRunning = false, IsCancelling = false, Path = path, Status = "Error", LatestProgress = failure }, terminal: true);
+         }
+         finally
+         {
+-            lock (_gate) { _activeScan = null; }
++            lock (_gate)
++            {
++                _activeScan = null;
++                _activeOperationId = null;
++            }
+             completion.TrySetResult();
+         }
+     }
+ 
++    private void ProcessProgressUpdate(string path, OperationDto update, out bool terminal)
++    {
++        Interlocked.Increment(ref _receivedProgressCount);
++        if (!string.IsNullOrEmpty(update.StatusMessage) || !string.IsNullOrEmpty(update.CurrentFile))
++        {
++            _presenter.AppendLog($"{update.StatusMessage} - File: {update.CurrentFile}");
++        }
++        var cancelled = update.Cancelled || (update.Finished && update.StatusMessage.StartsWith("Scan cancelled", StringComparison.OrdinalIgnoreCase));
++        var status = !update.Finished
++            ? (update.StatusMessage.StartsWith("Discovering", StringComparison.OrdinalIgnoreCase) ? "Discovering files..." : "Scanning...")
++            : cancelled ? "Cancelled" : update.Errors > 0 ? "Completed with errors" : "Completed";
++        var cancelling = IsCurrentCancelling();
++        terminal = update.Finished || update.Cancelled;
++        UpdateCurrent(new ScanSessionSnapshot(!terminal, cancelling && !terminal, path, status, update, _presenter.LogText), terminal);
++        if (terminal && !cancelled && !_completionRaised)
++        {
++            _completionRaised = true;
++            _scanCompleted();
++        }
++    }
++
+     private bool IsCurrentRunning()
+     {
+         lock (_gate) return Current.IsRunning;
+diff --git a/frontend/Services/ScanSessionRegistration.cs b/frontend/Services/ScanSessionRegistration.cs
+index 1d1cdbf..ea4affd 100644
+--- a/frontend/Services/ScanSessionRegistration.cs
++++ b/frontend/Services/ScanSessionRegistration.cs
+@@ -1,13 +1,15 @@
++using System;
++
+ namespace FaceVault.Services;
+ 
+ public static class ScanSessionRegistration
+ {
+-    public static IScanSessionCoordinator Create(IGrpcService grpc, Action completed) =>
+-        new ScanSessionCoordinator(grpc, completed);
++    public static IScanSessionCoordinator Create(IBackendClient backend, Action completed) =>
++        new ScanSessionCoordinator(backend, completed);
+ 
+     public static IScanSessionCoordinator Create(
+-        IGrpcService grpc,
++        IBackendClient backend,
+         Action completed,
+         IScanNotificationScheduler notificationScheduler) =>
+-        new ScanSessionCoordinator(grpc, completed, notificationScheduler);
++        new ScanSessionCoordinator(backend, completed, notificationScheduler);
+ }
+diff --git a/frontend/Services/ScanSessionSnapshot.cs b/frontend/Services/ScanSessionSnapshot.cs
+index 38ad510..b2cde05 100644
+--- a/frontend/Services/ScanSessionSnapshot.cs
++++ b/frontend/Services/ScanSessionSnapshot.cs
+@@ -1,5 +1,3 @@
+-using FaceVault.Proto;
+-
+ namespace FaceVault.Services;
+ 
+ public sealed record ScanSessionSnapshot(
+@@ -7,7 +5,7 @@ public sealed record ScanSessionSnapshot(
+     bool IsCancelling,
+     string Path,
+     string Status,
+-    ProgressUpdate? LatestProgress,
++    OperationDto? LatestProgress,
+     string LogText)
+ {
+     public static ScanSessionSnapshot Idle { get; } =
+diff --git a/frontend/Services/StagingPreview.cs b/frontend/Services/StagingPreview.cs
+index cca8ea7..1b3a210 100644
+--- a/frontend/Services/StagingPreview.cs
++++ b/frontend/Services/StagingPreview.cs
+@@ -5,7 +5,7 @@ namespace FaceVault.Services;
+ 
+ public static class StagingPreview
+ {
+-    public static Uri? GetFileUri(global::FaceVault.Proto.StagingItem item)
++    public static Uri? GetFileUri(StagingItemDto item)
+         => GetFileUri(item?.PreviewPath);
+ 
+     public static Uri? GetFileUri(string? path)
+diff --git a/frontend/Services/StagingResolutionPolicy.cs b/frontend/Services/StagingResolutionPolicy.cs
+index 56886f9..660a487 100644
+--- a/frontend/Services/StagingResolutionPolicy.cs
++++ b/frontend/Services/StagingResolutionPolicy.cs
+@@ -1,4 +1,4 @@
+-using FaceVault.Proto;
++using System;
+ 
+ namespace FaceVault.Services;
+ 
+@@ -7,7 +7,7 @@ public static class StagingResolutionPolicy
+     public static bool TryBuildPersonResolution(
+         bool create,
+         string? name,
+-        PersonItem? selectedPerson,
++        PersonDto? selectedPerson,
+         out string resolution,
+         out string error)
+     {
+@@ -38,17 +38,17 @@ public static class StagingResolutionPolicy
+         return true;
+     }
+ 
+-    public static bool ShouldRemoveCard(ActionResponse response) => response.Success;
++    public static bool ShouldRemoveCard(ActionResult response) => response.Success;
+ 
+-    public static bool ShouldReloadAfterReplacement(ActionResponse response) => response.Success;
++    public static bool ShouldReloadAfterReplacement(ActionResult response) => response.Success;
+ 
+-    public static string FailureMessage(ActionResponse response)
++    public static string FailureMessage(ActionResult response)
+         => string.IsNullOrWhiteSpace(response.Message)
+             ? "The backend did not resolve this staging item."
+             : response.Message;
+ 
+     public static string ReplacementFailureMessage(string sourceState)
+-        => string.Equals(sourceState, "replacement_pending", System.StringComparison.OrdinalIgnoreCase)
++        => string.Equals(sourceState, "replacement_pending", StringComparison.OrdinalIgnoreCase)
+             ? "The replacement is no longer available. Choose the source file again and check replacement before attaching."
+             : "The source file could not be attached. Choose the source file and try again.";
+ 
+diff --git a/frontend/Services/UserActionCommands.cs b/frontend/Services/UserActionCommands.cs
+index a23362b..88b3732 100644
+--- a/frontend/Services/UserActionCommands.cs
++++ b/frontend/Services/UserActionCommands.cs
+@@ -1,25 +1,23 @@
+ using System.Collections.Generic;
++using System.Threading;
+ using System.Threading.Tasks;
+-using FaceVault.Proto;
+ using MediatR;
+ using Microsoft.Extensions.DependencyInjection;
+ 
+ namespace FaceVault.Services
+ {
+-    // A small command boundary keeps UI event handlers independent from RPC
+-    // request construction and gives every mutation one execution seam.
+     public interface IUserActionCommand<TResult> : IRequest<TResult> { }
+ 
+     public sealed class UserActionCommandBus
+     {
+         private readonly IMediator _mediator;
+ 
+-        public UserActionCommandBus(IGrpcService service)
++        public UserActionCommandBus(IBackendClient service)
+             : this(CreateMediator(service)) { }
+ 
+         private UserActionCommandBus(IMediator mediator) => _mediator = mediator;
+ 
+-        public static UserActionCommandBus Create(IGrpcService service) => new(service);
++        public static UserActionCommandBus Create(IBackendClient service) => new(service);
+ 
+         public Task<TResult> SendAsync<TResult>(IRequest<TResult> command)
+             => _mediator.Send(command);
+@@ -27,10 +25,10 @@ namespace FaceVault.Services
+         public Task<TResult> ExecuteAsync<TResult>(IUserActionCommand<TResult> command)
+             => SendAsync(command);
+ 
+-        private static IMediator CreateMediator(IGrpcService service)
++        private static IMediator CreateMediator(IBackendClient service)
+         {
+             var services = new ServiceCollection();
+-            services.AddSingleton<IGrpcService>(service);
++            services.AddSingleton<IBackendClient>(service);
+             services.AddMediatR(config =>
+                 config.RegisterServicesFromAssembly(typeof(UserActionCommandBus).Assembly));
+             return services.BuildServiceProvider().GetRequiredService<IMediator>();
+@@ -38,46 +36,46 @@ namespace FaceVault.Services
+     }
+ 
+     public sealed record ResolveStagingCommand(int StagingId, string Resolution)
+-        : IUserActionCommand<ActionResponse>;
++        : IUserActionCommand<ActionResult>;
+ 
+-    public sealed class ResolveStagingCommandHandler : IRequestHandler<ResolveStagingCommand, ActionResponse>
++    public sealed class ResolveStagingCommandHandler : IRequestHandler<ResolveStagingCommand, ActionResult>
+     {
+-        private readonly IGrpcService _service;
+-        public ResolveStagingCommandHandler(IGrpcService service) => _service = service;
+-        public Task<ActionResponse> Handle(ResolveStagingCommand request, CancellationToken cancellationToken)
++        private readonly IBackendClient _service;
++        public ResolveStagingCommandHandler(IBackendClient service) => _service = service;
++        public Task<ActionResult> Handle(ResolveStagingCommand request, CancellationToken cancellationToken)
+             => _service.ResolveStagingItemAsync(request.StagingId, request.Resolution);
+     }
+ 
+     public sealed record RenamePersonCommand(int PersonId, string NewName)
+-        : IUserActionCommand<ActionResponse>;
++        : IUserActionCommand<ActionResult>;
+ 
+-    public sealed class RenamePersonCommandHandler : IRequestHandler<RenamePersonCommand, ActionResponse>
++    public sealed class RenamePersonCommandHandler : IRequestHandler<RenamePersonCommand, ActionResult>
+     {
+-        private readonly IGrpcService _service;
+-        public RenamePersonCommandHandler(IGrpcService service) => _service = service;
+-        public Task<ActionResponse> Handle(RenamePersonCommand request, CancellationToken cancellationToken)
++        private readonly IBackendClient _service;
++        public RenamePersonCommandHandler(IBackendClient service) => _service = service;
++        public Task<ActionResult> Handle(RenamePersonCommand request, CancellationToken cancellationToken)
+             => _service.RenamePersonAsync(request.PersonId, request.NewName);
+     }
+ 
+     public sealed record MergePersonsCommand(int SourceId, int TargetId, string BatchId)
+-        : IUserActionCommand<ActionResponse>;
++        : IUserActionCommand<ActionResult>;
+ 
+-    public sealed class MergePersonsCommandHandler : IRequestHandler<MergePersonsCommand, ActionResponse>
++    public sealed class MergePersonsCommandHandler : IRequestHandler<MergePersonsCommand, ActionResult>
+     {
+-        private readonly IGrpcService _service;
+-        public MergePersonsCommandHandler(IGrpcService service) => _service = service;
+-        public Task<ActionResponse> Handle(MergePersonsCommand request, CancellationToken cancellationToken)
++        private readonly IBackendClient _service;
++        public MergePersonsCommandHandler(IBackendClient service) => _service = service;
++        public Task<ActionResult> Handle(MergePersonsCommand request, CancellationToken cancellationToken)
+             => _service.MergePersonsAsync(request.SourceId, request.TargetId, request.BatchId);
+     }
+ 
+     public sealed record DeletePersonCommand(int PersonId)
+-        : IUserActionCommand<ActionResponse>;
++        : IUserActionCommand<ActionResult>;
+ 
+-    public sealed class DeletePersonCommandHandler : IRequestHandler<DeletePersonCommand, ActionResponse>
++    public sealed class DeletePersonCommandHandler : IRequestHandler<DeletePersonCommand, ActionResult>
+     {
+-        private readonly IGrpcService _service;
+-        public DeletePersonCommandHandler(IGrpcService service) => _service = service;
+-        public Task<ActionResponse> Handle(DeletePersonCommand request, CancellationToken cancellationToken)
++        private readonly IBackendClient _service;
++        public DeletePersonCommandHandler(IBackendClient service) => _service = service;
++        public Task<ActionResult> Handle(DeletePersonCommand request, CancellationToken cancellationToken)
+             => _service.DeletePersonAsync(request.PersonId);
+     }
+ 
+@@ -86,8 +84,8 @@ namespace FaceVault.Services
+ 
+     public sealed class UpdateConfigCommandHandler : IRequestHandler<UpdateConfigCommand, ConfigResponse>
+     {
+-        private readonly IGrpcService _service;
+-        public UpdateConfigCommandHandler(IGrpcService service) => _service = service;
++        private readonly IBackendClient _service;
++        public UpdateConfigCommandHandler(IBackendClient service) => _service = service;
+         public Task<ConfigResponse> Handle(UpdateConfigCommand request, CancellationToken cancellationToken)
+             => _service.UpdateConfigAsync(request.Settings);
+     }
+@@ -101,8 +99,8 @@ namespace FaceVault.Services
+     public sealed class PreviewCompositeActionCommandHandler
+         : IRequestHandler<PreviewCompositeActionCommand, CompositeActionPreview>
+     {
+-        private readonly IGrpcService _service;
+-        public PreviewCompositeActionCommandHandler(IGrpcService service) => _service = service;
++        private readonly IBackendClient _service;
++        public PreviewCompositeActionCommandHandler(IBackendClient service) => _service = service;
+         public Task<CompositeActionPreview> Handle(
+             PreviewCompositeActionCommand request,
+             CancellationToken cancellationToken)
+@@ -115,14 +113,14 @@ namespace FaceVault.Services
+         int SourcePersonId,
+         int TargetPersonId,
+         string RequestId)
+-        : IUserActionCommand<ActionResponse>;
++        : IUserActionCommand<ActionResult>;
+ 
+     public sealed class ApplyCompositeActionCommandHandler
+-        : IRequestHandler<ApplyCompositeActionCommand, ActionResponse>
++        : IRequestHandler<ApplyCompositeActionCommand, ActionResult>
+     {
+-        private readonly IGrpcService _service;
+-        public ApplyCompositeActionCommandHandler(IGrpcService service) => _service = service;
+-        public Task<ActionResponse> Handle(
++        private readonly IBackendClient _service;
++        public ApplyCompositeActionCommandHandler(IBackendClient service) => _service = service;
++        public Task<ActionResult> Handle(
+             ApplyCompositeActionCommand request,
+             CancellationToken cancellationToken)
+             => _service.ApplyCompositeActionAsync(
+diff --git a/frontend/Views/AuditLogPage.xaml b/frontend/Views/AuditLogPage.xaml
+index 9d66c7a..38e7292 100644
+--- a/frontend/Views/AuditLogPage.xaml
++++ b/frontend/Views/AuditLogPage.xaml
+@@ -5,7 +5,7 @@
+     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+-    xmlns:proto="using:FaceVault.Proto"
++    xmlns:services="using:FaceVault.Services"
+     mc:Ignorable="d">
+ 
+     <Grid Margin="24">
+@@ -50,7 +50,7 @@
+                 
+                 <ListView Grid.Row="1" x:Name="LogsListView" SelectionMode="Single" Background="Transparent">
+                     <ListView.ItemTemplate>
+-                        <DataTemplate x:DataType="proto:EventLogEntry">
++                        <DataTemplate x:DataType="services:EventLogEntryDto">
+                             <Grid Padding="4,8">
+                                 <Grid.ColumnDefinitions>
+                                     <ColumnDefinition Width="60"/>
+diff --git a/frontend/Views/AuditLogPage.xaml.cs b/frontend/Views/AuditLogPage.xaml.cs
+index 6adb2d2..48be546 100644
+--- a/frontend/Views/AuditLogPage.xaml.cs
++++ b/frontend/Views/AuditLogPage.xaml.cs
+@@ -1,24 +1,22 @@
+ // FaceVault/Views/AuditLogPage.xaml.cs
+ using System;
+-using System.Collections.Generic;
+ using System.Collections.ObjectModel;
+ using System.Threading.Tasks;
+ using Microsoft.UI.Xaml;
+ using Microsoft.UI.Xaml.Controls;
+-using FaceVault.Proto;
+ using FaceVault.Services;
+ 
+ namespace FaceVault.Views
+ {
+     public partial class AuditLogPage : Page
+     {
+-        private readonly IGrpcService _grpcService;
+-        private readonly ObservableCollection<EventLogEntry> _logs = new();
++        private readonly IBackendClient _backendClient;
++        private readonly ObservableCollection<EventLogEntryDto> _logs = new();
+ 
+         public AuditLogPage()
+         {
+             this.InitializeComponent();
+-            _grpcService = new GrpcService();
++            _backendClient = new HttpBackendClient();
+             LogsListView.ItemsSource = _logs;
+ 
+             this.Loaded += AuditLogPage_Loaded;
+@@ -41,15 +39,13 @@ namespace FaceVault.Views
+                 StatusText.Text = "Loading audit logs...";
+                 _logs.Clear();
+ 
+-                var logStream = _grpcService.GetAuditLogsAsync();
+-                int count = 0;
+-                await foreach (var log in logStream)
++                var response = await _backendClient.GetAuditLogsAsync();
++                foreach (var log in response.Items)
+                 {
+                     _logs.Add(log);
+-                    count++;
+                 }
+ 
+-                LogCountText.Text = $"Showing {count} recent entries";
++                LogCountText.Text = $"Showing {response.Items.Count} recent entries";
+                 StatusText.Text = "Audit logs loaded successfully.";
+             }
+             catch (Exception ex)
+diff --git a/frontend/Views/DashboardPage.xaml.cs b/frontend/Views/DashboardPage.xaml.cs
+index 1c14fdc..0803af8 100644
+--- a/frontend/Views/DashboardPage.xaml.cs
++++ b/frontend/Views/DashboardPage.xaml.cs
+@@ -9,13 +9,13 @@ namespace FaceVault.Views
+ {
+     public sealed partial class DashboardPage : Page
+     {
+-        private readonly IGrpcService _grpcService;
++        private readonly IBackendClient _backendClient;
+         private readonly ObservableCollection<string> _recentLogs = new();
+ 
+         public DashboardPage()
+         {
+             InitializeComponent();
+-            _grpcService = new GrpcService();
++            _backendClient = new HttpBackendClient();
+             ActivityLogList.ItemsSource = _recentLogs;
+             Loaded += DashboardPage_Loaded;
+             Unloaded += DashboardPage_Unloaded;
+@@ -41,7 +41,7 @@ namespace FaceVault.Views
+             try
+             {
+                 StatusText.Text = "Loading dashboard data...";
+-                var data = await _grpcService.GetDashboardAsync();
++                var data = await _backendClient.GetDashboardAsync();
+                 TotalPhotosText.Text = data.TotalPhotos.ToString("N0");
+                 ActivePersonsText.Text = data.ActivePersons.ToString("N0");
+                 NewFacesText.Text = data.StagingItemsCount.ToString("N0");
+diff --git a/frontend/Views/DataPage.xaml b/frontend/Views/DataPage.xaml
+index 1661df4..20022ae 100644
+--- a/frontend/Views/DataPage.xaml
++++ b/frontend/Views/DataPage.xaml
+@@ -18,7 +18,7 @@
+         <!-- Header -->
+         <TextBlock Grid.Row="0" Text="Data Analytics &amp; Thresholds" Style="{ThemeResource TitleTextBlockStyle}" Foreground="{ThemeResource AccentLightPurpleBrush}" Margin="0,0,0,24"/>
+ 
+-        <!-- Analytics and 3D Visualizer Trigger -->
++        <!-- Analytics and Scripts Trigger -->
+         <Grid Grid.Row="1" ColumnSpacing="16" Margin="0,0,0,20">
+             <Grid.ColumnDefinitions>
+                 <ColumnDefinition Width="*"/>
+@@ -35,15 +35,15 @@
+                     </Grid.ColumnDefinitions>
+                     <StackPanel Grid.Column="0" Spacing="4">
+                         <TextBlock Text="Optimal EER Threshold" Foreground="{ThemeResource TextSecondaryBrush}" Style="{ThemeResource CaptionTextBlockStyle}"/>
+-                        <TextBlock x:Name="EerValueText" Text="0.035" Style="{ThemeResource SubtitleTextBlockStyle}" Foreground="{ThemeResource AccentLightPurpleBrush}" FontWeight="Bold"/>
++                        <TextBlock x:Name="EerValueText" Text="Not measured" Style="{ThemeResource SubtitleTextBlockStyle}" Foreground="{ThemeResource AccentLightPurpleBrush}" FontWeight="Bold"/>
+                     </StackPanel>
+                     <StackPanel Grid.Column="1" Spacing="4">
+                         <TextBlock Text="Target FAR" Foreground="{ThemeResource TextSecondaryBrush}" Style="{ThemeResource CaptionTextBlockStyle}"/>
+-                        <TextBlock x:Name="FarValueText" Text="0.012" Style="{ThemeResource SubtitleTextBlockStyle}" Foreground="#10B981" FontWeight="Bold"/>
++                        <TextBlock x:Name="FarValueText" Text="Not measured" Style="{ThemeResource SubtitleTextBlockStyle}" Foreground="#10B981" FontWeight="Bold"/>
+                     </StackPanel>
+                     <StackPanel Grid.Column="2" Spacing="4">
+                         <TextBlock Text="Target FRR" Foreground="{ThemeResource TextSecondaryBrush}" Style="{ThemeResource CaptionTextBlockStyle}"/>
+-                        <TextBlock x:Name="FrrValueText" Text="0.058" Style="{ThemeResource SubtitleTextBlockStyle}" Foreground="#EF4444" FontWeight="Bold"/>
++                        <TextBlock x:Name="FrrValueText" Text="Not measured" Style="{ThemeResource SubtitleTextBlockStyle}" Foreground="#EF4444" FontWeight="Bold"/>
+                     </StackPanel>
+                 </Grid>
+             </Border>
+diff --git a/frontend/Views/DataPage.xaml.cs b/frontend/Views/DataPage.xaml.cs
+index da4ee9e..4dbbadf 100644
+--- a/frontend/Views/DataPage.xaml.cs
++++ b/frontend/Views/DataPage.xaml.cs
+@@ -5,7 +5,6 @@ using System.Collections.ObjectModel;
+ using System.Threading.Tasks;
+ using Microsoft.UI.Xaml;
+ using Microsoft.UI.Xaml.Controls;
+-using FaceVault.Proto;
+ using FaceVault.Services;
+ 
+ namespace FaceVault.Views
+@@ -24,13 +23,13 @@ namespace FaceVault.Views
+ 
+     public partial class DataPage : Page
+     {
+-        private readonly IGrpcService _grpcService;
++        private readonly IBackendClient _backendClient;
+         private readonly ObservableCollection<PersonThresholdItem> _persons = new();
+ 
+         public DataPage()
+         {
+             this.InitializeComponent();
+-            _grpcService = new GrpcService();
++            _backendClient = new HttpBackendClient();
+             PersonsThresholdListView.ItemsSource = _persons;
+ 
+             this.Loaded += DataPage_Loaded;
+@@ -88,19 +87,12 @@ namespace FaceVault.Views
+             }
+         }
+ 
+-        private async Task LoadAnalyticsAsync()
++        private Task LoadAnalyticsAsync()
+         {
+-            try
+-            {
+-                var eer = await _grpcService.GetEerThresholdsAsync();
+-                EerValueText.Text = eer.EerValue.ToString("F4");
+-                FarValueText.Text = eer.FarValue.ToString("F4");
+-                FrrValueText.Text = eer.FrrValue.ToString("F4");
+-            }
+-            catch (Exception ex)
+-            {
+-                StatusText.Text = $"Error loading EER: {ex.Message}";
+-            }
++            EerValueText.Text = "Not measured";
++            FarValueText.Text = "Not measured";
++            FrrValueText.Text = "Not measured";
++            return Task.CompletedTask;
+         }
+ 
+         private async Task LoadPersonsAsync()
+@@ -108,7 +100,7 @@ namespace FaceVault.Views
+             try
+             {
+                 _persons.Clear();
+-                var pList = await _grpcService.GetPersonsAsync();
++                var pList = await _backendClient.GetPersonsAsync();
+                 foreach (var p in pList.Items)
+                 {
+                     _persons.Add(new PersonThresholdItem
+@@ -116,8 +108,8 @@ namespace FaceVault.Views
+                         Id = p.Id,
+                         Name = p.Name,
+                         AverageSimilarity = p.AverageSimilarity,
+-                        DynamicThreshold = p.DynamicThreshold,
+-                        CustomThresholdText = p.CustomThreshold < 0 ? "" : p.CustomThreshold.ToString("F4")
++                        DynamicThreshold = p.DynamicThreshold ?? 0,
++                        CustomThresholdText = p.CustomThreshold is null or < 0 ? "" : p.CustomThreshold.Value.ToString("F4")
+                     });
+                 }
+             }
+@@ -176,7 +168,7 @@ namespace FaceVault.Views
+                     thresh = parsed;
+                 }
+ 
+-                var response = await _grpcService.UpdatePersonThresholdAsync(item.Id, thresh);
++                var response = await _backendClient.UpdatePersonThresholdAsync(item.Id, thresh);
+                 if (response.Success)
+                 {
+                     StatusText.Text = $"Successfully set threshold for {item.Name} to {(thresh < 0 ? "Auto" : thresh.ToString("F4"))}.";
+diff --git a/frontend/Views/FoldersPage.xaml.cs b/frontend/Views/FoldersPage.xaml.cs
+index ef27bd4..63d3300 100644
+--- a/frontend/Views/FoldersPage.xaml.cs
++++ b/frontend/Views/FoldersPage.xaml.cs
+@@ -12,14 +12,14 @@ namespace FaceVault.Views
+ {
+     public partial class FoldersPage : Page
+     {
+-        private readonly IGrpcService _grpcService;
++        private readonly IBackendClient _backendClient;
+         private readonly ObservableCollection<string> _watchedFolders = new();
+         private readonly ObservableCollection<string> _excludedFolders = new();
+ 
+         public FoldersPage()
+         {
+             this.InitializeComponent();
+-            _grpcService = new GrpcService();
++            _backendClient = new HttpBackendClient();
+             
+             WatchedListView.ItemsSource = _watchedFolders;
+             ExcludedListView.ItemsSource = _excludedFolders;
+@@ -37,7 +37,7 @@ namespace FaceVault.Views
+             try
+             {
+                 StatusText.Text = "Loading folders configuration...";
+-                var response = await _grpcService.GetFoldersAsync();
++                var response = await _backendClient.GetFoldersAsync();
+                 
+                 _watchedFolders.Clear();
+                 foreach (var folder in response.WatchedFolders)
+@@ -124,7 +124,7 @@ namespace FaceVault.Views
+             try
+             {
+                 StatusText.Text = "Saving folders configuration...";
+-                var response = await _grpcService.UpdateFoldersAsync(
++                var response = await _backendClient.UpdateFoldersAsync(
+                     _watchedFolders.ToList(),
+                     _excludedFolders.ToList()
+                 );
+diff --git a/frontend/Views/GpuTestPage.xaml.cs b/frontend/Views/GpuTestPage.xaml.cs
+index 8a695a6..57127c6 100644
+--- a/frontend/Views/GpuTestPage.xaml.cs
++++ b/frontend/Views/GpuTestPage.xaml.cs
+@@ -9,12 +9,12 @@ namespace FaceVault.Views
+ {
+     public partial class GpuTestPage : Page
+     {
+-        private readonly IGrpcService _grpcService;
++        private readonly IBackendClient _backendClient;
+ 
+         public GpuTestPage()
+         {
+             this.InitializeComponent();
+-            _grpcService = new GrpcService();
++            _backendClient = new HttpBackendClient();
+             this.Loaded += GpuTestPage_Loaded;
+         }
+ 
+@@ -22,8 +22,8 @@ namespace FaceVault.Views
+         {
+             try
+             {
+-                var config = await _grpcService.GetConfigAsync();
+-                if (config.Settings.TryGetValue("gpu_backend", out string backend))
++                var config = await _backendClient.GetConfigAsync();
++                if (config.Settings.TryGetValue("gpu_backend", out string? backend) && backend != null)
+                 {
+                     BackendText.Text = backend.ToUpper();
+                 }
+@@ -42,7 +42,7 @@ namespace FaceVault.Views
+             try
+             {
+                 await Task.Delay(1000); // UI breathing room
+-                var benchmark = await _grpcService.RunGpuBenchmarkAsync();
++                var benchmark = await _backendClient.RunGpuBenchmarkAsync();
+ 
+                 GpuNameText.Text = benchmark.DeviceName;
+                 BackendText.Text = benchmark.BackendUsed.ToUpper();
+diff --git a/frontend/Views/HistoryPage.xaml b/frontend/Views/HistoryPage.xaml
+index 25ac314..d6dbca0 100644
+--- a/frontend/Views/HistoryPage.xaml
++++ b/frontend/Views/HistoryPage.xaml
+@@ -5,7 +5,7 @@
+     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+-    xmlns:proto="using:FaceVault.Proto"
++    xmlns:services="using:FaceVault.Services"
+     mc:Ignorable="d">
+ 
+     <Grid Margin="24">
+@@ -71,7 +71,7 @@
+                 </Style>
+             </ListView.ItemContainerStyle>
+             <ListView.ItemTemplate>
+-                <DataTemplate x:DataType="proto:EventLogEntry">
++                <DataTemplate x:DataType="services:EventLogEntryDto">
+                     <Border Background="{ThemeResource PanelBackgroundBrush}" BorderBrush="{ThemeResource BorderBrush}" BorderThickness="1" CornerRadius="4" Padding="16,10">
+                         <StackPanel>
+                         <Grid>
+diff --git a/frontend/Views/HistoryPage.xaml.cs b/frontend/Views/HistoryPage.xaml.cs
+index 2133018..f65a8e7 100644
+--- a/frontend/Views/HistoryPage.xaml.cs
++++ b/frontend/Views/HistoryPage.xaml.cs
+@@ -6,21 +6,20 @@ using System.Linq;
+ using System.Threading.Tasks;
+ using Microsoft.UI.Xaml;
+ using Microsoft.UI.Xaml.Controls;
+-using FaceVault.Proto;
+ using FaceVault.Services;
+ 
+ namespace FaceVault.Views
+ {
+     public partial class HistoryPage : Page
+     {
+-        private readonly IGrpcService _grpcService;
+-        private List<EventLogEntry> _allEvents = new List<EventLogEntry>();
+-        private ObservableCollection<EventLogEntry> _filteredEvents = new ObservableCollection<EventLogEntry>();
++        private readonly IBackendClient _backendClient;
++        private List<EventLogEntryDto> _allEvents = new();
++        private ObservableCollection<EventLogEntryDto> _filteredEvents = new();
+ 
+         public HistoryPage()
+         {
+             this.InitializeComponent();
+-            _grpcService = new GrpcService();
++            _backendClient = new HttpBackendClient();
+             HistoryListView.ItemsSource = _filteredEvents;
+             this.Loaded += HistoryPage_Loaded;
+             this.Unloaded += HistoryPage_Unloaded;
+@@ -52,8 +51,8 @@ namespace FaceVault.Views
+                 var selectedItem = ActorFilterComboBox.SelectedItem as ComboBoxItem;
+                 string filterActor = selectedItem?.Tag?.ToString() ?? "all";
+ 
+-                var eventsStream = _grpcService.GetEventLogAsync(filterActor);
+-                await foreach (var ev in eventsStream)
++                var response = await _backendClient.GetEventLogAsync(filterActor);
++                foreach (var ev in response.Items)
+                 {
+                     _allEvents.Add(ev);
+                 }
+@@ -84,7 +83,7 @@ namespace FaceVault.Views
+ 
+         private async void ActorFilterComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+         {
+-            if (_grpcService != null)
++            if (_backendClient != null)
+             {
+                 await LoadHistoryAsync();
+             }
+@@ -102,7 +101,7 @@ namespace FaceVault.Views
+ 
+         private async void UndoButton_Click(object sender, RoutedEventArgs e)
+         {
+-            var selected = HistoryListView.SelectedItem as EventLogEntry;
++            var selected = HistoryListView.SelectedItem as EventLogEntryDto;
+             if (selected == null)
+             {
+                 StatusText.Text = "Please select an event to undo.";
+@@ -112,7 +111,7 @@ namespace FaceVault.Views
+             try
+             {
+                 StatusText.Text = $"Undoing event ID {selected.EventId}...";
+-                var response = await _grpcService.UndoAsync(selected.EventId);
++                var response = await _backendClient.UndoAsync(selected.EventId);
+                 if (response.Success)
+                 {
+                     StatusText.Text = $"Successfully undid event ID {selected.EventId}.";
+diff --git a/frontend/Views/PersonsPage.xaml.cs b/frontend/Views/PersonsPage.xaml.cs
+index 74e32bd..50bb02d 100644
+--- a/frontend/Views/PersonsPage.xaml.cs
++++ b/frontend/Views/PersonsPage.xaml.cs
+@@ -9,7 +9,6 @@ using System.Threading.Tasks;
+ using Microsoft.UI.Xaml;
+ using Microsoft.UI.Xaml.Controls;
+ using Microsoft.UI.Xaml.Input;
+-using FaceVault.Proto;
+ using FaceVault.Services;
+ 
+ namespace FaceVault.Views
+@@ -19,13 +18,13 @@ namespace FaceVault.Views
+         private string _name;
+         private bool _isSelected;
+ 
+-        public PersonViewModel(PersonItem item)
++        public PersonViewModel(PersonDto item)
+         {
+             Item = item;
+             _name = item.Name;
+         }
+ 
+-        public PersonItem Item { get; }
++        public PersonDto Item { get; }
+         public int Id => Item.Id;
+ 
+         public string Name
+@@ -35,7 +34,7 @@ namespace FaceVault.Views
+         }
+ 
+         public int SampleCount => Item.SampleCount;
+-        public double DynamicThreshold => Item.DynamicThreshold;
++        public double DynamicThreshold => Item.DynamicThreshold ?? 0.0;
+ 
+         public bool IsSelected
+         {
+@@ -53,7 +52,7 @@ namespace FaceVault.Views
+ 
+     public partial class PersonsPage : Page
+     {
+-        private readonly IGrpcService _grpcService;
++        private readonly IBackendClient _backendClient;
+         private readonly UserActionCommandBus _commandBus;
+         private List<PersonViewModel> _allPersons = new List<PersonViewModel>();
+         private ObservableCollection<PersonViewModel> _filteredPersons = new ObservableCollection<PersonViewModel>();
+@@ -63,8 +62,8 @@ namespace FaceVault.Views
+         public PersonsPage()
+         {
+             this.InitializeComponent();
+-            _grpcService = new GrpcService();
+-            _commandBus = new UserActionCommandBus(_grpcService);
++            _backendClient = new HttpBackendClient();
++            _commandBus = new UserActionCommandBus(_backendClient);
+             PersonsListView.ItemsSource = _filteredPersons;
+             PersonPhotosGridView.ItemsSource = _selectedPhotos;
+             ScanActivityList.ItemsSource = _scanActivity;
+@@ -94,7 +93,8 @@ namespace FaceVault.Views
+         private async Task LoadScanActivityAsync()
+         {
+             _scanActivity.Clear();
+-            await foreach (var entry in _grpcService.GetEventLogAsync("all"))
++            var events = await _backendClient.GetEventLogAsync("all", limit: 200);
++            foreach (var entry in events.Items)
+             {
+                 if (entry.EventType != "photo_organized") continue;
+                 try
+@@ -229,7 +229,7 @@ namespace FaceVault.Views
+                     try
+                     {
+                         LogToConsole($"Creating person '{name}'...");
+-                        var response = await _grpcService.CreatePersonAsync(name, samplePath);
++                        var response = await _backendClient.CreatePersonAsync(name, samplePath);
+                         if (response.Success)
+                         {
+                             LogToConsole($"Successfully created person: {name}");
+@@ -342,7 +342,7 @@ namespace FaceVault.Views
+                     try
+                     {
+                         LogToConsole($"Adding sample to person ID {selected.Id}...");
+-                        var response = await _grpcService.AddSampleAsync(selected.Id, samplePath);
++                        var response = await _backendClient.AddSampleAsync(selected.Id, samplePath);
+                         if (response.Success)
+                         {
+                             LogToConsole($"Successfully added sample photo to person ID {selected.Id}");
+@@ -376,10 +376,14 @@ namespace FaceVault.Views
+                 if (folder != null)
+                 {
+                     LogToConsole($"Starting sync for folder: {folder.Path}...");
+-                    var stream = _grpcService.IngestPhotosAsync(new List<string> { folder.Path });
+-                    await foreach (var progress in stream)
++                    var op = await _backendClient.StartScanAsync(new ScanStartRequest(new[] { folder.Path }));
++                    while (true)
+                     {
++                        var progress = await _backendClient.GetOperationAsync(op.Id);
+                         LogToConsole($"Sync progress: {progress.Processed}/{progress.Total} processed. Current file: {progress.CurrentFile}. {progress.StatusMessage}");
++                        if (progress.Finished || progress.Cancelled)
++                            break;
++                        await Task.Delay(750);
+                     }
+                     LogToConsole("Sync folders completed successfully!");
+                     await LoadPersonsAsync();
+@@ -396,7 +400,7 @@ namespace FaceVault.Views
+         {
+             try
+             {
+-                var list = await _grpcService.GetPersonsAsync();
++                var list = await _backendClient.GetPersonsAsync();
+                 _allPersons = list.Items.Select(x => new PersonViewModel(x)).ToList();
+                 ApplyFilter();
+                 UpdateMergeButtonState();
+@@ -448,7 +452,7 @@ namespace FaceVault.Views
+                 var folder = await picker.PickSingleFolderAsync();
+                 if (folder == null) return;
+ 
+-                var config = await _grpcService.GetConfigAsync();
++                var config = await _backendClient.GetConfigAsync();
+                 var outputDir = config.Settings.TryGetValue("output_dir", out var configuredOutput)
+                     ? configuredOutput : string.Empty;
+                 if (!string.IsNullOrWhiteSpace(outputDir) && PathsOverlap(folder.Path, outputDir))
+@@ -469,9 +473,14 @@ namespace FaceVault.Views
+                 if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+ 
+                 LogToConsole($"Starting force rescan for folder: {folder.Path}...");
+-                await foreach (var progress in _grpcService.IngestPhotosAsync(new List<string> { folder.Path }, forceReprocess: true))
++                var op = await _backendClient.StartScanAsync(new ScanStartRequest(new[] { folder.Path }, forceReprocess: true));
++                while (true)
+                 {
++                    var progress = await _backendClient.GetOperationAsync(op.Id);
+                     LogToConsole($"Force rescan progress: {progress.Processed}/{progress.Total} processed. Current file: {progress.CurrentFile}. {progress.StatusMessage}");
++                    if (progress.Finished || progress.Cancelled)
++                        break;
++                    await Task.Delay(750);
+                 }
+                 LogToConsole("Force rescan completed successfully!");
+                 await LoadPersonsAsync();
+diff --git a/frontend/Views/SettingsPage.xaml.cs b/frontend/Views/SettingsPage.xaml.cs
+index 0f7c707..8a9781b 100644
+--- a/frontend/Views/SettingsPage.xaml.cs
++++ b/frontend/Views/SettingsPage.xaml.cs
+@@ -11,15 +11,15 @@ namespace FaceVault.Views
+ {
+     public partial class SettingsPage : Page
+     {
+-        private readonly IGrpcService _grpcService;
++        private readonly IBackendClient _backendClient;
+         private readonly UserActionCommandBus _commandBus;
+         private bool _isInitialized = false;
+ 
+         public SettingsPage()
+         {
+             this.InitializeComponent();
+-            _grpcService = new GrpcService();
+-            _commandBus = new UserActionCommandBus(_grpcService);
++            _backendClient = new HttpBackendClient();
++            _commandBus = new UserActionCommandBus(_backendClient);
+             this.Loaded += SettingsPage_Loaded;
+         }
+ 
+@@ -37,26 +37,26 @@ namespace FaceVault.Views
+                 StatusText.Text = "Loading settings...";
+                 StatusText.Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(255, 245, 158, 11));
+ 
+-                var config = await _grpcService.GetConfigAsync();
++                var config = await _backendClient.GetConfigAsync();
+                 var settings = config.Settings;
+ 
+-                if (settings.TryGetValue("output_dir", out string outputDir))
++                if (settings.TryGetValue("output_dir", out string? outputDir) && outputDir != null)
+                 {
+                     OutputDirTextBox.Text = outputDir;
+                 }
+ 
+-                if (settings.TryGetValue("max_history", out string maxHistory))
++                if (settings.TryGetValue("max_history", out string? maxHistory) && maxHistory != null)
+                 {
+                     MaxHistoryTextBox.Text = maxHistory;
+                 }
+ 
+                 ScanDepthComboBox.Text = ScanDepthPolicy.ToDisplayValue(
+-                    settings.TryGetValue("scan_depth", out string scanDepth) ? scanDepth : "all");
++                    settings.TryGetValue("scan_depth", out string? scanDepth) && scanDepth != null ? scanDepth : "all");
+ 
+-                RefineTriggerCountTextBox.Text = settings.TryGetValue("refine_trigger_count", out string refineCount) ? refineCount : "200";
+-                PersonMergeThresholdTextBox.Text = settings.TryGetValue("person_merge_threshold", out string mergeThreshold) ? mergeThreshold : "0.32";
++                RefineTriggerCountTextBox.Text = settings.TryGetValue("refine_trigger_count", out string? refineCount) && refineCount != null ? refineCount : "200";
++                PersonMergeThresholdTextBox.Text = settings.TryGetValue("person_merge_threshold", out string? mergeThreshold) && mergeThreshold != null ? mergeThreshold : "0.32";
+ 
+-                if (settings.TryGetValue("k_factor", out string kFactorStr) && double.TryParse(kFactorStr, NumberStyles.Any, CultureInfo.InvariantCulture, out double kFactor))
++                if (settings.TryGetValue("k_factor", out string? kFactorStr) && kFactorStr != null && double.TryParse(kFactorStr, NumberStyles.Any, CultureInfo.InvariantCulture, out double kFactor))
+                 {
+                     KFactorSlider.Value = kFactor;
+                 }
+@@ -65,7 +65,7 @@ namespace FaceVault.Views
+                     KFactorSlider.Value = 1.5;
+                 }
+ 
+-                if (settings.TryGetValue("review_margin", out string marginStr) && double.TryParse(marginStr, NumberStyles.Any, CultureInfo.InvariantCulture, out double margin))
++                if (settings.TryGetValue("review_margin", out string? marginStr) && marginStr != null && double.TryParse(marginStr, NumberStyles.Any, CultureInfo.InvariantCulture, out double margin))
+                 {
+                     ReviewMarginSlider.Value = margin;
+                 }
+@@ -74,11 +74,11 @@ namespace FaceVault.Views
+                     ReviewMarginSlider.Value = 0.08;
+                 }
+ 
+-                if (settings.TryGetValue("gpu_execution", out string gpuExecutionStr))
++                if (settings.TryGetValue("gpu_execution", out string? gpuExecutionStr) && gpuExecutionStr != null)
+                 {
+                     GpuExecutionToggle.IsOn = (gpuExecutionStr == "true");
+                 }
+-                else if (settings.TryGetValue("gpu_backend", out string gpuBackend))
++                else if (settings.TryGetValue("gpu_backend", out string? gpuBackend) && gpuBackend != null)
+                 {
+                     GpuExecutionToggle.IsOn = (gpuBackend != "cpu");
+                 }
+@@ -126,18 +126,18 @@ namespace FaceVault.Views
+ 
+                 var settings = new Dictionary<string, string>
+                 {
+-                    { "output_dir", OutputDirTextBox.Text ?? "" },
+-                    { "max_history", MaxHistoryTextBox.Text ?? "50" },
++                    { "output_dir", OutputDirTextBox.Text?.Trim() ?? "" },
++                    { "max_history", MaxHistoryTextBox.Text?.Trim() ?? "5000" },
++                    { "scan_depth", ScanDepthPolicy.ToStoredValue(ScanDepthComboBox.Text) },
++                    { "refine_trigger_count", RefineTriggerCountTextBox.Text?.Trim() ?? "200" },
++                    { "person_merge_threshold", PersonMergeThresholdTextBox.Text?.Trim() ?? "0.32" },
+                     { "k_factor", KFactorSlider.Value.ToString("F2", CultureInfo.InvariantCulture) },
+                     { "review_margin", ReviewMarginSlider.Value.ToString("F2", CultureInfo.InvariantCulture) },
+-                    { "gpu_execution", GpuExecutionToggle.IsOn ? "true" : "false" },
+-                    { "gpu_backend", GpuExecutionToggle.IsOn ? "directml" : "cpu" }
+-                    ,{ "scan_depth", ScanDepthPolicy.ToStoredValue(ScanDepthComboBox.Text) }
+-                    ,{ "refine_trigger_count", RefineTriggerCountTextBox.Text ?? "200" }
+-                    ,{ "person_merge_threshold", PersonMergeThresholdTextBox.Text ?? "0.32" }
++                    { "gpu_execution", GpuExecutionToggle.IsOn ? "true" : "false" }
+                 };
+ 
+                 var response = await _commandBus.ExecuteAsync(new UpdateConfigCommand(settings));
++
+                 StatusText.Text = "Settings saved successfully.";
+                 StatusText.Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(255, 16, 185, 129));
+             }
+diff --git a/frontend/Views/StagingPage.xaml.cs b/frontend/Views/StagingPage.xaml.cs
+index 845cc93..59f5384 100644
+--- a/frontend/Views/StagingPage.xaml.cs
++++ b/frontend/Views/StagingPage.xaml.cs
+@@ -10,14 +10,13 @@ using System.IO;
+ using System.Linq;
+ using System.Text.Json;
+ using System.Threading.Tasks;
+-using FaceVault.Proto;
+ using FaceVault.Services;
+ 
+ namespace FaceVault.Views
+ {
+     public sealed class StagingCard
+     {
+-        public StagingCard(StagingItem item)
++        public StagingCard(StagingItemDto item)
+         {
+             Item = item;
+             try { Payload = JsonDocument.Parse(item.PayloadJson).RootElement.Clone(); } catch { Payload = JsonDocument.Parse("{}").RootElement; }
+@@ -47,7 +46,7 @@ namespace FaceVault.Views
+             var previewUri = StagingPreview.GetFileUri(item);
+             if (previewUri is not null) Preview = new BitmapImage(previewUri);
+         }
+-        public StagingItem Item { get; }
++        public StagingItemDto Item { get; }
+         public JsonElement Payload { get; }
+         public string Title { get; }
+         public string Description { get; }
+@@ -72,10 +71,10 @@ namespace FaceVault.Views
+ 
+     public partial class StagingPage : Page
+     {
+-        private readonly IGrpcService _grpcService;
++        private readonly IBackendClient _backendClient;
+         private readonly UserActionCommandBus _commandBus;
+         private readonly ObservableCollection<StagingCard> _items = new();
+-        private List<PersonItem> _persons = new();
++        private List<PersonDto> _persons = new();
+         private int _page;
+ 
+         public StagingPage()
+@@ -83,8 +82,8 @@ namespace FaceVault.Views
+             InitializeComponent();
+             SourceStateFilter.ItemsSource = new[] { "", "missing", "replacement_pending", "data_error", "scan_result_changed" };
+             SystemTagFilter.ItemsSource = new[] { "unidentified", "low_quality", "ambiguous_match", "missing_source", "replacement_pending", "preview_unavailable", "video", "data_error", "scan_result_changed" };
+-            _grpcService = new GrpcService();
+-            _commandBus = new UserActionCommandBus(_grpcService);
++            _backendClient = new HttpBackendClient();
++            _commandBus = new UserActionCommandBus(_backendClient);
+             StagingListView.ItemsSource = _items;
+             Unloaded += StagingPage_Unloaded;
+         }
+@@ -106,8 +105,8 @@ namespace FaceVault.Views
+             RepairRescanButton.IsEnabled = false;
+             try
+             {
+-                var folders = await _grpcService.GetFoldersAsync();
+-                var config = await _grpcService.GetConfigAsync();
++                var folders = await _backendClient.GetFoldersAsync();
++                var config = await _backendClient.GetConfigAsync();
+                 config.Settings.TryGetValue("output_dir", out var outputDirectory);
+                 var outputPath = string.IsNullOrWhiteSpace(outputDirectory) ? "" : Path.GetFullPath(outputDirectory);
+                 var sources = folders.WatchedFolders
+@@ -127,11 +126,16 @@ namespace FaceVault.Views
+                     return;
+                 }
+ 
+-                ProgressUpdate? finalProgress = null;
+-                await foreach (var progress in _grpcService.IngestPhotosAsync(sources))
++                var op = await _backendClient.StartScanAsync(new ScanStartRequest(sources));
++                OperationDto? finalProgress = null;
++                while (true)
+                 {
++                    var progress = await _backendClient.GetOperationAsync(op.Id);
+                     finalProgress = progress;
+                     RepairRescanButton.Content = $"Repairing: {progress.Processed}/{progress.Total}";
++                    if (progress.Finished || progress.Cancelled)
++                        break;
++                    await Task.Delay(750);
+                 }
+                 await LoadItemsAsync();
+                 var errors = finalProgress?.Errors ?? 0;
+@@ -178,15 +182,29 @@ namespace FaceVault.Views
+         {
+             _items.Clear();
+             _page = 0;
+-            _persons = (await _grpcService.GetPersonsAsync()).Items.ToList();
++            _persons = (await _backendClient.GetPersonsAsync()).Items.ToList();
+             var tags = SystemTagFilter.SelectedItems.Cast<object>().Select(item => item.ToString() ?? "").Where(tag => tag.Length > 0).ToArray();
+-            await foreach (var item in _grpcService.GetStagingItemsAsync("all", tags, TagModeToggle.IsOn ? "any" : "all", SourceStateFilter.SelectedItem?.ToString() ?? "", _page * 50)) _items.Add(new StagingCard(item));
++            var response = await _backendClient.GetStagingItemsAsync(
++                "all",
++                tags,
++                TagModeToggle.IsOn ? "any" : "all",
++                SourceStateFilter.SelectedItem?.ToString() ?? "",
++                50,
++                _page * 50);
++            foreach (var item in response.Items) _items.Add(new StagingCard(item));
+         }
+         private async void LoadMoreButton_Click(object sender, RoutedEventArgs e)
+         {
+             _page++;
+             var tags = SystemTagFilter.SelectedItems.Cast<object>().Select(item => item.ToString() ?? "").Where(tag => tag.Length > 0).ToArray();
+-            await foreach (var item in _grpcService.GetStagingItemsAsync("all", tags, TagModeToggle.IsOn ? "any" : "all", SourceStateFilter.SelectedItem?.ToString() ?? "", _page * 50)) _items.Add(new StagingCard(item));
++            var response = await _backendClient.GetStagingItemsAsync(
++                "all",
++                tags,
++                TagModeToggle.IsOn ? "any" : "all",
++                SourceStateFilter.SelectedItem?.ToString() ?? "",
++                50,
++                _page * 50);
++            foreach (var item in response.Items) _items.Add(new StagingCard(item));
+         }
+         private async void TagFilterChanged(object sender, Microsoft.UI.Xaml.Controls.SelectionChangedEventArgs args)
+         {
+@@ -217,7 +235,7 @@ namespace FaceVault.Views
+             picker.FileTypeFilter.Add(".jpg"); picker.FileTypeFilter.Add(".jpeg"); picker.FileTypeFilter.Add(".png");
+             var file = await picker.PickSingleFileAsync();
+             if (file is null) return;
+-            var check = await _grpcService.CheckStagingReplacementAsync(card.Item.Id, file.Path);
++            var check = await _backendClient.CheckStagingReplacementAsync(card.Item.Id, file.Path);
+             if (!check.Accepted && !check.ConfirmationRequired)
+             {
+                 await ShowMessageAsync("Replacement rejected", StagingResolutionPolicy.ReplacementRejectedMessage(check.Message));
+@@ -228,7 +246,7 @@ namespace FaceVault.Views
+                 var confirmation = new ContentDialog { Title = "Confirm replacement", Content = $"Similarity distance: {check.Distance:0.000}. Attach this source?", PrimaryButtonText = "Attach", CloseButtonText = "Cancel", XamlRoot = XamlRoot };
+                 if (await confirmation.ShowAsync() != ContentDialogResult.Primary) return;
+             }
+-            var response = await _grpcService.AttachStagingReplacementAsync(card.Item.Id, file.Path, check.ConfirmationRequired);
++            var response = await _backendClient.AttachStagingReplacementAsync(card.Item.Id, file.Path, check.ConfirmationRequired);
+             if (!StagingResolutionPolicy.ShouldReloadAfterReplacement(response))
+             {
+                 // Keep the card visible so the user can pick another source and retry.
+@@ -248,7 +266,7 @@ namespace FaceVault.Views
+             if (!StagingResolutionPolicy.TryBuildPersonResolution(
+                     create,
+                     input.Text,
+-                    picker.SelectedItem as PersonItem,
++                    picker.SelectedItem as PersonDto,
+                     out var resolution,
+                     out var validationError))
+             {
+@@ -261,12 +279,12 @@ namespace FaceVault.Views
+                 }.ShowAsync();
+                 return;
+             }
+-            if (card.Item.ItemType == "bulk_import_onboarding" && !create && picker.SelectedItem is PersonItem target)
++            if (card.Item.ItemType == "bulk_import_onboarding" && !create && picker.SelectedItem is PersonDto target)
+             {
+                 var faceIds = card.Payload.TryGetProperty("face_ids", out var faces)
+                     ? faces.EnumerateArray().Where(face => face.TryGetInt32(out _)).Select(face => face.GetInt32())
+                     : Enumerable.Empty<int>();
+-                var assigned = await _grpcService.AssignFacesAsync(faceIds, target.Id);
++                var assigned = await _backendClient.AssignFacesAsync(faceIds, target.Id);
+                 if (!assigned.Success)
+                 {
+                     await new ContentDialog
+@@ -288,9 +306,9 @@ namespace FaceVault.Views
+             var source = card.GetInt("person_id_1");
+             var target = card.GetInt("person_id_2");
+             if (source == 0 || target == 0) return;
+-            var preview = await _grpcService.PreviewCompositeActionAsync("merge_persons", source, target);
++            var preview = await _backendClient.PreviewCompositeActionAsync("merge_persons", source, target);
+             if (!preview.Allowed) return;
+-            var response = await _grpcService.ApplyCompositeActionAsync("merge_persons", source, target, Guid.NewGuid().ToString("N"));
++            var response = await _backendClient.ApplyCompositeActionAsync("merge_persons", source, target, Guid.NewGuid().ToString("N"));
+             if (response.Success) await ResolveAsync(card, "accepted");
+         }
+         private async Task ShowSplitDialogAsync(StagingCard card)
+@@ -303,7 +321,7 @@ namespace FaceVault.Views
+             foreach (var control in new Control[] { first, firstName, second, secondName }) panel.Children.Add(control);
+             var dialog = new ContentDialog { Title = "Split into two people", Content = panel, PrimaryButtonText = "Apply split", CloseButtonText = "Cancel", XamlRoot = XamlRoot };
+             if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+-            object Destination(ComboBox choice, TextBox name) => choice.SelectedItem is PersonItem person ? new { type = "existing", person_id = person.Id } : new { type = "new", name = name.Text.Trim() };
++            object Destination(ComboBox choice, TextBox name) => choice.SelectedItem is PersonDto person ? new { type = "existing", person_id = person.Id } : new { type = "new", name = name.Text.Trim() };
+             var resolution = "split:" + JsonSerializer.Serialize(new { destinations = new[] { Destination(first, firstName), Destination(second, secondName) } });
+             await ResolveAsync(card, resolution);
+         }

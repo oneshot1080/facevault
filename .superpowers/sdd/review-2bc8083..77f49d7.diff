@@ -1,0 +1,55 @@
+# Review package: 2bc8083..77f49d7
+
+## Commits
+77f49d7 test: reproduce scan progress notification amplification
+
+## Files changed
+ .../Services/ScanSessionCoordinatorTests.cs        | 28 ++++++++++++++++++++++
+ 1 file changed, 28 insertions(+)
+
+## Diff
+diff --git a/frontend.tests/Services/ScanSessionCoordinatorTests.cs b/frontend.tests/Services/ScanSessionCoordinatorTests.cs
+index b03dac5..0985c43 100644
+--- a/frontend.tests/Services/ScanSessionCoordinatorTests.cs
++++ b/frontend.tests/Services/ScanSessionCoordinatorTests.cs
+@@ -199,12 +199,40 @@ public class ScanSessionCoordinatorTests
+         for (var i = 0; i < 205; i++)
+             await updates.Writer.WriteAsync(new ProgressUpdate { StatusMessage = $"line {i}" });
+         updates.Writer.TryComplete();
+         await running;
+ 
+         var lines = coordinator.Current.LogText.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
+         lines.Should().HaveCount(200);
+         lines[0].Should().Contain("line 5");
+         lines[^1].Should().Contain("line 204");
+     }
++
++    [Fact]
++    public async Task BurstProgress_CurrentImplementationAmplifiesPresentationNotifications()
++    {
++        var (grpc, updates) = CreateControlledGrpc();
++        var coordinator = new ScanSessionCoordinator(grpc, () => { });
++        var notifications = 0;
++        coordinator.StateChanged += (_, _) => Interlocked.Increment(ref notifications);
++
++        var running = coordinator.StartAsync("x");
++        for (var i = 1; i <= 1_000; i++)
++        {
++            await updates.Writer.WriteAsync(new ProgressUpdate
++            {
++                Total = 1_000,
++                Processed = i,
++                CurrentFile = $"{i}.jpg",
++                StatusMessage = $"Ingesting file {i}/1000"
++            });
++        }
++        updates.Writer.TryComplete();
++        await running;
++
++        coordinator.Current.LatestProgress!.Processed.Should().Be(1_000);
++        notifications.Should().BeGreaterThan(900,
++            "the pre-fix coordinator publishes almost every progress update to presentation");
++    }
++
+     private static async IAsyncEnumerable<ProgressUpdate> Throwing() { await Task.Yield(); throw new InvalidOperationException("boom"); yield break; }
+ }

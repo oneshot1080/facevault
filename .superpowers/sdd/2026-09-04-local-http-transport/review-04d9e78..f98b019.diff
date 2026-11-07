@@ -1,0 +1,1589 @@
+diff --git a/backend/facevault/service/backend_api.py b/backend/facevault/service/backend_api.py
+index cd5c79c..aa94785 100644
+--- a/backend/facevault/service/backend_api.py
++++ b/backend/facevault/service/backend_api.py
+@@ -10,11 +10,19 @@ from pathlib import Path
+ import re
+ import shutil
+ import subprocess
++import threading
+ import time
++import uuid
+ 
+ import numpy as np
+ 
+-from facevault.config import Config, validate_folder_sets, validate_setting
++from facevault.config import (
++    Config,
++    IMAGE_EXTENSIONS,
++    VIDEO_EXTENSIONS,
++    validate_folder_sets,
++    validate_setting,
++)
+ from facevault.core.file_hash import sha256_file
+ from facevault.db.database import get_session
+ from facevault.db.models import Person, Photo
+@@ -37,6 +45,63 @@ class InternalApiError(Exception):
+     """A request failed for a reason that must not be disclosed."""
+ 
+ 
++def is_excluded(path: Path, exclude_paths: list[Path]) -> bool:
++    try:
++        resolved_path = path.resolve()
++        for excluded in exclude_paths:
++            if resolved_path == excluded or resolved_path.is_relative_to(excluded):
++                return True
++    except Exception:
++        pass
++    return False
++
++
++def _parse_scan_depth(value: str | None) -> int | None:
++    if value is None or value.strip().lower() == "all":
++        return None
++    try:
++        return max(0, int(value))
++    except (TypeError, ValueError):
++        return 0
++
++
++def _iter_scan_files(
++    paths: list[Path],
++    exclude_paths: list[Path],
++    max_depth: int | None,
++    cancel_event: threading.Event | None,
++):
++    for path in paths:
++        if cancel_event and cancel_event.is_set():
++            return
++        if is_excluded(path, exclude_paths):
++            continue
++        if path.is_file():
++            if path.suffix.lower() in IMAGE_EXTENSIONS | VIDEO_EXTENSIONS:
++                yield path
++            continue
++        if not path.is_dir():
++            continue
++        for root, directories, files in os.walk(path):
++            if cancel_event and cancel_event.is_set():
++                return
++            root_path = Path(root)
++            depth = len(root_path.relative_to(path).parts)
++            directories[:] = sorted(
++                directory
++                for directory in directories
++                if (max_depth is None or depth < max_depth)
++                and not is_excluded(root_path / directory, exclude_paths)
++            )
++            for filename in sorted(files):
++                file_path = root_path / filename
++                if (
++                    file_path.suffix.lower() in IMAGE_EXTENSIONS | VIDEO_EXTENSIONS
++                    and not is_excluded(file_path, exclude_paths)
++                ):
++                    yield file_path
++
++
+ def _validate_person_name(name: str, session, exclude_id: int | None = None) -> str | None:
+     value = (name or "").strip()
+     if not value:
+@@ -256,6 +321,16 @@ class BackendApi:
+     def __init__(self, session_factory=None):
+         self._session_factory = session_factory or get_session
+         self._engine_cache = InferenceEngineCache()
++        self._operations: dict[str, dict] = {}
++        self._operations_lock = threading.Lock()
++        self._cancel_events: dict[str, threading.Event] = {}
++        self._operation_threads: dict[str, threading.Thread] = {}
++        self._active_scan_id: str | None = None
++
++    def _update_operation(self, op_id: str, **updates) -> None:
++        with self._operations_lock:
++            if op_id in self._operations:
++                self._operations[op_id].update(updates)
+ 
+     def _get_engines(self, backend, device_id):
+         return self._engine_cache.get(backend, device_id)
+@@ -1295,3 +1370,414 @@ class BackendApi:
+             raise InternalApiError("Internal server error") from exc
+         finally:
+             session.close()
++
++    def start_scan(self, paths: list[str], force_reprocess: bool = False) -> dict:
++        with self._operations_lock:
++            if self._active_scan_id is not None:
++                active_op = self._operations.get(self._active_scan_id)
++                if active_op and active_op.get("running"):
++                    raise ValidationError("A scan is already running.")
++            op_id = str(uuid.uuid4())
++            cancel_event = threading.Event()
++            record = {
++                "id": op_id,
++                "kind": "scan",
++                "running": True,
++                "finished": False,
++                "cancelled": False,
++                "total": 0,
++                "processed": 0,
++                "ingested": 0,
++                "skipped": 0,
++                "moved": 0,
++                "errors": 0,
++                "currentFile": "",
++                "statusMessage": "Discovering files...",
++            }
++            self._operations[op_id] = record
++            self._cancel_events[op_id] = cancel_event
++            self._active_scan_id = op_id
++
++            worker = threading.Thread(
++                target=self._run_scan,
++                args=(op_id, paths, force_reprocess, cancel_event),
++                name=f"facevault-scan-{op_id}",
++                daemon=True,
++            )
++            self._operation_threads[op_id] = worker
++            worker.start()
++            return dict(record)
++
++    def _run_scan(
++        self,
++        op_id: str,
++        paths: list[str],
++        force_reprocess: bool,
++        cancel_event: threading.Event,
++    ) -> None:
++        from facevault.core.uow import UnitOfWork
++        from facevault.core.ingestion_service import IngestionService, IngestDisposition
++
++        processed = ingested = skipped = moved = errors = 0
++        total = 0
++        try:
++            session = self._session_factory()
++            try:
++                cfg = Config(session)
++                exclude_str = cfg.get("exclude_folders") or ""
++                exclude_paths = [
++                    Path(value.strip()).resolve()
++                    for value in exclude_str.split(",")
++                    if value.strip()
++                ]
++                gpu_backend = cfg.gpu_backend
++                gpu_device_id = cfg.gpu_device_id
++                scan_depth = _parse_scan_depth(cfg.get("scan_depth"))
++                output_dir = cfg.output_dir
++            finally:
++                session.close()
++
++            files_to_ingest = []
++            for file_path in _iter_scan_files(
++                [Path(path_string) for path_string in paths],
++                exclude_paths,
++                scan_depth,
++                cancel_event,
++            ):
++                files_to_ingest.append(file_path)
++                self._update_operation(
++                    op_id,
++                    total=len(files_to_ingest),
++                    currentFile=file_path.name,
++                    statusMessage=f"Discovering files: {len(files_to_ingest)} found",
++                )
++
++            if cancel_event.is_set():
++                self._update_operation(
++                    op_id,
++                    running=False,
++                    finished=True,
++                    cancelled=True,
++                    statusMessage="Scan cancelled during discovery.",
++                )
++                return
++
++            total = len(files_to_ingest)
++            if total == 0:
++                self._update_operation(
++                    op_id,
++                    running=False,
++                    finished=True,
++                    total=0,
++                    statusMessage="No images found.",
++                )
++                return
++
++            self._update_operation(
++                op_id,
++                total=total,
++                statusMessage=f"Discovered {total} images.",
++            )
++
++            uow = UnitOfWork(self._session_factory)
++            face_engine, yolo_engine = self._get_engines(gpu_backend, gpu_device_id)
++            service = IngestionService(uow, face_engine=face_engine, yolo_engine=yolo_engine)
++            batch_id = uuid.uuid4().hex
++
++            for file_path in files_to_ingest:
++                if cancel_event.is_set():
++                    self._update_operation(
++                        op_id,
++                        running=False,
++                        finished=True,
++                        cancelled=True,
++                        total=total,
++                        processed=processed,
++                        ingested=ingested,
++                        skipped=skipped,
++                        moved=moved,
++                        errors=errors,
++                        statusMessage="Scan cancelled.",
++                    )
++                    return
++                try:
++                    result = service.ingest_file(
++                        str(file_path),
++                        batch_id=batch_id,
++                        force_reprocess=bool(force_reprocess),
++                    )
++                    if result.disposition is IngestDisposition.SKIPPED:
++                        skipped += 1
++                    elif result.disposition is IngestDisposition.CORRUPT:
++                        errors += 1
++                    elif result.disposition is IngestDisposition.INGESTED:
++                        ingested += 1
++                        if result.photo is not None and result.photo.status == "active":
++                            move_session = self._session_factory()
++                            try:
++                                from facevault.db.models import Photo
++                                from facevault.core.staging_allocation_service import StagingAllocationService
++
++                                photo = move_session.get(Photo, result.photo.photo_id)
++                                if photo is None:
++                                    raise ValueError("Ingested photo row is unavailable")
++                                allocation_service = StagingAllocationService(move_session, output_dir)
++                                allocation = allocation_service.allocate_photo(photo.photo_id)
++                                if allocation.primary_destination is None or allocation.error:
++                                    move_session.rollback()
++                                    allocation_service.rollback_allocations([allocation])
++                                    errors += 1
++                                else:
++                                    try:
++                                        move_session.commit()
++                                        allocation_service.complete_allocations([allocation])
++                                    except Exception:
++                                        try:
++                                            move_session.rollback()
++                                        except Exception:
++                                            logger.exception("Failed to rollback organization transaction")
++                                        allocation_service.rollback_allocations([allocation])
++                                        errors += 1
++                                        logger.error("Failed to commit organization")
++                                    else:
++                                        moved += 1 + len(allocation.copied_destinations)
++                            except Exception as exc:
++                                move_session.rollback()
++                                errors += 1
++                                logger.error("Error moving media: %s", type(exc).__name__)
++                            finally:
++                                move_session.close()
++                except Exception as exc:
++                    errors += 1
++                    logger.error("Error ingesting media: %s", type(exc).__name__)
++                finally:
++                    processed += 1
++                    self._update_operation(
++                        op_id,
++                        total=total,
++                        processed=processed,
++                        ingested=ingested,
++                        skipped=skipped,
++                        moved=moved,
++                        errors=errors,
++                        currentFile=file_path.name,
++                        statusMessage=f"Ingesting file {processed}/{total}",
++                    )
++
++            self._update_operation(
++                op_id,
++                running=False,
++                finished=True,
++                total=total,
++                processed=processed,
++                ingested=ingested,
++                skipped=skipped,
++                moved=moved,
++                errors=errors,
++                currentFile="",
++                statusMessage=(
++                    f"Scan completed: {ingested} ingested, {moved} moved, "
++                    f"{skipped} skipped, {errors} errors."
++                ),
++            )
++        except Exception as exc:
++            logger.error("Scan operation failed: %s", type(exc).__name__)
++            self._update_operation(
++                op_id,
++                running=False,
++                finished=True,
++                errors=errors + 1 if errors == 0 else errors,
++                statusMessage="Scan failed due to an error.",
++            )
++        finally:
++            with self._operations_lock:
++                if self._active_scan_id == op_id:
++                    self._active_scan_id = None
++                if op_id in self._operations:
++                    self._operations[op_id]["running"] = False
++
++    def start_refinement(
++        self,
++        max_candidates: int | None = None,
++        request_id: str | None = None,
++        since_unix: int | float | None = None,
++    ) -> dict:
++        op_id = str(uuid.uuid4())
++        cancel_event = threading.Event()
++        record = {
++            "id": op_id,
++            "kind": "refinement",
++            "running": True,
++            "finished": False,
++            "cancelled": False,
++            "total": 0,
++            "processed": 0,
++            "ingested": 0,
++            "skipped": 0,
++            "moved": 0,
++            "errors": 0,
++            "currentFile": "",
++            "statusMessage": "Discovering refinement candidates...",
++        }
++        with self._operations_lock:
++            self._operations[op_id] = record
++            self._cancel_events[op_id] = cancel_event
++
++        worker = threading.Thread(
++            target=self._run_refinement,
++            args=(op_id, max_candidates, request_id, since_unix, cancel_event),
++            name=f"facevault-refine-{op_id}",
++            daemon=True,
++        )
++        self._operation_threads[op_id] = worker
++        worker.start()
++        return dict(record)
++
++    def _run_refinement(
++        self,
++        op_id: str,
++        max_candidates: int | None,
++        request_id: str | None,
++        since_unix: int | float | None,
++        cancel_event: threading.Event,
++    ) -> None:
++        try:
++            if cancel_event.is_set():
++                self._update_operation(
++                    op_id,
++                    running=False,
++                    finished=True,
++                    cancelled=True,
++                    statusMessage="Refinement cancelled.",
++                )
++                return
++
++            session = self._session_factory()
++            try:
++                since = None
++                if since_unix:
++                    since = datetime.fromtimestamp(since_unix, tz=timezone.utc).replace(tzinfo=None)
++                effective_max = max_candidates or 5000
++                from facevault.db.models import Embedding, Face, ModelVersion
++                from facevault.core.refinement_candidates import build_candidate_set
++                from facevault.infrastructure.vector_index import VectorIndex
++
++                active_model = (
++                    session.query(ModelVersion)
++                    .filter(
++                        ModelVersion.activated_at.is_not(None),
++                        ModelVersion.deprecated_at.is_(None),
++                    )
++                    .order_by(ModelVersion.model_version_id.desc())
++                    .first()
++                )
++                candidate_ids = build_candidate_set(
++                    session,
++                    max_batch=min(effective_max, 5000),
++                    since=since,
++                    vector_index=VectorIndex(session) if active_model else None,
++                    model_version_id=active_model.model_version_id if active_model else None,
++                )
++                embeddings = {}
++                for face_id in candidate_ids:
++                    if cancel_event.is_set():
++                        break
++                    face = session.get(Face, face_id)
++                    if face is None or face.embedding_id is None:
++                        continue
++                    embedding = session.get(Embedding, face.embedding_id)
++                    if embedding is not None:
++                        embeddings[face_id] = np.frombuffer(embedding.vector, dtype=np.float32)
++            finally:
++                session.close()
++
++            if cancel_event.is_set():
++                self._update_operation(
++                    op_id,
++                    running=False,
++                    finished=True,
++                    cancelled=True,
++                    statusMessage="Refinement cancelled.",
++                )
++                return
++
++            total = len(embeddings)
++            if total == 0:
++                self._update_operation(
++                    op_id,
++                    running=False,
++                    finished=True,
++                    total=0,
++                    processed=0,
++                    statusMessage="No refinement candidates found.",
++                )
++                return
++
++            self._update_operation(
++                op_id,
++                total=total,
++                processed=0,
++                statusMessage=f"Refinement candidates: {total}",
++            )
++            from facevault.core.refinement_service import RefinementService
++
++            service = RefinementService(self._session_factory)
++            job_id = service.run(embeddings, request_id=request_id or None)
++            self._update_operation(
++                op_id,
++                running=False,
++                finished=True,
++                total=total,
++                processed=total,
++                statusMessage=f"Refinement completed: {job_id}",
++            )
++        except Exception as exc:
++            logger.error("Refinement operation failed: %s", type(exc).__name__)
++            self._update_operation(
++                op_id,
++                running=False,
++                finished=True,
++                errors=1,
++                statusMessage="Refinement failed due to an error.",
++            )
++        finally:
++            with self._operations_lock:
++                if op_id in self._operations:
++                    self._operations[op_id]["running"] = False
++
++    def get_operation(self, operation_id: str) -> dict:
++        with self._operations_lock:
++            record = self._operations.get(operation_id)
++            if record is None:
++                raise NotFoundError("Operation not found")
++            return dict(record)
++
++    def cancel_operation(self, operation_id: str) -> dict:
++        with self._operations_lock:
++            record = self._operations.get(operation_id)
++            if record is None:
++                raise NotFoundError("Operation not found")
++            if not record["running"] or record["finished"]:
++                return {"success": False, "message": "Operation is not running."}
++            event = self._cancel_events.get(operation_id)
++            if event is not None:
++                event.set()
++            record["cancelled"] = True
++            return {"success": True, "message": "Operation cancellation requested."}
++
++    def shutdown(self, wait_timeout: float = 2.0) -> None:
++        with self._operations_lock:
++            for op_id, event in self._cancel_events.items():
++                record = self._operations.get(op_id)
++                if record and record.get("running"):
++                    event.set()
++                    record["cancelled"] = True
++            threads = list(self._operation_threads.values())
++
++        deadline = time.time() + wait_timeout
++        for thread in threads:
++            remaining = max(0.0, deadline - time.time())
++            if remaining <= 0:
++                break
++            if thread.is_alive():
++                thread.join(timeout=remaining)
+diff --git a/backend/facevault/service/grpc_server.py b/backend/facevault/service/grpc_server.py
+deleted file mode 100644
+index 9da4c6c..0000000
+--- a/backend/facevault/service/grpc_server.py
++++ /dev/null
+@@ -1,398 +0,0 @@
+-"""Temporary non-runnable source for Task 3 scan/refinement extraction."""
+-
+-import logging
+-import os
+-from pathlib import Path
+-import threading
+-
+-import grpc
+-import numpy as np
+-
+-from facevault.config import Config, IMAGE_EXTENSIONS, VIDEO_EXTENSIONS
+-from facevault.db.database import get_session
+-from facevault.service import photomgmt_pb2, photomgmt_pb2_grpc
+-from facevault.service.inference_engine_cache import InferenceEngineCache
+-
+-
+-logger = logging.getLogger(__name__)
+-
+-_EMPTY_SCAN_STATE = {
+-    "running": False,
+-    "total": 0,
+-    "processed": 0,
+-    "ingested": 0,
+-    "skipped": 0,
+-    "moved": 0,
+-    "errors": 0,
+-    "current_file": "",
+-    "status": "Idle",
+-}
+-
+-
+-def is_excluded(path: Path, exclude_paths: list[Path]) -> bool:
+-    try:
+-        resolved_path = path.resolve()
+-        for excluded in exclude_paths:
+-            if resolved_path == excluded or resolved_path.is_relative_to(excluded):
+-                return True
+-    except Exception:
+-        pass
+-    return False
+-
+-
+-def _parse_scan_depth(value: str | None) -> int | None:
+-    if value is None or value.strip().lower() == "all":
+-        return None
+-    try:
+-        return max(0, int(value))
+-    except (TypeError, ValueError):
+-        return 0
+-
+-
+-def _iter_scan_files(
+-    paths: list[Path],
+-    exclude_paths: list[Path],
+-    max_depth: int | None,
+-    cancel_event: threading.Event | None,
+-):
+-    for path in paths:
+-        if cancel_event and cancel_event.is_set():
+-            return
+-        if is_excluded(path, exclude_paths):
+-            continue
+-        if path.is_file():
+-            if path.suffix.lower() in IMAGE_EXTENSIONS | VIDEO_EXTENSIONS:
+-                yield path
+-            continue
+-        if not path.is_dir():
+-            continue
+-        for root, directories, files in os.walk(path):
+-            if cancel_event and cancel_event.is_set():
+-                return
+-            root_path = Path(root)
+-            depth = len(root_path.relative_to(path).parts)
+-            directories[:] = sorted(
+-                directory
+-                for directory in directories
+-                if (max_depth is None or depth < max_depth)
+-                and not is_excluded(root_path / directory, exclude_paths)
+-            )
+-            for filename in sorted(files):
+-                file_path = root_path / filename
+-                if (
+-                    file_path.suffix.lower() in IMAGE_EXTENSIONS | VIDEO_EXTENSIONS
+-                    and not is_excluded(file_path, exclude_paths)
+-                ):
+-                    yield file_path
+-
+-
+-class PhotoManagementServicer(photomgmt_pb2_grpc.PhotoManagementServicer):
+-    """Legacy scan/refinement handlers retained only for Task 3 extraction."""
+-
+-    def __init__(self):
+-        self._engine_cache = InferenceEngineCache()
+-        self._scan_lock = threading.Lock()
+-        self._scan_cancel_event: threading.Event | None = None
+-        self._scan_state = dict(_EMPTY_SCAN_STATE)
+-
+-    def _update_scan_state(self, **updates):
+-        with self._scan_lock:
+-            self._scan_state.update(updates)
+-
+-    def _scan_progress(self):
+-        with self._scan_lock:
+-            return dict(self._scan_state)
+-
+-    def _get_engines(self, backend, device_id):
+-        return self._engine_cache.get(backend, device_id)
+-
+-    def IngestPhotos(self, request, context):
+-        from facevault.core.uow import UnitOfWork
+-        from facevault.core.ingestion_service import IngestionService, IngestDisposition
+-        from facevault.engine.organizer import FileOrganizer
+-        import uuid
+-
+-        session = get_session()
+-        try:
+-            cfg = Config(session)
+-            exclude_str = cfg.get("exclude_folders") or ""
+-            exclude_paths = [Path(value.strip()).resolve() for value in exclude_str.split(",") if value.strip()]
+-            gpu_backend = cfg.gpu_backend
+-            gpu_device_id = cfg.gpu_device_id
+-            scan_depth = _parse_scan_depth(cfg.get("scan_depth"))
+-            output_dir = cfg.output_dir
+-        finally:
+-            session.close()
+-        with self._scan_lock:
+-            if self._scan_cancel_event is not None:
+-                yield photomgmt_pb2.ProgressUpdate(
+-                    finished=True,
+-                    status_message="A scan is already running.",
+-                )
+-                return
+-            cancel_event = threading.Event()
+-            self._scan_cancel_event = cancel_event
+-            self._scan_state = dict(_EMPTY_SCAN_STATE, running=True, status="Discovering files...")
+-        try:
+-            files_to_ingest = []
+-            yield photomgmt_pb2.ProgressUpdate(total=0, processed=0, status_message="Discovering files...")
+-            for file_path in _iter_scan_files(
+-                [Path(path_string) for path_string in request.paths],
+-                exclude_paths,
+-                scan_depth,
+-                cancel_event,
+-            ):
+-                files_to_ingest.append(file_path)
+-                self._update_scan_state(
+-                    total=len(files_to_ingest),
+-                    current_file=file_path.name,
+-                    status=f"Discovering files: {len(files_to_ingest)} found",
+-                )
+-                if len(files_to_ingest) % 50 == 0:
+-                    yield photomgmt_pb2.ProgressUpdate(
+-                        total=0,
+-                        processed=0,
+-                        current_file=file_path.name,
+-                        status_message=f"Discovering files: {len(files_to_ingest)} found",
+-                    )
+-            if cancel_event.is_set():
+-                self._update_scan_state(running=False, status="Scan cancelled during discovery.")
+-                yield photomgmt_pb2.ProgressUpdate(
+-                    finished=True,
+-                    status_message="Scan cancelled during discovery.",
+-                )
+-                return
+-            total = len(files_to_ingest)
+-            if total == 0:
+-                self._update_scan_state(running=False, total=0, status="No images found.")
+-                yield photomgmt_pb2.ProgressUpdate(
+-                    total=0,
+-                    processed=0,
+-                    finished=True,
+-                    status_message="No images found.",
+-                )
+-                return
+-            yield photomgmt_pb2.ProgressUpdate(
+-                total=total,
+-                processed=0,
+-                status_message=f"Discovered {total} images.",
+-            )
+-            self._update_scan_state(total=total, status=f"Discovered {total} images.")
+-
+-            uow = UnitOfWork(lambda: get_session())
+-            face_engine, yolo_engine = self._get_engines(gpu_backend, gpu_device_id)
+-            service = IngestionService(uow, face_engine=face_engine, yolo_engine=yolo_engine)
+-            organizer = FileOrganizer(output_dir)
+-            batch_id = uuid.uuid4().hex
+-            processed = ingested = skipped = moved = errors = 0
+-            for file_path in files_to_ingest:
+-                if cancel_event.is_set():
+-                    self._update_scan_state(running=False, status="Scan cancelled.")
+-                    yield photomgmt_pb2.ProgressUpdate(
+-                        total=total,
+-                        processed=processed,
+-                        ingested=ingested,
+-                        skipped=skipped,
+-                        moved=moved,
+-                        errors=errors,
+-                        finished=True,
+-                        status_message="Scan cancelled.",
+-                    )
+-                    return
+-                try:
+-                    result = service.ingest_file(
+-                        str(file_path),
+-                        batch_id=batch_id,
+-                        force_reprocess=bool(request.force_reprocess),
+-                    )
+-                    if result.disposition is IngestDisposition.SKIPPED:
+-                        skipped += 1
+-                    elif result.disposition is IngestDisposition.CORRUPT:
+-                        errors += 1
+-                    elif result.disposition is IngestDisposition.INGESTED:
+-                        ingested += 1
+-                        if result.photo is not None and result.photo.status == "active":
+-                            move_session = get_session()
+-                            try:
+-                                from facevault.db.models import Photo
+-
+-                                photo = move_session.get(Photo, result.photo.photo_id)
+-                                if photo is None:
+-                                    raise ValueError("Ingested photo row is unavailable")
+-                                original_path = Path(photo.file_path)
+-                                organization = organizer.organize_scanned_photo(
+-                                    move_session,
+-                                    photo,
+-                                    batch_id=batch_id,
+-                                )
+-                                if organization.primary_destination is None or organization.error:
+-                                    move_session.rollback()
+-                                    organizer.restore_organization(original_path, organization)
+-                                    errors += 1
+-                                else:
+-                                    try:
+-                                        move_session.commit()
+-                                    except Exception:
+-                                        try:
+-                                            move_session.rollback()
+-                                        except Exception:
+-                                            logger.exception("Failed to rollback organization transaction")
+-                                        organizer.restore_organization(original_path, organization)
+-                                        errors += 1
+-                                        logger.error("Failed to commit organization")
+-                                    else:
+-                                        moved += 1 + len(organization.copied_destinations)
+-                            except Exception as exc:
+-                                move_session.rollback()
+-                                errors += 1
+-                                logger.error("Error moving media: %s", type(exc).__name__)
+-                            finally:
+-                                move_session.close()
+-                except Exception as exc:
+-                    errors += 1
+-                    logger.error("Error ingesting media: %s", type(exc).__name__)
+-                finally:
+-                    processed += 1
+-                    self._update_scan_state(
+-                        total=total,
+-                        processed=processed,
+-                        ingested=ingested,
+-                        skipped=skipped,
+-                        moved=moved,
+-                        errors=errors,
+-                        current_file=file_path.name,
+-                        status=f"Ingesting file {processed}/{total}",
+-                    )
+-                yield photomgmt_pb2.ProgressUpdate(
+-                    total=total,
+-                    processed=processed,
+-                    ingested=ingested,
+-                    skipped=skipped,
+-                    moved=moved,
+-                    errors=errors,
+-                    current_file=file_path.name,
+-                    finished=False,
+-                    status_message=f"Ingesting file {processed}/{total}",
+-                )
+-            yield photomgmt_pb2.ProgressUpdate(
+-                total=total,
+-                processed=processed,
+-                ingested=ingested,
+-                skipped=skipped,
+-                moved=moved,
+-                errors=errors,
+-                finished=True,
+-                status_message=(
+-                    f"Scan completed: {ingested} ingested, {moved} moved, "
+-                    f"{skipped} skipped, {errors} errors."
+-                ),
+-            )
+-            self._update_scan_state(
+-                running=False,
+-                total=total,
+-                processed=processed,
+-                ingested=ingested,
+-                skipped=skipped,
+-                moved=moved,
+-                errors=errors,
+-                status=(
+-                    f"Scan completed: {ingested} ingested, {moved} moved, "
+-                    f"{skipped} skipped, {errors} errors."
+-                ),
+-            )
+-        finally:
+-            with self._scan_lock:
+-                self._scan_cancel_event = None
+-                self._scan_state["running"] = False
+-
+-    def GetScanProgress(self, request, context):
+-        state = self._scan_progress()
+-        return photomgmt_pb2.ScanProgressResponse(
+-            running=state["running"],
+-            total=state["total"],
+-            processed=state["processed"],
+-            moved=state["moved"],
+-            current_file=state["current_file"],
+-        )
+-
+-    def StopScan(self, request, context):
+-        with self._scan_lock:
+-            if self._scan_cancel_event is None:
+-                return photomgmt_pb2.ActionResponse(success=False, message="No scan is running.")
+-            self._scan_cancel_event.set()
+-        return photomgmt_pb2.ActionResponse(success=True, message="Scan cancellation requested.")
+-
+-    def TriggerRefinement(self, request, context):
+-        from datetime import datetime, timezone
+-        from facevault.core.refinement_candidates import build_candidate_set
+-        from facevault.core.refinement_service import RefinementService
+-        from facevault.db.models import Embedding, Face, ModelVersion
+-        from facevault.infrastructure.vector_index import VectorIndex
+-
+-        session = get_session()
+-        try:
+-            since = None
+-            if request.since_unix:
+-                since = datetime.fromtimestamp(request.since_unix, tz=timezone.utc).replace(tzinfo=None)
+-            max_candidates = request.max_candidates or 5000
+-            active_model = session.query(ModelVersion).filter(
+-                ModelVersion.activated_at.is_not(None),
+-                ModelVersion.deprecated_at.is_(None),
+-            ).order_by(ModelVersion.model_version_id.desc()).first()
+-            candidate_ids = build_candidate_set(
+-                session,
+-                max_batch=min(max_candidates, 5000),
+-                since=since,
+-                vector_index=VectorIndex(session) if active_model else None,
+-                model_version_id=active_model.model_version_id if active_model else None,
+-            )
+-            embeddings = {}
+-            for face_id in candidate_ids:
+-                face = session.get(Face, face_id)
+-                if face is None or face.embedding_id is None:
+-                    continue
+-                embedding = session.get(Embedding, face.embedding_id)
+-                if embedding is not None:
+-                    embeddings[face_id] = np.frombuffer(embedding.vector, dtype=np.float32)
+-        finally:
+-            session.close()
+-
+-        yield photomgmt_pb2.ProgressUpdate(
+-            total=len(embeddings),
+-            processed=0,
+-            finished=False,
+-            status_message=f"Refinement candidates: {len(embeddings)}",
+-        )
+-        if embeddings:
+-            service = RefinementService(lambda: get_session())
+-            job_id = service.run(embeddings, request_id=request.request_id or None)
+-            yield photomgmt_pb2.ProgressUpdate(
+-                total=len(embeddings),
+-                processed=len(embeddings),
+-                finished=True,
+-                status_message=f"Refinement completed: {job_id}",
+-            )
+-        else:
+-            yield photomgmt_pb2.ProgressUpdate(
+-                total=0,
+-                processed=0,
+-                finished=True,
+-                status_message="No refinement candidates found.",
+-            )
+-
+-    def GetOperationProgress(self, request, context):
+-        session = get_session()
+-        try:
+-            from facevault.db.models import BackgroundJob
+-
+-            job = session.get(BackgroundJob, request.job_id)
+-            if job is None:
+-                context.abort(grpc.StatusCode.NOT_FOUND, "Operation not found")
+-            yield photomgmt_pb2.ProgressUpdate(
+-                total=100,
+-                processed=int((job.progress or 0.0) * 100),
+-                finished=job.status in {"completed", "failed"},
+-                status_message=job.error_message or job.status,
+-            )
+-        finally:
+-            session.close()
+diff --git a/backend/facevault/service/http_server.py b/backend/facevault/service/http_server.py
+index c869047..b00e4b6 100644
+--- a/backend/facevault/service/http_server.py
++++ b/backend/facevault/service/http_server.py
+@@ -122,6 +122,11 @@ class _HttpHandler(BaseHTTPRequestHandler):
+                 self._query_int(query, "offset", 0),
+             )
+             return
++        parts = path.strip("/").split("/")
++        if len(parts) == 2 and parts[0] == "operations":
++            self._validate_query(query, set())
++            self._invoke(self.server.controller.backend_api.get_operation, parts[1])
++            return
+         self._error(404, "not_found", "Not found")
+ 
+     def _do_post(self) -> None:
+@@ -144,9 +149,47 @@ class _HttpHandler(BaseHTTPRequestHandler):
+             if len(parts) == 3:
+                 self._invoke(api.undo, self._route_id(parts[1], "event id"))
+                 return
++        if path.startswith("/operations/") and path.endswith("/cancel"):
++            parts = path.strip("/").split("/")
++            if len(parts) == 3:
++                content_length = int(self.headers.get("Content-Length", 0) or 0)
++                if content_length > 0:
++                    self.rfile.read(content_length)
++                op_id = parts[1]
++                if not op_id:
++                    raise NotFoundError("Operation not found")
++                self._invoke(api.cancel_operation, op_id)
++                return
+         body = self._read_json()
+         if body is None:
+             return
++        if path == "/operations/scan":
++            self._fields(body, {"paths"}, {"forceReprocess"})
++            paths = self._string_list(body, "paths")
++            force_reprocess = self._boolean(body, "forceReprocess") if "forceReprocess" in body else False
++            self._send_json(202, api.start_scan(paths, force_reprocess))
++            return
++        if path == "/operations/refinement":
++            self._fields(body, set(), {"maxCandidates", "requestId", "sinceUnix"})
++            max_candidates = (
++                self._integer(body, "maxCandidates", positive=True)
++                if "maxCandidates" in body
++                else None
++            )
++            request_id = (
++                self._string(body, "requestId")
++                if "requestId" in body
++                else None
++            )
++            since_unix = (
++                self._number(body, "sinceUnix")
++                if "sinceUnix" in body
++                else None
++            )
++            if since_unix is not None and since_unix < 0:
++                raise ValidationError("sinceUnix must be non-negative")
++            self._send_json(202, api.start_refinement(max_candidates, request_id, since_unix))
++            return
+         if path == "/persons":
+             self._fields(body, {"name", "samplePath"})
+             self._invoke(api.create_person, self._string(body, "name"), self._string(body, "samplePath"))
+@@ -485,6 +528,11 @@ class HttpServerController:
+         return self
+ 
+     def shutdown(self) -> None:
++        if hasattr(self.backend_api, "shutdown"):
++            try:
++                self.backend_api.shutdown()
++            except Exception:
++                logger.exception("Failed to shut down backend api")
+         self._stopping.set()
+ 
+     def wait_closed(self, timeout: float | None = None) -> bool:
+diff --git a/backend/tests/test_grpc_ingest.py b/backend/tests/test_grpc_ingest.py
+deleted file mode 100644
+index 3c83024..0000000
+--- a/backend/tests/test_grpc_ingest.py
++++ /dev/null
+@@ -1,155 +0,0 @@
+-import pytest
+-import grpc
+-import cv2
+-import logging
+-import numpy as np
+-import threading
+-from concurrent import futures
+-from facevault.service import photomgmt_pb2, photomgmt_pb2_grpc
+-from facevault.service.grpc_server import (
+-    PhotoManagementServicer,
+-    _iter_scan_files,
+-    _parse_scan_depth,
+-)
+-from facevault.db.database import init_db
+-
+-@pytest.fixture
+-def grpc_client(tmp_path):
+-    init_db(tmp_path / "test.db")
+-    server = grpc.server(futures.ThreadPoolExecutor(max_workers=2))
+-    photomgmt_pb2_grpc.add_PhotoManagementServicer_to_server(PhotoManagementServicer(), server)
+-    port = server.add_insecure_port("[::]:0")
+-    server.start()
+-    channel = grpc.insecure_channel(f"localhost:{port}")
+-    client = photomgmt_pb2_grpc.PhotoManagementStub(channel)
+-    yield client
+-    server.stop(0)
+-
+-def test_grpc_ingestion_stream(grpc_client, tmp_path):
+-    # Setup test image file
+-    test_file = tmp_path / "test.jpg"
+-    img = np.zeros((100, 100, 3), dtype=np.uint8)
+-    cv2.imwrite(str(test_file), img)
+-    
+-    # Trigger ingest
+-    req = photomgmt_pb2.IngestRequest(paths=[str(tmp_path)], exclude_paths=[])
+-    updates = list(grpc_client.IngestPhotos(req))
+-    
+-    assert len(updates) > 0
+-    assert updates[0].status_message == "Discovering files..."
+-    assert updates[-1].finished is True
+-
+-
+-def test_grpc_ingestion_propagates_force_reprocess(grpc_client, tmp_path, monkeypatch):
+-    test_file = tmp_path / "force.jpg"
+-    cv2.imwrite(str(test_file), np.zeros((100, 100, 3), dtype=np.uint8))
+-    from facevault.core.ingestion_service import IngestionService
+-    original = IngestionService.ingest_file
+-    seen = []
+-
+-    def wrapped(self, file_path, batch_id=None, force_reprocess=False):
+-        seen.append(force_reprocess)
+-        return original(self, file_path, batch_id=batch_id, force_reprocess=force_reprocess)
+-
+-    monkeypatch.setattr(IngestionService, "ingest_file", wrapped)
+-    updates = list(grpc_client.IngestPhotos(
+-        photomgmt_pb2.IngestRequest(paths=[str(tmp_path)], force_reprocess=True)
+-    ))
+-    assert updates[-1].finished is True
+-    assert seen == [True]
+-
+-
+-def test_scan_failure_log_does_not_disclose_media_path(tmp_path, monkeypatch, caplog):
+-    from facevault.core.ingestion_service import IngestionService
+-
+-    init_db(tmp_path / "log.db")
+-    media_path = tmp_path / "private.jpg"
+-    media_path.write_bytes(b"image")
+-    servicer = PhotoManagementServicer()
+-    monkeypatch.setattr(servicer, "_get_engines", lambda *_args: (object(), object()))
+-    monkeypatch.setattr(
+-        IngestionService,
+-        "ingest_file",
+-        lambda *_args, **_kwargs: (_ for _ in ()).throw(RuntimeError(str(media_path))),
+-    )
+-    caplog.set_level(logging.ERROR, logger="facevault.service.grpc_server")
+-
+-    updates = list(servicer.IngestPhotos(
+-        photomgmt_pb2.IngestRequest(paths=[str(media_path)]),
+-        None,
+-    ))
+-
+-    assert updates[-1].finished is True
+-    assert str(media_path) not in caplog.text
+-    assert "RuntimeError" in caplog.text
+-
+-
+-@pytest.mark.parametrize(
+-    ("value", "expected"),
+-    [("0", 0), ("2", 2), ("all", None), ("ALL", None), ("invalid", 0)],
+-)
+-def test_parse_scan_depth_uses_zero_for_invalid_values(value, expected):
+-    assert _parse_scan_depth(value) == expected
+-
+-
+-def test_iter_scan_files_honors_maximum_subdirectory_depth_and_exclusions(tmp_path):
+-    root = tmp_path / "root"
+-    direct = root / "direct.jpg"
+-    child = root / "child" / "child.jpg"
+-    grandchild = root / "child" / "grandchild" / "grandchild.jpg"
+-    excluded = root / "skip" / "skip.jpg"
+-    for image_path in (direct, child, grandchild, excluded):
+-        image_path.parent.mkdir(parents=True, exist_ok=True)
+-        image_path.write_bytes(b"image")
+-
+-    discovered = list(_iter_scan_files([root], [excluded.parent], 1, None))
+-
+-    assert discovered == [direct, child]
+-
+-
+-def test_iter_scan_files_includes_supported_videos(tmp_path):
+-    root = tmp_path / "root"
+-    movie = root / "clip.mp4"
+-    nested_movie = root / "nested" / "clip.mov"
+-    unsupported = root / "notes.txt"
+-    for path in (movie, nested_movie, unsupported):
+-        path.parent.mkdir(parents=True, exist_ok=True)
+-        path.write_bytes(b"media")
+-
+-    discovered = list(_iter_scan_files([root], [], None, None))
+-
+-    assert discovered == [movie, nested_movie]
+-
+-
+-def test_stop_scan_signals_the_active_scan():
+-    servicer = PhotoManagementServicer()
+-    active_scan = threading.Event()
+-    servicer._scan_cancel_event = active_scan
+-
+-    response = servicer.StopScan(photomgmt_pb2.Empty(), None)
+-
+-    assert response.success is True
+-    assert active_scan.is_set()
+-
+-
+-def test_progress_update_exposes_ingested_and_skipped():
+-    update = photomgmt_pb2.ProgressUpdate(ingested=2, skipped=3)
+-    assert update.ingested == 2
+-    assert update.skipped == 3
+-
+-
+-def test_scan_progress_returns_last_scan_snapshot():
+-    servicer = PhotoManagementServicer()
+-    servicer._update_scan_state(running=False, total=3, processed=3, moved=2, current_file="last.jpg")
+-    progress = servicer.GetScanProgress(photomgmt_pb2.Empty(), None)
+-    assert progress.running is False
+-    assert progress.total == 3
+-    assert progress.processed == 3
+-    assert progress.moved == 2
+-    assert progress.current_file == "last.jpg"
+-
+-
+-def test_refinement_rpc_streams_completion_when_empty(grpc_client):
+-    updates = list(grpc_client.TriggerRefinement(photomgmt_pb2.RefineRequest(max_candidates=10)))
+-    assert updates
+-    assert updates[-1].finished is True
+diff --git a/backend/tests/test_http_operations.py b/backend/tests/test_http_operations.py
+new file mode 100644
+index 0000000..6dec9bc
+--- /dev/null
++++ b/backend/tests/test_http_operations.py
+@@ -0,0 +1,421 @@
++import json
++import logging
++import os
++import threading
++import time
++from http.client import HTTPConnection
++from pathlib import Path
++
++import cv2
++import numpy as np
++import pytest
++
++from facevault.config import Config
++from facevault.db.database import get_session, init_db
++from facevault.service.backend_api import (
++    BackendApi,
++    _iter_scan_files,
++    _parse_scan_depth,
++)
++from facevault.service.http_server import serve_http
++
++TOKEN = "test-launch-token"
++_NO_BODY = object()
++
++REQUIRED_OPERATION_FIELDS = {
++    "id",
++    "kind",
++    "running",
++    "finished",
++    "cancelled",
++    "total",
++    "processed",
++    "ingested",
++    "skipped",
++    "moved",
++    "errors",
++    "currentFile",
++    "statusMessage",
++}
++
++
++def request(server, method, path, body=_NO_BODY):
++    headers = {"X-FaceVault-Token": TOKEN}
++    encoded = None
++    if body is not _NO_BODY:
++        encoded = json.dumps(body).encode("utf-8")
++        headers["Content-Type"] = "application/json"
++    connection = HTTPConnection(server.host, server.port, timeout=10)
++    try:
++        connection.request(method, path, body=encoded, headers=headers)
++        response = connection.getresponse()
++        raw = response.read().decode("utf-8")
++        return response.status, json.loads(raw)
++    finally:
++        connection.close()
++
++
++def poll_operation(server, op_id, timeout=10.0, predicate=None):
++    deadline = time.time() + timeout
++    last_payload = None
++    while time.time() < deadline:
++        status, payload = request(server, "GET", f"/operations/{op_id}")
++        assert status == 200
++        last_payload = payload
++        if predicate is not None and predicate(payload):
++            return payload
++        if predicate is None and payload.get("finished"):
++            return payload
++        time.sleep(0.05)
++    raise TimeoutError(f"Operation {op_id} did not reach expected condition. Last: {last_payload}")
++
++
++@pytest.fixture
++def operation_server(tmp_path):
++    init_db(tmp_path / "ops.db")
++    session = get_session()
++    try:
++        cfg = Config(session)
++        cfg.set("output_dir", str(tmp_path / "output"))
++        cfg.set("gpu_backend", "cpu")
++    finally:
++        session.close()
++
++    api = BackendApi()
++    server = serve_http(api, TOKEN, os.getpid())
++    try:
++        yield server
++    finally:
++        server.shutdown()
++        server.wait_closed(timeout=2)
++
++
++def test_post_scan_returns_202_and_polls_to_completion(operation_server, tmp_path):
++    scan_dir = tmp_path / "photos"
++    scan_dir.mkdir(parents=True, exist_ok=True)
++    img = np.zeros((100, 100, 3), dtype=np.uint8)
++    cv2.imwrite(str(scan_dir / "sample.jpg"), img)
++
++    status, payload = request(
++        operation_server,
++        "POST",
++        "/operations/scan",
++        {"paths": [str(scan_dir)]},
++    )
++
++    assert status == 202
++    assert set(payload.keys()) == REQUIRED_OPERATION_FIELDS
++    assert payload["kind"] == "scan"
++    assert payload["running"] is True
++    assert payload["finished"] is False
++    assert payload["cancelled"] is False
++    assert isinstance(payload["id"], str) and len(payload["id"]) > 0
++
++    final = poll_operation(operation_server, payload["id"])
++    assert set(final.keys()) == REQUIRED_OPERATION_FIELDS
++    assert final["running"] is False
++    assert final["finished"] is True
++    assert final["cancelled"] is False
++    assert final["total"] == 1
++    assert final["processed"] == 1
++    assert final["ingested"] == 1
++    assert final["errors"] == 0
++    assert "Scan completed" in final["statusMessage"]
++
++
++def test_post_scan_propagates_force_reprocess(operation_server, tmp_path, monkeypatch):
++    scan_dir = tmp_path / "photos"
++    scan_dir.mkdir(parents=True, exist_ok=True)
++    img = np.zeros((100, 100, 3), dtype=np.uint8)
++    cv2.imwrite(str(scan_dir / "force.jpg"), img)
++
++    from facevault.core.ingestion_service import IngestionService
++
++    seen = []
++    original_ingest = IngestionService.ingest_file
++
++    def wrapped(self, file_path, batch_id=None, force_reprocess=False):
++        seen.append(force_reprocess)
++        return original_ingest(self, file_path, batch_id=batch_id, force_reprocess=force_reprocess)
++
++    monkeypatch.setattr(IngestionService, "ingest_file", wrapped)
++
++    status, payload = request(
++        operation_server,
++        "POST",
++        "/operations/scan",
++        {"paths": [str(scan_dir)], "forceReprocess": True},
++    )
++
++    assert status == 202
++    poll_operation(operation_server, payload["id"])
++    assert seen == [True]
++
++
++def test_concurrent_scan_rejection(operation_server, tmp_path):
++    scan_dir = tmp_path / "photos"
++    scan_dir.mkdir(parents=True, exist_ok=True)
++    cv2.imwrite(str(scan_dir / "test.jpg"), np.zeros((100, 100, 3), dtype=np.uint8))
++
++    gate = threading.Event()
++    release = threading.Event()
++
++    from facevault.core.ingestion_service import IngestionService
++
++    original_ingest = IngestionService.ingest_file
++
++    def slow_ingest(self, *args, **kwargs):
++        gate.set()
++        release.wait(timeout=5)
++        return original_ingest(self, *args, **kwargs)
++
++    IngestionService.ingest_file = slow_ingest
++    try:
++        status1, payload1 = request(
++            operation_server,
++            "POST",
++            "/operations/scan",
++            {"paths": [str(scan_dir)]},
++        )
++        assert status1 == 202
++        assert gate.wait(timeout=15)
++
++        status2, payload2 = request(
++            operation_server,
++            "POST",
++            "/operations/scan",
++            {"paths": [str(scan_dir)]},
++        )
++        assert status2 == 400
++        assert payload2 == {
++            "code": "validation_error",
++            "message": "A scan is already running.",
++        }
++    finally:
++        release.set()
++        IngestionService.ingest_file = original_ingest
++        poll_operation(operation_server, payload1["id"])
++
++
++def test_cancel_running_scan(operation_server, tmp_path):
++    scan_dir = tmp_path / "photos"
++    scan_dir.mkdir(parents=True, exist_ok=True)
++    for i in range(5):
++        cv2.imwrite(str(scan_dir / f"test_{i}.jpg"), np.zeros((100, 100, 3), dtype=np.uint8))
++
++    gate = threading.Event()
++    release = threading.Event()
++
++    from facevault.core.ingestion_service import IngestionService
++
++    original_ingest = IngestionService.ingest_file
++
++    def paused_ingest(self, *args, **kwargs):
++        gate.set()
++        release.wait(timeout=5)
++        return original_ingest(self, *args, **kwargs)
++
++    IngestionService.ingest_file = paused_ingest
++    try:
++        status, payload = request(
++            operation_server,
++            "POST",
++            "/operations/scan",
++            {"paths": [str(scan_dir)]},
++        )
++        assert status == 202
++        op_id = payload["id"]
++        assert gate.wait(timeout=15)
++
++        status_cancel, cancel_res = request(
++            operation_server,
++            "POST",
++            f"/operations/{op_id}/cancel",
++        )
++        assert status_cancel == 200
++        assert cancel_res["success"] is True
++
++        # Polling immediately or after release should reflect cancelled state
++        release.set()
++        final = poll_operation(operation_server, op_id)
++        assert final["finished"] is True
++        assert final["running"] is False
++        assert final["cancelled"] is True
++        assert "cancelled" in final["statusMessage"].lower()
++    finally:
++        release.set()
++        IngestionService.ingest_file = original_ingest
++
++
++def test_unknown_operation_id_returns_404(operation_server):
++    status_get, payload_get = request(
++        operation_server,
++        "GET",
++        "/operations/nonexistent-uuid",
++    )
++    assert status_get == 404
++    assert payload_get == {"code": "not_found", "message": "Operation not found"}
++
++    status_cancel, payload_cancel = request(
++        operation_server,
++        "POST",
++        "/operations/nonexistent-uuid/cancel",
++    )
++    assert status_cancel == 404
++    assert payload_cancel == {"code": "not_found", "message": "Operation not found"}
++
++
++def test_cancel_already_finished_operation(operation_server, tmp_path):
++    scan_dir = tmp_path / "photos"
++    scan_dir.mkdir(parents=True, exist_ok=True)
++    cv2.imwrite(str(scan_dir / "finished.jpg"), np.zeros((100, 100, 3), dtype=np.uint8))
++
++    status, payload = request(
++        operation_server,
++        "POST",
++        "/operations/scan",
++        {"paths": [str(scan_dir)]},
++    )
++    assert status == 202
++    op_id = payload["id"]
++    poll_operation(operation_server, op_id)
++
++    status_cancel, payload_cancel = request(
++        operation_server,
++        "POST",
++        f"/operations/{op_id}/cancel",
++    )
++    assert status_cancel == 200
++    assert payload_cancel["success"] is False
++
++
++def test_post_refinement_returns_202_and_polls_to_completion(operation_server):
++    status, payload = request(
++        operation_server,
++        "POST",
++        "/operations/refinement",
++        {"maxCandidates": 100, "requestId": "req-test-1", "sinceUnix": 0},
++    )
++
++    assert status == 202
++    assert set(payload.keys()) == REQUIRED_OPERATION_FIELDS
++    assert payload["kind"] == "refinement"
++    assert payload["running"] is True
++    assert payload["finished"] is False
++    assert payload["cancelled"] is False
++
++    final = poll_operation(operation_server, payload["id"])
++    assert set(final.keys()) == REQUIRED_OPERATION_FIELDS
++    assert final["running"] is False
++    assert final["finished"] is True
++    assert final["cancelled"] is False
++    assert "No refinement candidates found." in final["statusMessage"]
++
++
++def test_scan_failure_does_not_disclose_media_path(operation_server, tmp_path, monkeypatch, caplog):
++    scan_dir = tmp_path / "secret_media"
++    scan_dir.mkdir(parents=True, exist_ok=True)
++    private_file = scan_dir / "private_identity.jpg"
++    private_file.write_bytes(b"image")
++
++    from facevault.core.ingestion_service import IngestionService
++
++    def failing_ingest(*_args, **_kwargs):
++        raise RuntimeError(str(private_file))
++
++    monkeypatch.setattr(IngestionService, "ingest_file", failing_ingest)
++    caplog.set_level(logging.ERROR)
++
++    status, payload = request(
++        operation_server,
++        "POST",
++        "/operations/scan",
++        {"paths": [str(scan_dir)]},
++    )
++    assert status == 202
++    op_id = payload["id"]
++
++    final = poll_operation(operation_server, op_id)
++    assert final["finished"] is True
++    assert final["running"] is False
++    assert final["errors"] > 0
++    assert str(private_file) not in final["statusMessage"]
++    assert str(private_file) not in caplog.text
++
++
++@pytest.mark.parametrize(
++    ("value", "expected"),
++    [("0", 0), ("2", 2), ("all", None), ("ALL", None), ("invalid", 0), (None, None)],
++)
++def test_parse_scan_depth_preserves_legacy_contract(value, expected):
++    assert _parse_scan_depth(value) == expected
++
++
++def test_iter_scan_files_honors_maximum_subdirectory_depth_and_exclusions(tmp_path):
++    root = tmp_path / "root"
++    direct = root / "direct.jpg"
++    child = root / "child" / "child.jpg"
++    grandchild = root / "child" / "grandchild" / "grandchild.jpg"
++    excluded = root / "skip" / "skip.jpg"
++    for image_path in (direct, child, grandchild, excluded):
++        image_path.parent.mkdir(parents=True, exist_ok=True)
++        image_path.write_bytes(b"image")
++
++    discovered = list(_iter_scan_files([root], [excluded.parent], 1, None))
++    assert discovered == [direct, child]
++
++
++def test_iter_scan_files_includes_supported_videos(tmp_path):
++    root = tmp_path / "root"
++    movie = root / "clip.mp4"
++    nested_movie = root / "nested" / "clip.mov"
++    unsupported = root / "notes.txt"
++    for path in (movie, nested_movie, unsupported):
++        path.parent.mkdir(parents=True, exist_ok=True)
++        path.write_bytes(b"media")
++
++    discovered = list(_iter_scan_files([root], [], None, None))
++    assert discovered == [movie, nested_movie]
++
++
++def test_server_shutdown_cancels_running_operations(tmp_path):
++    scan_dir = tmp_path / "photos"
++    scan_dir.mkdir(parents=True, exist_ok=True)
++    cv2.imwrite(str(scan_dir / "test.jpg"), np.zeros((100, 100, 3), dtype=np.uint8))
++
++    init_db(tmp_path / "shutdown_ops.db")
++    session = get_session()
++    try:
++        cfg = Config(session)
++        cfg.set("output_dir", str(tmp_path / "output"))
++        cfg.set("gpu_backend", "cpu")
++    finally:
++        session.close()
++
++    api = BackendApi()
++    server = serve_http(api, TOKEN, os.getpid())
++
++    gate = threading.Event()
++    from facevault.core.ingestion_service import IngestionService
++
++    original_ingest = IngestionService.ingest_file
++
++    def slow_ingest(self, *args, **kwargs):
++        gate.set()
++        time.sleep(1.0)
++        return original_ingest(self, *args, **kwargs)
++
++    IngestionService.ingest_file = slow_ingest
++    try:
++        status, payload = request(server, "POST", "/operations/scan", {"paths": [str(scan_dir)]})
++        assert status == 202
++        op_id = payload["id"]
++        assert gate.wait(timeout=15)
++
++        server.shutdown()
++        server.wait_closed(timeout=5)
++
++        op = api.get_operation(op_id)
++        assert op["cancelled"] is True
++    finally:
++        IngestionService.ingest_file = original_ingest

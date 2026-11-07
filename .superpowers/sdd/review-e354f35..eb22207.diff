@@ -1,0 +1,82 @@
+# Review package: e354f35..eb22207
+
+## Commits
+eb22207 fix: align cancellation error status with session contract
+
+## Files changed
+ .../Services/ScanSessionCoordinatorTests.cs           | 19 ++++++++++++++++++-
+ frontend/Services/ScanSessionCoordinator.cs           |  2 +-
+ 2 files changed, 19 insertions(+), 2 deletions(-)
+
+## Diff
+diff --git a/frontend.tests/Services/ScanSessionCoordinatorTests.cs b/frontend.tests/Services/ScanSessionCoordinatorTests.cs
+index 877fa5f..3157cef 100644
+--- a/frontend.tests/Services/ScanSessionCoordinatorTests.cs
++++ b/frontend.tests/Services/ScanSessionCoordinatorTests.cs
+@@ -77,21 +77,38 @@ public class ScanSessionCoordinatorTests
+     {
+         var (grpc, updates) = CreateControlledGrpc();
+         grpc.StopScanAsync().Returns(Task.FromException<ActionResponse>(new InvalidOperationException("stop failed")));
+         var coordinator = new ScanSessionCoordinator(grpc, () => { });
+         var running = coordinator.StartAsync("x");
+ 
+         await coordinator.CancelAsync();
+ 
+         coordinator.Current.IsRunning.Should().BeTrue();
+         coordinator.Current.IsCancelling.Should().BeFalse();
+-        coordinator.Current.Status.Should().Be("Cancel failed; scan still running");
++        coordinator.Current.Status.Should().Be("Error");
++        updates.Writer.TryComplete();
++        await running;
++    }
++
++    [Fact]
++    public async Task CancelAsync_WhenStopRpcReturnsFailure_KeepsStreamRunningAndPublishesError()
++    {
++        var (grpc, updates) = CreateControlledGrpc();
++        grpc.StopScanAsync().Returns(Task.FromResult(new ActionResponse { Success = false, Message = "stop rejected" }));
++        var coordinator = new ScanSessionCoordinator(grpc, () => { });
++        var running = coordinator.StartAsync("x");
++
++        await coordinator.CancelAsync();
++
++        coordinator.Current.IsRunning.Should().BeTrue();
++        coordinator.Current.IsCancelling.Should().BeFalse();
++        coordinator.Current.Status.Should().Be("Error");
+         updates.Writer.TryComplete();
+         await running;
+     }
+ 
+     [Fact]
+     public async Task CancelAsync_StaleFailureAfterStreamFinished_DoesNotRepublishRunningState()
+     {
+         var (grpc, updates) = CreateControlledGrpc();
+         var stop = new TaskCompletionSource<ActionResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
+         grpc.StopScanAsync().Returns(stop.Task);
+diff --git a/frontend/Services/ScanSessionCoordinator.cs b/frontend/Services/ScanSessionCoordinator.cs
+index eee42c9..f5fd5e0 100644
+--- a/frontend/Services/ScanSessionCoordinator.cs
++++ b/frontend/Services/ScanSessionCoordinator.cs
+@@ -49,21 +49,21 @@ public sealed class ScanSessionCoordinator : IScanSessionCoordinator
+             // terminal update or fails independently.
+             PublishCancellationFailureIfStillRunning();
+         }
+     }
+ 
+     private void PublishCancellationFailureIfStillRunning()
+     {
+         // A terminal stream update owns the final snapshot. A delayed RPC
+         // failure must not resurrect a completed or failed scan.
+         TryPublish(
+-            current => current with { IsRunning = true, IsCancelling = false, Status = "Cancel failed; scan still running" },
++            current => current with { IsRunning = true, IsCancelling = false, Status = "Error" },
+             current => current.IsRunning);
+     }
+ 
+     private async Task RunScanAsync(string path, TaskCompletionSource completion)
+     {
+         _presenter = new ScanProgressPresenter(); _completionRaised = false;
+         Publish(new ScanSessionSnapshot(true, false, path, "Scanning...", null, _presenter.LogText));
+         try
+         {
+             await foreach (var update in _grpc.IngestPhotosAsync(new List<string> { path }))

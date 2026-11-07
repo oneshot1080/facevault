@@ -7,22 +7,20 @@ __pycache__/
 .pytest-*/
 *.egg-info/
 
+# Virtual Environments
+.venv/
+venv/
+.uv-cache/
+
 # .NET build output
 **/[Bb]in/
 **/[Oo]bj/
 
-# Locally exported runtime models and logs
-backend/yolov8n.onnx
-frontend_startup.log
+# Logs & temp
+*.log
+*.tmp
+*.temp
 
-# Caches and temporary directories
-.uv-cache/
+# IDE local state
 .vs/
 .vscode/
-.superpowers/
-
-# GitNexus-generated assistant context
-.claude/
-CLAUDE.md
-AGENTS.md
-.agents/

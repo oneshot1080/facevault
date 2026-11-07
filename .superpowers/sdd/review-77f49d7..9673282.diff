@@ -1,0 +1,172 @@
+# Review package: 77f49d7..9673282
+
+## Commits
+9673282 test: add deterministic scan notification scheduler
+
+## Files changed
+ frontend.tests/FaceVault.Tests.csproj              |  2 ++
+ .../Services/ManualScanNotificationScheduler.cs    | 34 ++++++++++++++++++
+ .../Services/ScanSessionCoordinatorTests.cs        | 42 ++++++++++++++++++++++
+ frontend/Services/IScanNotificationScheduler.cs    |  7 ++++
+ .../Services/SystemScanNotificationScheduler.cs    |  9 +++++
+ 5 files changed, 94 insertions(+)
+
+## Diff
+diff --git a/frontend.tests/FaceVault.Tests.csproj b/frontend.tests/FaceVault.Tests.csproj
+index 4050278..27376e2 100644
+--- a/frontend.tests/FaceVault.Tests.csproj
++++ b/frontend.tests/FaceVault.Tests.csproj
+@@ -31,14 +31,16 @@
+     <Compile Include="..\frontend\Services\StagingPreview.cs" Link="Services\StagingPreview.cs" />
+     <Compile Include="..\frontend\Services\StagingResolutionPolicy.cs" Link="Services\StagingResolutionPolicy.cs" />
+     <Compile Include="..\frontend\Services\ScanDepthPolicy.cs" Link="Services\ScanDepthPolicy.cs" />
+     <Compile Include="..\frontend\Services\ScanProgressPresenter.cs" Link="Services\ScanProgressPresenter.cs" />
+     <Compile Include="..\frontend\Services\AppDataChangeNotifier.cs" Link="Services\AppDataChangeNotifier.cs" />
+     <Compile Include="..\frontend\Services\ScanSessionSnapshot.cs" Link="Services\ScanSessionSnapshot.cs" />
+     <Compile Include="..\frontend\Services\IScanSessionCoordinator.cs" Link="Services\IScanSessionCoordinator.cs" />
+     <Compile Include="..\frontend\Services\ScanSessionCoordinator.cs" Link="Services\ScanSessionCoordinator.cs" />
+     <Compile Include="..\frontend\Services\ScanSessionRegistration.cs" Link="Services\ScanSessionRegistration.cs" />
+     <Compile Include="..\frontend\Services\ScanPageStateMapper.cs" Link="Services\ScanPageStateMapper.cs" />
++    <Compile Include="..\frontend\Services\IScanNotificationScheduler.cs" Link="Services\IScanNotificationScheduler.cs" />
++    <Compile Include="..\frontend\Services\SystemScanNotificationScheduler.cs" Link="Services\SystemScanNotificationScheduler.cs" />
+     <Compile Include="..\frontend\Protos\Photomgmt.cs" Link="Protos\Photomgmt.cs" />
+     <Compile Include="..\frontend\Protos\PhotomgmtGrpc.cs" Link="Protos\PhotomgmtGrpc.cs" />
+   </ItemGroup>
+ </Project>
+diff --git a/frontend.tests/Services/ManualScanNotificationScheduler.cs b/frontend.tests/Services/ManualScanNotificationScheduler.cs
+new file mode 100644
+index 0000000..c6940e3
+--- /dev/null
++++ b/frontend.tests/Services/ManualScanNotificationScheduler.cs
+@@ -0,0 +1,34 @@
++using FaceVault.Services;
++
++namespace FaceVault.Tests.Services;
++
++internal sealed class ManualScanNotificationScheduler : IScanNotificationScheduler
++{
++    private readonly Queue<(TimeSpan Delay, TaskCompletionSource Completion, CancellationToken Token)> _pending = new();
++
++    public DateTimeOffset UtcNow { get; private set; } = DateTimeOffset.UnixEpoch;
++    public int PendingCount => _pending.Count;
++
++    public Task DelayAsync(TimeSpan delay, CancellationToken cancellationToken)
++    {
++        var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
++        _pending.Enqueue((delay, completion, cancellationToken));
++        return completion.Task;
++    }
++
++    public void AdvanceBy(TimeSpan elapsed)
++    {
++        UtcNow += elapsed;
++        var count = _pending.Count;
++        for (var i = 0; i < count; i++)
++        {
++            var pending = _pending.Dequeue();
++            if (pending.Token.IsCancellationRequested)
++                pending.Completion.TrySetCanceled(pending.Token);
++            else if (pending.Delay <= elapsed)
++                pending.Completion.TrySetResult();
++            else
++                _pending.Enqueue((pending.Delay - elapsed, pending.Completion, pending.Token));
++        }
++    }
++}
+diff --git a/frontend.tests/Services/ScanSessionCoordinatorTests.cs b/frontend.tests/Services/ScanSessionCoordinatorTests.cs
+index 0985c43..69e2571 100644
+--- a/frontend.tests/Services/ScanSessionCoordinatorTests.cs
++++ b/frontend.tests/Services/ScanSessionCoordinatorTests.cs
+@@ -1,22 +1,64 @@
+ using FaceVault.Services;
+ using FaceVault.Proto;
+ using FluentAssertions;
+ using NSubstitute;
+ using System.Collections.Generic;
+ using System.Threading.Channels;
+ using Xunit;
+ 
+ namespace FaceVault.Tests.Services;
+ 
++public class ManualScanNotificationSchedulerTests
++{
++    [Fact]
++    public void ManualScheduler_AdvanceBy99Milliseconds_Leaves100MillisecondDelayIncomplete()
++    {
++        var scheduler = new ManualScanNotificationScheduler();
++        var delay = scheduler.DelayAsync(TimeSpan.FromMilliseconds(100), CancellationToken.None);
++
++        scheduler.AdvanceBy(TimeSpan.FromMilliseconds(99));
++
++        delay.IsCompleted.Should().BeFalse();
++        scheduler.UtcNow.Should().Be(DateTimeOffset.UnixEpoch.AddMilliseconds(99));
++    }
++
++    [Fact]
++    public void ManualScheduler_AdvanceByRemainingMillisecond_Completes100MillisecondDelay()
++    {
++        var scheduler = new ManualScanNotificationScheduler();
++        var delay = scheduler.DelayAsync(TimeSpan.FromMilliseconds(100), CancellationToken.None);
++        scheduler.AdvanceBy(TimeSpan.FromMilliseconds(99));
++
++        scheduler.AdvanceBy(TimeSpan.FromMilliseconds(1));
++
++        delay.IsCompletedSuccessfully.Should().BeTrue();
++    }
++
++    [Fact]
++    public void ManualScheduler_AdvanceAfterCancellation_CancelsDelay()
++    {
++        var scheduler = new ManualScanNotificationScheduler();
++        using var cancellation = new CancellationTokenSource();
++        var delay = scheduler.DelayAsync(TimeSpan.FromMilliseconds(100), cancellation.Token);
++        cancellation.Cancel();
++
++        scheduler.AdvanceBy(TimeSpan.FromMilliseconds(100));
++
++        delay.IsCanceled.Should().BeTrue();
++    }
++
++}
++
+ public class ScanSessionCoordinatorTests
+ {
++
+     private static async IAsyncEnumerable<ProgressUpdate> ReadUpdates(ChannelReader<ProgressUpdate> reader)
+     {
+         await foreach (var update in reader.ReadAllAsync()) yield return update;
+     }
+ 
+     private static (IGrpcService Grpc, Channel<ProgressUpdate> Updates) CreateControlledGrpc()
+     {
+         var grpc = Substitute.For<IGrpcService>();
+         var updates = Channel.CreateUnbounded<ProgressUpdate>();
+         grpc.IngestPhotosAsync(Arg.Any<List<string>>()).Returns(_ => ReadUpdates(updates.Reader));
+diff --git a/frontend/Services/IScanNotificationScheduler.cs b/frontend/Services/IScanNotificationScheduler.cs
+new file mode 100644
+index 0000000..a160109
+--- /dev/null
++++ b/frontend/Services/IScanNotificationScheduler.cs
+@@ -0,0 +1,7 @@
++namespace FaceVault.Services;
++
++public interface IScanNotificationScheduler
++{
++    DateTimeOffset UtcNow { get; }
++    Task DelayAsync(TimeSpan delay, CancellationToken cancellationToken);
++}
+diff --git a/frontend/Services/SystemScanNotificationScheduler.cs b/frontend/Services/SystemScanNotificationScheduler.cs
+new file mode 100644
+index 0000000..cd808b8
+--- /dev/null
++++ b/frontend/Services/SystemScanNotificationScheduler.cs
+@@ -0,0 +1,9 @@
++namespace FaceVault.Services;
++
++public sealed class SystemScanNotificationScheduler : IScanNotificationScheduler
++{
++    public DateTimeOffset UtcNow => DateTimeOffset.UtcNow;
++
++    public Task DelayAsync(TimeSpan delay, CancellationToken cancellationToken) =>
++        Task.Delay(delay, cancellationToken);
++}

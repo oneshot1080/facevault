@@ -1,0 +1,102 @@
+# Review package: 9f84dbd..f748b8f
+
+## Commits
+f748b8f fix: reconcile scan cancellation failure state
+
+## Files changed
+ .../Services/ScanSessionCoordinatorTests.cs        | 34 ++++++++++++++++++++++
+ frontend/Services/ScanSessionCoordinator.cs        | 15 ++++++++--
+ 2 files changed, 47 insertions(+), 2 deletions(-)
+
+## Diff
+diff --git a/frontend.tests/Services/ScanSessionCoordinatorTests.cs b/frontend.tests/Services/ScanSessionCoordinatorTests.cs
+index 2a0ade1..9e35f11 100644
+--- a/frontend.tests/Services/ScanSessionCoordinatorTests.cs
++++ b/frontend.tests/Services/ScanSessionCoordinatorTests.cs
+@@ -42,12 +42,46 @@ public class ScanSessionCoordinatorTests
+         snapshot.LogText.Should().BeEmpty();
+     }
+ 
+     [Fact] public async Task StartAsync_UpdatesCurrentWithoutAnySubscriber() { var (grpc, updates) = CreateControlledGrpc(); var coordinator = new ScanSessionCoordinator(grpc, () => { }); var running = coordinator.StartAsync(@"C:\photos"); await updates.Writer.WriteAsync(new ProgressUpdate { Total=10, Processed=4, CurrentFile="four.jpg", StatusMessage="Ingesting file 4/10" }); await WaitUntilAsync(() => coordinator.Current.LatestProgress?.Processed == 4); coordinator.Current.IsRunning.Should().BeTrue(); coordinator.Current.Path.Should().Be(@"C:\photos"); coordinator.Current.LatestProgress!.CurrentFile.Should().Be("four.jpg"); updates.Writer.TryComplete(); await running; }
+     [Fact] public async Task LateReader_SeesLatestSnapshot() { var (grpc, updates) = CreateControlledGrpc(); var coordinator = new ScanSessionCoordinator(grpc, () => { }); var running = coordinator.StartAsync(@"C:\photos"); await updates.Writer.WriteAsync(new ProgressUpdate { Total=8, Processed=3 }); await WaitUntilAsync(() => coordinator.Current.LatestProgress?.Processed == 3); coordinator.Current.LatestProgress!.Processed.Should().Be(3); updates.Writer.TryComplete(); await running; }
+     [Fact] public async Task CancelAsync_SetsCancellingAndCallsBackendOnce() { var (grpc, updates) = CreateControlledGrpc(); var coordinator = new ScanSessionCoordinator(grpc, () => { }); var running = coordinator.StartAsync(@"C:\photos"); await coordinator.CancelAsync(); await grpc.Received(1).StopScanAsync(); coordinator.Current.IsCancelling.Should().BeTrue(); updates.Writer.TryComplete(); await running; }
+     [Fact] public async Task ConcurrentStart_DoesNotOpenSecondStream() { var (grpc, updates) = CreateControlledGrpc(); var coordinator = new ScanSessionCoordinator(grpc, () => { }); var first = coordinator.StartAsync(@"C:\one"); await coordinator.StartAsync(@"C:\two"); grpc.Received(1).IngestPhotosAsync(Arg.Any<List<string>>()); coordinator.Current.Path.Should().Be(@"C:\one"); updates.Writer.TryComplete(); await first; }
+     [Fact] public async Task TerminalSuccess_InvokesCompletionOnce() { var (grpc, updates) = CreateControlledGrpc(); var completed=0; var c=new ScanSessionCoordinator(grpc,()=>completed++); var run=c.StartAsync("x"); await updates.Writer.WriteAsync(new ProgressUpdate { Finished=true, Processed=1, Total=1, StatusMessage="Done"}); updates.Writer.TryComplete(); await run; completed.Should().Be(1); c.Current.Status.Should().Be("Completed"); c.Current.IsRunning.Should().BeFalse(); }
+     [Fact] public async Task TerminalCancellation_DoesNotInvokeCompletion() { var (grpc, updates) = CreateControlledGrpc(); var completed=0; var c=new ScanSessionCoordinator(grpc,()=>completed++); var run=c.StartAsync("x"); await updates.Writer.WriteAsync(new ProgressUpdate { Finished=true, StatusMessage="Scan cancelled"}); updates.Writer.TryComplete(); await run; completed.Should().Be(0); c.Current.Status.Should().Be("Cancelled"); }
+     [Fact] public async Task ExceptionPublishesError() { var grpc=Substitute.For<IGrpcService>(); grpc.IngestPhotosAsync(Arg.Any<List<string>>()).Returns(_ => Throwing()); var c=new ScanSessionCoordinator(grpc,()=>{}); await c.StartAsync("x"); c.Current.Status.Should().Be("Error"); c.Current.IsRunning.Should().BeFalse(); }
++    [Fact]
++    public async Task CancelAsync_WhenStopRpcFails_KeepsStreamRunningAndSurfacesFailure()
++    {
++        var (grpc, updates) = CreateControlledGrpc();
++        grpc.StopScanAsync().Returns(Task.FromException<ActionResponse>(new InvalidOperationException("stop failed")));
++        var coordinator = new ScanSessionCoordinator(grpc, () => { });
++        var running = coordinator.StartAsync("x");
++
++        await coordinator.CancelAsync();
++
++        coordinator.Current.IsRunning.Should().BeTrue();
++        coordinator.Current.IsCancelling.Should().BeFalse();
++        coordinator.Current.Status.Should().Be("Cancel failed; scan still running");
++        updates.Writer.TryComplete();
++        await running;
++    }
++
++    [Fact]
++    public async Task StreamUpdates_KeepCoordinatorLogCappedAtPresenterLimit()
++    {
++        var (grpc, updates) = CreateControlledGrpc();
++        var coordinator = new ScanSessionCoordinator(grpc, () => { });
++        var running = coordinator.StartAsync("x");
++
++        for (var i = 0; i < 205; i++)
++            await updates.Writer.WriteAsync(new ProgressUpdate { StatusMessage = $"line {i}" });
++        updates.Writer.TryComplete();
++        await running;
++
++        var lines = coordinator.Current.LogText.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
++        lines.Should().HaveCount(200);
++        lines[0].Should().Contain("line 5");
++        lines[^1].Should().Contain("line 204");
++    }
+     private static async IAsyncEnumerable<ProgressUpdate> Throwing() { await Task.Yield(); throw new InvalidOperationException("boom"); yield break; }
+ }
+diff --git a/frontend/Services/ScanSessionCoordinator.cs b/frontend/Services/ScanSessionCoordinator.cs
+index c8823d8..3b61a2d 100644
+--- a/frontend/Services/ScanSessionCoordinator.cs
++++ b/frontend/Services/ScanSessionCoordinator.cs
+@@ -28,22 +28,33 @@ public sealed class ScanSessionCoordinator : IScanSessionCoordinator
+         }
+     }
+ 
+     public async Task CancelAsync()
+     {
+         lock (_gate)
+         {
+             if (_activeScan is null || _activeScan.IsCompleted || !Current.IsRunning) return;
+             Publish(Current with { IsCancelling = true, Status = "Cancelling..." });
+         }
+-        try { await _grpc.StopScanAsync(); }
+-        catch { Publish(Current with { IsRunning = false, IsCancelling = false, Status = "Error" }); }
++        try
++        {
++            var response = await _grpc.StopScanAsync();
++            if (!response.Success)
++                Publish(Current with { IsRunning = true, IsCancelling = false, Status = "Cancel failed; scan still running" });
++        }
++        catch
++        {
++            // A failed cancellation RPC does not prove that the streamed scan stopped.
++            // Keep ownership (and IsRunning) with the active stream until it reaches a
++            // terminal update or fails independently.
++            Publish(Current with { IsRunning = true, IsCancelling = false, Status = "Cancel failed; scan still running" });
++        }
+     }
+ 
+     private async Task RunScanAsync(string path)
+     {
+         _presenter = new ScanProgressPresenter(); _completionRaised = false;
+         Publish(new ScanSessionSnapshot(true, false, path, "Scanning...", null, _presenter.LogText));
+         try
+         {
+             await foreach (var update in _grpc.IngestPhotosAsync(new List<string> { path }))
+             {

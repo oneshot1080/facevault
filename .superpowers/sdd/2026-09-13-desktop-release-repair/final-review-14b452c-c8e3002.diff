@@ -1,0 +1,2741 @@
+Commits:
+c8e3002 build: package from provisioned runtime
+647f2cf fix: resolve bundled runtime dependencies
+453d127 fix: version schema repairs
+d0cb043 fix: remove unsupported desktop controls
+173589c build: bundle declared backend runtime
+69dc7d3 docs: plan desktop release repairs
+\nStat:
+ backend/facevault/config.py                        |  28 +--
+ backend/facevault/core/staging_media_service.py    |   9 +-
+ backend/facevault/db/database.py                   |  70 ------
+ backend/facevault/db/migrations/versioned.py       |  47 +++-
+ backend/facevault/main.py                          |  39 ---
+ backend/facevault/service/watcher.py               | 115 ---------
+ backend/facevault/service/windows_service.py       | 206 ---------------
+ backend/pyproject.toml                             |  22 +-
+ backend/requirements.lock                          |  86 +++++++
+ backend/tests/test_cli_commands.py                 |  29 +++
+ backend/tests/test_config.py                       |  18 +-
+ backend/tests/test_dependency_manifest.py          |  73 ++++++
+ backend/tests/test_http_resources.py               |  12 +-
+ backend/tests/test_schema_migration.py             |  24 ++
+ backend/tests/test_staging_media_service.py        |  16 ++
+ build.ps1                                          |  40 ++-
+ .../plans/2026-09-13-desktop-release-repair.md     | 280 +++++++++++++++++++++
+ frontend.tests/FaceVault.Tests.csproj              |   1 +
+ .../Services/BackendRuntimeResolutionTests.cs      |  64 +++++
+ frontend/MainWindow.xaml                           |   2 +-
+ frontend/Services/BackendRuntimeResolution.cs      |  34 +++
+ frontend/Services/BackendStartupCoordinator.cs     |  30 +--
+ frontend/Views/DataPage.xaml                       |  17 +-
+ frontend/Views/DataPage.xaml.cs                    |  81 ------
+ frontend/Views/FoldersPage.xaml                    |  12 +-
+ frontend/Views/FoldersPage.xaml.cs                 |   2 +-
+ frontend/Views/SettingsPage.xaml                   |  51 ----
+ frontend/Views/SettingsPage.xaml.cs                |  69 -----
+ frontend/Views/StagingPage.xaml.cs                 |   2 +-
+ 29 files changed, 755 insertions(+), 724 deletions(-)
+\nDiff:
+diff --git a/backend/facevault/config.py b/backend/facevault/config.py
+index e9e12f5..2f3c855 100644
+--- a/backend/facevault/config.py
++++ b/backend/facevault/config.py
+@@ -22,104 +22,84 @@ THRESHOLD_PRESETS: dict[str, float] = {
+     "loose":  0.40,
+ }
+ 
+ GPU_BACKENDS: list[str] = ["directml", "openvino", "cpu"]
+ 
+ IMAGE_EXTENSIONS: set[str] = {
+     ".jpg", ".jpeg", ".png", ".bmp",
+     ".webp", ".tiff", ".tif",
+     ".heic", ".heif",
+ }
+ 
+ VIDEO_EXTENSIONS: set[str] = {
+     ".mp4", ".avi", ".mov", ".mkv", ".flv",
+ }
+ 
+ DEFAULTS: dict[str, str] = {
+     "output_dir":         DEFAULT_OUTPUT_DIR,
+     "threshold_preset":   "normal",
+     "gpu_backend":        "directml",
+     "gpu_device_id":      "0",
+-    "max_history":        "50",
+-    "scan_delay_secs":    "2",
+-    "watch_enabled":      "false",
+     "unknown_subdir":     "Unknown",
+     "new_faces_subdir":   "New_Faces",
+     "no_face_subdir":     "No_Face",
+     "scan_depth":         "all",
+ }
+ 
+ SETTING_KEYS = set(DEFAULTS) | {
+-    "k_factor", "review_margin", "gpu_execution", "staging_preview_dir",
+-    "watched_folders", "exclude_folders", "gpu_device_id", "scan_delay_secs",
++    "staging_preview_dir",
++    "watched_folders", "exclude_folders", "gpu_device_id",
+ }
+ 
+ 
+ def normalized_path(value: str | os.PathLike[str]) -> Path:
+     """Return a comparable absolute path without requiring it to exist."""
+     return Path(value).expanduser().resolve(strict=False)
+ 
+ 
+ def paths_overlap(left: str | os.PathLike[str], right: str | os.PathLike[str]) -> bool:
+     a, b = normalized_path(left), normalized_path(right)
+     # Path.is_relative_to performs a component-aware comparison and is
+     # case-insensitive on Windows through pathlib's WindowsPath implementation.
+     return a == b or a.is_relative_to(b) or b.is_relative_to(a)
+ 
+ 
+ def validate_setting(key: str, value: Any) -> str:
+     """Validate and normalize one externally supplied setting."""
+     if key not in SETTING_KEYS:
+         raise ValueError(f"Unsupported setting: {key}")
+     text = str(value).strip()
+     if key in {"output_dir", "staging_preview_dir"}:
+         if not text:
+             raise ValueError(f"{key} must not be empty")
+         return str(normalized_path(text))
+     if key in {"threshold_preset"} and text not in THRESHOLD_PRESETS:
+         raise ValueError(f"threshold_preset must be one of: {', '.join(THRESHOLD_PRESETS)}")
+     if key == "gpu_backend" and text not in GPU_BACKENDS:
+         raise ValueError(f"gpu_backend must be one of: {', '.join(GPU_BACKENDS)}")
+-    if key in {"max_history"}:
+-        try:
+-            if int(text) < 1: raise ValueError
+-        except ValueError:
+-            raise ValueError("max_history must be a positive integer") from None
+     if key == "gpu_device_id":
+         try:
+             if int(text) < 0: raise ValueError
+         except ValueError:
+             raise ValueError("gpu_device_id must be a non-negative integer") from None
+-    if key == "scan_delay_secs":
+-        try:
+-            if float(text) < 0: raise ValueError
+-        except ValueError:
+-            raise ValueError("scan_delay_secs must be non-negative") from None
+     if key in {"scan_depth"} and text not in {"all", "top", "1", "2", "3"}:
+         raise ValueError("scan_depth must be all, top, or an integer from 1 to 3")
+-    if key in {"k_factor", "review_margin"}:
+-        try:
+-            number = float(text)
+-        except ValueError:
+-            raise ValueError(f"{key} must be numeric") from None
+-        if not 0 <= number <= 1:
+-            raise ValueError(f"{key} must be between 0 and 1")
+     if key in {"watched_folders", "exclude_folders"}:
+         paths = [p.strip() for p in text.split(",") if p.strip()]
+         return ",".join(str(normalized_path(p)) for p in paths)
+     return text
+ 
+ 
+ def validate_folder_sets(watched: list[str], excluded: list[str], output_dir: str | None = None) -> None:
+     watched_paths = [normalized_path(p) for p in watched if str(p).strip()]
+     excluded_paths = [normalized_path(p) for p in excluded if str(p).strip()]
+     for watch in watched_paths:
+         for exclude in excluded_paths:
+             if paths_overlap(watch, exclude):
+                 raise ValueError(f"watched and excluded folders overlap: {watch} / {exclude}")
+     if output_dir:
+         output = normalized_path(output_dir)
+         if any(paths_overlap(output, watch) for watch in watched_paths):
+             raise ValueError("output directory must not overlap a watched folder")
+ 
+ 
+ # ---------------------------------------------------------------------------
+@@ -185,44 +165,40 @@ class Config:
+             
+         # If it is set to default 0, check if we have multiple GPUs and one is Intel Arc.
+         # Intel Arc is typically device 1 in DirectML if Iris Xe is present.
+         if device_id == 0:
+             try:
+                 import subprocess
+                 cmd = "powershell.exe -Command \"Get-CimInstance Win32_VideoController | Select-Object -ExpandProperty Name\""
+                 res = subprocess.run(cmd, shell=True, capture_output=True, text=True, check=False)
+                 devices = [line.strip().lower() for line in res.stdout.splitlines() if line.strip()]
+                 if len(devices) >= 2:
+                     if any("arc" in dev for dev in devices):
+                         return 1
+             except Exception:
+                 pass
+         return device_id
+ 
+     @property
+     def max_history(self) -> int:
+         return int(self.get("max_history", "50") or 50)
+ 
+-    @property
+-    def scan_delay(self) -> float:
+-        return float(self.get("scan_delay_secs", "2") or 2)
+-
+     @property
+     def unknown_subdir(self) -> str:
+         return self.get("unknown_subdir", "Unknown") or "Unknown"
+ 
+     @property
+     def new_faces_subdir(self) -> str:
+         return self.get("new_faces_subdir", "New_Faces") or "New_Faces"
+ 
+     @property
+     def no_face_subdir(self) -> str:
+         return self.get("no_face_subdir", "No_Face") or "No_Face"
+ 
+     @property
+     def scan_depth(self) -> str:
+         return self.get("scan_depth", "all") or "all"
+ 
+     def ensure_output_dirs(self) -> None:
+         """Create all output sub-directories."""
+         base = self.output_dir
+         for sub in [self.no_face_subdir, "Others"]:
+diff --git a/backend/facevault/core/staging_media_service.py b/backend/facevault/core/staging_media_service.py
+index 11ffe7a..3a8ef03 100644
+--- a/backend/facevault/core/staging_media_service.py
++++ b/backend/facevault/core/staging_media_service.py
+@@ -155,59 +155,52 @@ class StagingMediaService:
+         if not ok:
+             raise OSError(f"Unable to read first video frame: {path}")
+         return Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
+ 
+     @staticmethod
+     def _default_embedding_distance(_item: StagingItem, _path: Path) -> float:
+         """Production callers must inject an embedding comparator; fail closed meanwhile."""
+         return 1.0
+ 
+     def _audit(self, event_type: str, item: StagingItem, after_state: dict) -> None:
+         EventLogRepository(self.session).add_log(
+             event_type=event_type,
+             actor="system",
+             target_type="staging_item",
+             target_id=item.staging_id,
+             trigger_reason={"reason": "staging_media_service"},
+             after_state=after_state,
+         )
+ 
+ 
+-_MANAGED_HASH_CACHE: dict[Path, str] = {}
+-
+-
+ def find_managed_hash(output_dir: Path, preview_dir: Path, file_hash: str) -> Path | None:
+     """Return a matching file only from managed output, never from a preview cache."""
+     output_dir = Path(output_dir).resolve()
+     preview_dir = Path(preview_dir).resolve()
+     if not output_dir.is_dir():
+         return None
+     for root, directories, files in os.walk(output_dir):
+         root = Path(root)
+         directories[:] = sorted(
+             name for name in directories
+             if not is_forbidden_path(root / name, output_dir)
+         )
+         for name in sorted(files):
+             candidate = root / name
+             try:
+                 resolved = candidate.resolve()
+                 if (is_forbidden_path(resolved, output_dir) or not resolved.is_relative_to(output_dir)
+                         or resolved.is_relative_to(preview_dir)):
+                     continue
+-                cached_hash = _MANAGED_HASH_CACHE.get(resolved)
+-                if cached_hash is None:
+-                    cached_hash = _sha256(resolved)
+-                    _MANAGED_HASH_CACHE[resolved] = cached_hash
+-                if cached_hash == file_hash:
++                if _sha256(resolved) == file_hash:
+                     return resolved
+             except OSError:
+                 continue
+     return None
+ 
+ 
+ def _sha256(path: Path) -> str:
+     digest = hashlib.sha256()
+     with path.open("rb") as source:
+         for chunk in iter(lambda: source.read(1024 * 1024), b""):
+             digest.update(chunk)
+     return digest.hexdigest()
+diff --git a/backend/facevault/db/database.py b/backend/facevault/db/database.py
+index 6f9b535..92bb56d 100644
+--- a/backend/facevault/db/database.py
++++ b/backend/facevault/db/database.py
+@@ -84,110 +84,40 @@ def init_db(db_path: Path | None = None) -> None:
+         has_unmigrated = (
+             normalization_session.query(Photo.photo_id)
+             .filter(~Photo.photo_id.in_(normalization_session.query(PhotoLocation.photo_id)))
+             .first()
+             is not None
+         )
+         if has_unmigrated:
+             backfill_photo_locations(normalization_session, config.output_dir)
+         normalize_unresolved_staging_cases(
+             normalization_session,
+             config.output_dir,
+             config.staging_preview_dir,
+         )
+         normalization_session.commit()
+     except Exception:
+         normalization_session.rollback()
+         logger.exception("Legacy staging normalization failed during database startup")
+     finally:
+         normalization_session.close()
+ 
+-    # Run automatic schema migration if persons table exists
+-    from sqlalchemy import inspect, text
+-    inspector = inspect(_engine)
+-    if "persons" in inspector.get_table_names():
+-        columns = [c["name"] for c in inspector.get_columns("persons")]
+-        with _engine.begin() as conn:
+-            if "embedding_centroids" not in columns:
+-                try:
+-                    conn.execute(text("ALTER TABLE persons ADD COLUMN embedding_centroids TEXT"))
+-                    logger.info("Database migration: Added embedding_centroids column to persons table")
+-                    
+-                    if "embedding_mean" in columns:
+-                        rows = conn.execute(text("SELECT id, embedding_mean FROM persons WHERE embedding_mean IS NOT NULL")).fetchall()
+-                        for row in rows:
+-                            person_id, old_mean_str = row
+-                            if old_mean_str:
+-                                try:
+-                                    import json
+-                                    old_mean = json.loads(old_mean_str)
+-                                    if isinstance(old_mean, list):
+-                                        new_centroids = [old_mean]
+-                                        new_centroids_str = json.dumps(new_centroids)
+-                                        conn.execute(
+-                                            text("UPDATE persons SET embedding_centroids = :centroids WHERE id = :id"),
+-                                            {"centroids": new_centroids_str, "id": person_id}
+-                                        )
+-                                except Exception as e:
+-                                    logger.error("Failed to migrate person %d old mean: %s", person_id, e)
+-                except Exception as e:
+-                    logger.error("Database migration for embedding_centroids failed: %s", e)
+-            
+-            # Migration for custom_threshold and dynamic_threshold
+-            if "custom_threshold" not in columns:
+-                try:
+-                    conn.execute(text("ALTER TABLE persons ADD COLUMN custom_threshold FLOAT"))
+-                    logger.info("Database migration: Added custom_threshold column to persons table")
+-                except Exception as e:
+-                    logger.error("Database migration for custom_threshold failed: %s", e)
+-            if "dynamic_threshold" not in columns:
+-                try:
+-                    conn.execute(text("ALTER TABLE persons ADD COLUMN dynamic_threshold FLOAT"))
+-                    logger.info("Database migration: Added dynamic_threshold column to persons table")
+-                except Exception as e:
+-                    logger.error("Database migration for dynamic_threshold failed: %s", e)
+-            if "dynamic_cluster_thresholds" not in columns:
+-                try:
+-                    conn.execute(text("ALTER TABLE persons ADD COLUMN dynamic_cluster_thresholds TEXT"))
+-                    logger.info("Database migration: Added dynamic_cluster_thresholds column to persons table")
+-                except Exception as e:
+-                    logger.error("Database migration for dynamic_cluster_thresholds failed: %s", e)
+-            if "average_similarity" not in columns:
+-                try:
+-                    conn.execute(text("ALTER TABLE persons ADD COLUMN average_similarity FLOAT"))
+-                    logger.info("Database migration: Added average_similarity column to persons table")
+-                except Exception as e:
+-                    logger.error("Database migration for average_similarity failed: %s", e)
+-
+-    # Run self-healing schema migration for person_samples columns
+-    from sqlalchemy import inspect, text
+-    with _engine.begin() as conn:
+-        inspector = inspect(_engine)
+-        if "person_samples" in inspector.get_table_names():
+-            columns = [c["name"] for c in inspector.get_columns("person_samples")]
+-            if "file_size" not in columns:
+-                conn.execute(text("ALTER TABLE person_samples ADD COLUMN file_size INTEGER"))
+-            if "file_mtime" not in columns:
+-                conn.execute(text("ALTER TABLE person_samples ADD COLUMN file_mtime FLOAT"))
+-            if "file_signature" not in columns:
+-                conn.execute(text("ALTER TABLE person_samples ADD COLUMN file_signature TEXT"))
+-
+     _SessionFactory = sessionmaker(bind=_engine, expire_on_commit=False)
+     logger.info(f"Database initialised at {path}")
+ 
+ 
+ def get_session() -> Session:
+     """Return a new Session (caller must close)."""
+     if _SessionFactory is None:
+         init_db()
+     return _SessionFactory()  # type: ignore[misc]
+ 
+ 
+ @contextmanager
+ def session_scope() -> Generator[Session, None, None]:
+     """Context-manager style session with automatic commit/rollback."""
+     session = get_session()
+     try:
+         yield session
+         session.commit()
+     except Exception:
+         session.rollback()
+diff --git a/backend/facevault/db/migrations/versioned.py b/backend/facevault/db/migrations/versioned.py
+index bdc7938..0abb4c8 100644
+--- a/backend/facevault/db/migrations/versioned.py
++++ b/backend/facevault/db/migrations/versioned.py
+@@ -1,31 +1,32 @@
+ """Safe schema migrations for the specification-compliant database."""
+ 
+ from __future__ import annotations
+ 
++import json
+ import shutil
+ from datetime import datetime
+ from pathlib import Path
+ 
+ from sqlalchemy import Engine, inspect, text
+ 
+-CURRENT_SCHEMA_VERSION = 3
++CURRENT_SCHEMA_VERSION = 4
+ 
+ 
+ def backup_database(path: Path) -> Path:
+     """Create a timestamped backup next to an existing SQLite database."""
+     path = Path(path)
+     if not path.exists():
+         raise FileNotFoundError(path)
+     stamp = datetime.utcnow().strftime("%Y%m%d%H%M%S")
+     backup = path.with_name(f"{path.name}.backup-{stamp}")
+     shutil.copy2(path, backup)
+     return backup
+ 
+ 
+ def apply_migrations(engine: Engine) -> None:
+     """Apply idempotent migrations without deleting existing application data."""
+     inspector = inspect(engine)
+     if "schema_versions" not in inspector.get_table_names():
+         with engine.begin() as conn:
+             conn.execute(text(
+                 "CREATE TABLE IF NOT EXISTS schema_versions "
+@@ -168,20 +169,64 @@ def apply_migrations(engine: Engine) -> None:
+                 "CREATE INDEX IF NOT EXISTS ix_photo_locations_photo "
+                 "ON photo_locations(photo_id)"
+             ))
+             conn.execute(text(
+                 "CREATE UNIQUE INDEX IF NOT EXISTS ux_photo_locations_person "
+                 "ON photo_locations(photo_id, person_id)"
+             ))
+             conn.execute(text(
+                 "INSERT INTO schema_versions(version, applied_at) VALUES (3, :ts)"
+             ), {"ts": datetime.utcnow()})
+             conn.execute(text(
+                 "INSERT INTO event_log(ts, event_type, actor, target_type, target_id, "
+                 "before_state, after_state, trigger_reason) "
+                 "VALUES (:ts, 'schema_migration', 'system', 'photo', 0, :before, :after, :reason)"
+             ), {
+                 "ts": datetime.utcnow(),
+                 "before": "{}",
+                 "after": '{"schema_version": 3}',
+                 "reason": '{"algorithm":"versioned_migration","version":3}',
+             })
++
++        if 4 not in applied:
++            add_missing_columns("persons", {
++                "embedding_centroids": "TEXT",
++                "custom_threshold": "FLOAT",
++                "dynamic_threshold": "FLOAT",
++                "dynamic_cluster_thresholds": "TEXT",
++                "average_similarity": "FLOAT",
++            })
++            person_columns = {
++                column["name"]
++                for column in inspect(conn).get_columns("persons")
++            }
++            person_identifier = next(
++                (name for name in ("person_id", "id") if name in person_columns),
++                None,
++            )
++            if person_identifier and "embedding_mean" in person_columns:
++                rows = conn.execute(text(
++                    f"SELECT {person_identifier}, embedding_mean FROM persons "
++                    "WHERE embedding_mean IS NOT NULL"
++                ))
++                for person_id, embedding_mean in rows:
++                    try:
++                        mean = json.loads(embedding_mean)
++                    except (TypeError, ValueError):
++                        continue
++                    if isinstance(mean, list):
++                        conn.execute(text(
++                            f"UPDATE persons SET embedding_centroids = :centroids "
++                            f"WHERE {person_identifier} = :person_id"
++                        ), {
++                            "centroids": json.dumps([mean]),
++                            "person_id": person_id,
++                        })
++
++            add_missing_columns("person_samples", {
++                "file_size": "INTEGER",
++                "file_mtime": "FLOAT",
++                "file_signature": "TEXT",
++            })
++            conn.execute(text(
++                "INSERT INTO schema_versions(version, applied_at) VALUES (4, :ts)"
++            ), {"ts": datetime.utcnow()})
+diff --git a/backend/facevault/main.py b/backend/facevault/main.py
+index 0290619..41fded5 100644
+--- a/backend/facevault/main.py
++++ b/backend/facevault/main.py
+@@ -26,79 +26,40 @@ _CRITICAL_LOG_PATH = Path.home() / ".facevault" / "critical_errors.log"
+ 
+ 
+ def _handle_uncaught_exception(exc_type, exc_value, exc_traceback):
+     logger.critical("Uncaught FaceVault exception", exc_info=(exc_type, exc_value, exc_traceback))
+     try:
+         with _CRITICAL_LOG_PATH.open("a", encoding="utf-8") as handle:
+             import traceback
+             traceback.print_exception(exc_type, exc_value, exc_traceback, file=handle)
+     except Exception:
+         pass
+ 
+ 
+ sys.excepthook = _handle_uncaught_exception
+ 
+ 
+ @click.group()
+ def cli() -> None:
+     """FaceVault — Face-recognition photo organiser for Intel Arc A370M."""
+ 
+ 
+-@cli.command()
+-def service() -> None:
+-    """Run the background watcher service (foreground mode, no Windows Service install)."""
+-    from facevault.db.database import init_db
+-    from facevault.service.windows_service import run_foreground
+-
+-    init_db()
+-    click.echo("Starting FaceVault watcher in foreground... (Ctrl+C to stop)")
+-    run_foreground()
+-
+-
+-@cli.command("install-service")
+-def install_service() -> None:
+-    """Install FaceVault as a Windows Service (requires admin + pywin32)."""
+-    from facevault.service.windows_service import install_service as _install
+-    _install()
+-
+-
+-@cli.command("start-service")
+-def start_service() -> None:
+-    """Start the installed Windows Service."""
+-    from facevault.service.windows_service import start_service as _start
+-    _start()
+-
+-
+-@cli.command("stop-service")
+-def stop_service() -> None:
+-    """Stop the Windows Service."""
+-    from facevault.service.windows_service import stop_service as _stop
+-    _stop()
+-
+-
+-@cli.command("remove-service")
+-def remove_service() -> None:
+-    """Uninstall the Windows Service."""
+-    from facevault.service.windows_service import remove_service as _remove
+-    _remove()
+-
+-
+ @cli.command("run-http")
+ @click.option("--launch-token", envvar="FACEVAULT_LAUNCH_TOKEN", required=True)
+ @click.option("--parent-pid", envvar="FACEVAULT_PARENT_PID", required=True, type=click.IntRange(min=1))
+ def run_http(launch_token: str, parent_pid: int) -> None:
+     """Start the authenticated loopback server for the desktop frontend."""
+     from facevault.db.database import init_db
+     from facevault.service.backend_instance import BackendInstanceLock
+     from facevault.service.http_server import serve_http
+ 
+     if not launch_token:
+         raise click.UsageError("--launch-token must be nonempty")
+     with BackendInstanceLock.acquire() as instance_lock:
+         if not instance_lock.acquired:
+             logger.info("FaceVault backend is already running; skipping duplicate launch")
+             return
+ 
+         init_db()
+         server = serve_http(None, launch_token, parent_pid)
+         click.echo(json.dumps({"status": "ready", "port": server.port}, separators=(",", ":")))
+         try:
+diff --git a/backend/facevault/service/watcher.py b/backend/facevault/service/watcher.py
+deleted file mode 100644
+index cb5e093..0000000
+--- a/backend/facevault/service/watcher.py
++++ /dev/null
+@@ -1,115 +0,0 @@
+-"""Watchdog-based folder watcher that feeds new images to FaceEngine."""
+-from __future__ import annotations
+-
+-import logging
+-import threading
+-import time
+-from pathlib import Path
+-from typing import Callable, Optional, TYPE_CHECKING
+-
+-from watchdog.events import FileCreatedEvent, FileSystemEventHandler
+-from watchdog.observers import Observer
+-
+-if TYPE_CHECKING:
+-    from watchdog.observers.api import BaseObserver
+-
+-logger = logging.getLogger(__name__)
+-
+-
+-class _ImageHandler(FileSystemEventHandler):
+-    SUPPORTED_EXT: frozenset[str] = frozenset({
+-        ".jpg", ".jpeg", ".png", ".bmp",
+-        ".webp", ".tiff", ".tif",
+-    })
+-
+-    def __init__(
+-        self,
+-        exclude_paths: list[Path],
+-        callback: Callable[[Path], None],
+-        delay: float = 2.0,
+-    ) -> None:
+-        super().__init__()
+-        self._exclude_resolved = {p.resolve() for p in exclude_paths}
+-        self._callback = callback
+-        self._delay    = delay
+-        self._pending: dict[str, threading.Timer] = {}
+-        self._lock = threading.Lock()
+-
+-    def on_created(self, event: FileCreatedEvent) -> None:  # type: ignore[override]
+-        if event.is_directory:
+-            return
+-        p = Path(str(event.src_path))
+-        if p.suffix.lower() not in self.SUPPORTED_EXT:
+-            return
+-        # Skip excluded paths
+-        if any(p.resolve().is_relative_to(ex) for ex in self._exclude_resolved):
+-            return
+-        self._schedule(p)
+-
+-    def _schedule(self, p: Path) -> None:
+-        key = str(p)
+-        with self._lock:
+-            if key in self._pending:
+-                self._pending[key].cancel()
+-            timer = threading.Timer(self._delay, self._fire, args=[p])
+-            self._pending[key] = timer
+-            timer.start()
+-
+-    def _fire(self, p: Path) -> None:
+-        with self._lock:
+-            self._pending.pop(str(p), None)
+-        if p.exists():
+-            try:
+-                self._callback(p)
+-            except Exception as exc:
+-                logger.error("Watcher callback error for %s: %s", p, exc)
+-
+-
+-class FolderWatcher:
+-    """Watch multiple directories and call *on_new_image* for each new image file."""
+-
+-    def __init__(
+-        self,
+-        watch_paths:   list[Path],
+-        exclude_paths: list[Path],
+-        on_new_image:  Callable[[Path], None],
+-        delay:         float = 2.0,
+-    ) -> None:
+-        self._watch_paths   = watch_paths
+-        self._exclude_paths = exclude_paths
+-        self._on_new_image  = on_new_image
+-        self._delay         = delay
+-        self._observer: Optional[BaseObserver] = None
+-
+-    def start(self) -> None:
+-        if self._observer and self._observer.is_alive():
+-            logger.warning("Watcher already running")
+-            return
+-
+-        handler = _ImageHandler(
+-            exclude_paths=self._exclude_paths,
+-            callback=self._on_new_image,
+-            delay=self._delay,
+-        )
+-        self._observer = Observer()
+-        for path in self._watch_paths:
+-            path = Path(path)
+-            if path.exists():
+-                self._observer.schedule(handler, str(path), recursive=True)
+-                logger.info("Watching: %s", path)
+-            else:
+-                logger.warning("Watch path not found: %s", path)
+-
+-        self._observer.start()
+-        logger.info("FolderWatcher started")
+-
+-    def stop(self) -> None:
+-        if self._observer:
+-            self._observer.stop()
+-            self._observer.join(timeout=5)
+-            self._observer = None
+-        logger.info("FolderWatcher stopped")
+-
+-    @property
+-    def is_running(self) -> bool:
+-        return self._observer is not None and self._observer.is_alive()
+diff --git a/backend/facevault/service/windows_service.py b/backend/facevault/service/windows_service.py
+deleted file mode 100644
+index 3a02185..0000000
+--- a/backend/facevault/service/windows_service.py
++++ /dev/null
+@@ -1,206 +0,0 @@
+-"""Windows Service for FaceVault watch mode.
+-
+-Usage:
+-    # Install
+-    python -m facevault.service.windows_service install
+-
+-    # Start / Stop / Remove
+-    python -m facevault.service.windows_service start
+-    python -m facevault.service.windows_service stop
+-    python -m facevault.service.windows_service remove
+-
+-Requires: pywin32 (conda install pywin32)
+-"""
+-from __future__ import annotations
+-
+-import logging
+-import sys
+-import time
+-from pathlib import Path
+-
+-logger = logging.getLogger(__name__)
+-
+-SERVICE_NAME         = "FaceVaultWatcher"
+-SERVICE_DISPLAY_NAME = "FaceVault Photo Watcher"
+-SERVICE_DESCRIPTION  = "Monitors designated folders and organises photos by face recognition."
+-
+-
+-def _run_watcher() -> None:
+-    """Bootstrap watcher inside the service process."""
+-    from facevault.db.database import init_db, get_session
+-    from facevault.db.models import ScanFolder, ExcludeFolder
+-    from facevault.config import Config
+-    from facevault.engine.face_engine import FaceEngine, PersonRecord
+-    from facevault.engine.face_engine import FaceEngine
+-    from facevault.engine.organizer import FileOrganizer
+-    from facevault.engine.scanner import PhotoScanner, ScanProgress
+-    from facevault.service.watcher import FolderWatcher
+-    import json
+-    import numpy as np
+-
+-    init_db()
+-    session = get_session()
+-    cfg     = Config(session)
+-
+-    try:
+-        from facevault.audit import log_audit_event
+-        log_audit_event("service_start", {})
+-    except Exception:
+-        pass
+-
+-    engine = FaceEngine(backend=cfg.gpu_backend, threshold=cfg.threshold)
+-    engine.initialize()
+-
+-    def load_persons() -> list[PersonRecord]:
+-        from facevault.db.models import Person
+-        rows = session.query(Person).all()
+-        records = []
+-        for r in rows:
+-            cents = FaceEngine.centroids_from_json(r.embedding_centroids)
+-            records.append(PersonRecord(id=r.id, name=r.name,
+-                                        embedding_centroids=cents,
+-                                        sample_count=r.sample_count))
+-        return records
+-
+-    scanner = PhotoScanner(
+-        engine=engine,
+-        output_dir=Path.home() / "Downloads" / "DEMO",
+-        threshold=cfg.threshold,
+-        unknown_subdir=cfg.unknown_subdir,
+-        new_faces_subdir=cfg.new_faces_subdir,
+-        no_face_subdir=cfg.no_face_subdir,
+-        session=session,
+-        scan_depth=cfg.scan_depth,
+-    )
+-
+-    def on_new_image(img_path: Path) -> None:
+-        from facevault.db.models import Photo
+-        from datetime import datetime
+-        persons = load_persons()
+-        progress = ScanProgress(total=1)
+-        result   = scanner.process_image(img_path, persons, progress)
+-        # Persist to DB
+-        photo = Photo(
+-            original_path=result.photo_path,
+-            current_path=result.dest_path,
+-            person_id=result.person_id,
+-            confidence=result.confidence,
+-            status=result.status,
+-            has_face=result.has_face,
+-            face_count=result.face_count,
+-            processed_at=datetime.utcnow(),
+-        )
+-        session.add(photo)
+-        session.commit()
+-        logger.info("Processed %s → %s", img_path.name, result.status)
+-
+-    scan_rows    = session.query(ScanFolder).filter_by(enabled=True).all()
+-    exclude_rows = session.query(ExcludeFolder).all()
+-    watch_paths   = [Path(r.path) for r in scan_rows]
+-    exclude_paths = [Path(r.path) for r in exclude_rows]
+-
+-    watcher = FolderWatcher(
+-        watch_paths=watch_paths,
+-        exclude_paths=exclude_paths,
+-        on_new_image=on_new_image,
+-        delay=cfg.scan_delay,
+-    )
+-    watcher.start()
+-
+-    try:
+-        while True:
+-            time.sleep(5)
+-    except KeyboardInterrupt:
+-        pass
+-    finally:
+-        watcher.stop()
+-        try:
+-            from facevault.audit import log_audit_event
+-            log_audit_event("service_stop", {})
+-        except Exception:
+-            pass
+-        session.close()
+-
+-
+-# ============================================================
+-# Windows Service wrapper (only active when pywin32 available)
+-# ============================================================
+-
+-try:
+-    import win32service
+-    import win32serviceutil
+-    import win32event
+-    import servicemanager
+-
+-    class FaceVaultService(win32serviceutil.ServiceFramework):
+-        _svc_name_         = SERVICE_NAME
+-        _svc_display_name_ = SERVICE_DISPLAY_NAME
+-        _svc_description_  = SERVICE_DESCRIPTION
+-
+-        def __init__(self, args):
+-            win32serviceutil.ServiceFramework.__init__(self, args)
+-            self._stop_event = win32event.CreateEvent(None, 0, 0, None)
+-
+-        def SvcStop(self):
+-            self.ReportServiceStatus(win32service.SERVICE_STOP_PENDING)
+-            win32event.SetEvent(self._stop_event)
+-
+-        def SvcDoRun(self):
+-            servicemanager.LogMsg(
+-                servicemanager.EVENTLOG_INFORMATION_TYPE,
+-                servicemanager.PYS_SERVICE_STARTED,
+-                (self._svc_name_, ""),
+-            )
+-            import threading
+-            t = threading.Thread(target=_run_watcher, daemon=True)
+-            t.start()
+-            win32event.WaitForSingleObject(self._stop_event, win32event.INFINITE)
+-
+-    _HAS_WIN32 = True
+-
+-except ImportError:
+-    _HAS_WIN32 = False
+-
+-
+-def install_service() -> None:
+-    if not _HAS_WIN32:
+-        print("pywin32 not available. Run: conda install pywin32")
+-        return
+-    sys.argv = [sys.argv[0], "install"]
+-    win32serviceutil.HandleCommandLine(FaceVaultService)  # type: ignore[name-defined]
+-
+-
+-def start_service() -> None:
+-    if not _HAS_WIN32:
+-        print("pywin32 not available.")
+-        return
+-    import subprocess
+-    subprocess.run(["net", "start", SERVICE_NAME], check=True)
+-
+-
+-def stop_service() -> None:
+-    if not _HAS_WIN32:
+-        return
+-    import subprocess
+-    subprocess.run(["net", "stop", SERVICE_NAME], check=False)
+-
+-
+-def remove_service() -> None:
+-    if not _HAS_WIN32:
+-        return
+-    sys.argv = [sys.argv[0], "remove"]
+-    win32serviceutil.HandleCommandLine(FaceVaultService)  # type: ignore[name-defined]
+-
+-
+-def run_foreground() -> None:
+-    """Run watcher in the foreground (no service). Useful for testing."""
+-    _run_watcher()
+-
+-
+-if __name__ == "__main__":
+-    if len(sys.argv) > 1 and sys.argv[1] == "foreground":
+-        run_foreground()
+-    elif _HAS_WIN32:
+-        win32serviceutil.HandleCommandLine(FaceVaultService)  # type: ignore[name-defined]
+-    else:
+-        print("pywin32 not available. Use 'foreground' to run without service.")
+diff --git a/backend/pyproject.toml b/backend/pyproject.toml
+index 3171d57..76d88cb 100644
+--- a/backend/pyproject.toml
++++ b/backend/pyproject.toml
+@@ -1,21 +1,41 @@
+ [build-system]
+ requires = ["setuptools>=61.0", "wheel"]
+ build-backend = "setuptools.build_meta"
+ 
+ [project]
+ name = "facevault"
+ version = "1.0.0"
+ description = "TUI photo organizer with face recognition for Intel Arc A370M"
+-requires-python = ">=3.10"
++requires-python = ">=3.10,<3.13"
++dependencies = [
++    "click==8.4.2",
++    "insightface==1.0.1",
++    "numpy==1.26.4",
++    "onnxruntime-directml==1.23.0; platform_system == 'Windows'",
++    "opencv-python==4.11.0.86",
++    "Pillow==12.3.0",
++    "rich==15.0.0",
++    "scikit-learn==1.7.2",
++    "SQLAlchemy==2.0.51",
++    "sqlite-vec==0.1.9",
++    "textual==8.2.8",
++    "ultralytics==8.4.93",
++]
++
++[project.optional-dependencies]
++dev = [
++    "PyInstaller==6.19.0",
++    "pytest==9.1.1",
++]
+ 
+ [project.scripts]
+ facevault = "facevault.main:cli"
+ 
+ [tool.setuptools.packages.find]
+ where = ["."]
+ include = ["facevault*"]
+ 
+ [tool.pytest.ini_options]
+ markers = [
+     "production: runs local production-model integration coverage",
+ ]
+diff --git a/backend/requirements.lock b/backend/requirements.lock
+new file mode 100644
+index 0000000..4945fec
+--- /dev/null
++++ b/backend/requirements.lock
+@@ -0,0 +1,86 @@
++--extra-index-url https://download.pytorch.org/whl/xpu
++certifi==2026.6.17
++charset-normalizer==3.4.7
++click==8.4.2
++colorama==0.4.6
++coloredlogs==15.0.1
++contourpy==1.3.2
++cycler==0.12.1
++dpcpp-cpp-rt==2026.0.0
++filelock==3.32.3
++flatbuffers==25.12.19
++fonttools==4.63.0
++fsspec==2026.7.0
++greenlet==3.5.3
++humanfriendly==10.0
++idna==3.18
++imageio==2.37.3
++insightface==1.0.1
++intel-cmplr-lib-rt==2026.0.0
++intel-cmplr-lib-ur==2026.0.0
++intel-cmplr-lic-rt==2026.0.0
++intel-opencl-rt==2026.0.0
++intel-openmp==2026.0.0
++intel-pti==0.17.0
++intel-sycl-rt==2026.0.0
++jinja2==3.1.6
++joblib==1.5.3
++kiwisolver==1.5.0
++lazy-loader==0.5
++markdown-it-py==4.2.0
++markupsafe==3.0.3
++matplotlib==3.10.9
++mdit-py-plugins==0.6.1
++mdurl==0.1.2
++mkl==2026.0.0
++ml_dtypes==0.5.4
++mpmath==1.3.0
++networkx==3.4.2
++numpy==1.26.4
++nvidia-ml-py==13.610.43
++onemkl-license==2026.0.0
++onemkl-sycl-blas==2026.0.0
++onemkl-sycl-dft==2026.0.0
++onemkl-sycl-lapack==2026.0.0
++onemkl-sycl-rng==2026.0.0
++onemkl-sycl-sparse==2026.0.0
++onnx==1.22.0
++onnxruntime-directml==1.23.0
++opencv-python==4.11.0.86
++packaging==26.3
++pillow==12.3.0
++platformdirs==4.10.0
++polars==1.42.1
++polars-runtime-32==1.42.1
++protobuf==7.35.1
++psutil==7.2.2
++pyelftools==0.32
++pygments==2.20.0
++pyparsing==3.3.2
++pyreadline3==3.5.6
++python-dateutil==2.9.0.post0
++pyyaml==6.0.3
++requests==2.34.2
++rich==15.0.0
++scikit-image==0.25.2
++scikit-learn==1.7.2
++scipy==1.11.4
++setuptools==84.0.0
++six==1.17.0
++sqlalchemy==2.0.51
++sqlite-vec==0.1.9
++sympy==1.14.0
++tbb==2023.0.0
++tcmlib==1.5.0
++textual==8.2.8
++threadpoolctl==3.6.0
++tifffile==2025.5.10
++torch==2.13.0+xpu
++torchvision==0.28.0+xpu
++tqdm==4.68.3
++triton-xpu==3.7.2
++typing_extensions==4.16.0
++ultralytics==8.4.93
++ultralytics-thop==2.0.20
++umf==1.1.0
++urllib3==2.7.0
+diff --git a/backend/tests/test_cli_commands.py b/backend/tests/test_cli_commands.py
+new file mode 100644
+index 0000000..4f1b019
+--- /dev/null
++++ b/backend/tests/test_cli_commands.py
+@@ -0,0 +1,29 @@
++"""Public CLI surface contracts."""
++from __future__ import annotations
++
++import os
++from pathlib import Path
++import subprocess
++import sys
++
++
++def test_cli_help_does_not_advertise_removed_watcher_commands(tmp_path):
++    environment = os.environ.copy()
++    environment["HOME"] = str(tmp_path)
++    environment["USERPROFILE"] = str(tmp_path)
++
++    result = subprocess.run(
++        [sys.executable, "-m", "facevault.main", "--help"],
++        cwd=Path(__file__).resolve().parents[1],
++        env=environment,
++        capture_output=True,
++        text=True,
++        check=False,
++    )
++
++    assert result.returncode == 0, result.stderr
++    assert "run-http" in result.stdout
++    assert "install-service" not in result.stdout
++    assert "start-service" not in result.stdout
++    assert "stop-service" not in result.stdout
++    assert "remove-service" not in result.stdout
+diff --git a/backend/tests/test_config.py b/backend/tests/test_config.py
+index 2f40180..91d81a4 100644
+--- a/backend/tests/test_config.py
++++ b/backend/tests/test_config.py
+@@ -1,32 +1,48 @@
+ """Focused tests for application configuration defaults."""
+ 
+ from types import SimpleNamespace
+ 
+-from facevault.config import Config, DEFAULTS
++import pytest
++
++from facevault.config import Config, DEFAULTS, validate_setting
+ 
+ 
+ class _Session:
+     def __init__(self, rows=None):
+         self.rows = dict(rows or {})
+ 
+     def get(self, _model, key):
+         return self.rows.get(key)
+ 
+     def add(self, row):
+         self.rows[row.key] = row
+ 
+     def commit(self):
+         pass
+ 
+ 
+ def test_scan_depth_defaults_to_all_for_fresh_config():
+     config = Config(_Session())
+ 
+     assert DEFAULTS["scan_depth"] == "all"
+     assert config.scan_depth == "all"
+ 
+ 
+ def test_scan_depth_preserves_explicit_value():
+     config = Config(_Session({"scan_depth": SimpleNamespace(value="0")}))
+ 
+     assert config.scan_depth == "0"
++
++
++@pytest.mark.parametrize("key, value", [
++    ("refine_trigger_count", "200"),
++    ("person_merge_threshold", "0.32"),
++    ("k_factor", "0.5"),
++    ("review_margin", "0.08"),
++    ("gpu_execution", "true"),
++    ("max_history", "50"),
++    ("scan_delay_secs", "2"),
++])
++def test_removed_settings_are_not_accepted_by_the_backend(key, value):
++    with pytest.raises(ValueError, match="Unsupported setting"):
++        validate_setting(key, value)
+diff --git a/backend/tests/test_dependency_manifest.py b/backend/tests/test_dependency_manifest.py
+new file mode 100644
+index 0000000..289a1b7
+--- /dev/null
++++ b/backend/tests/test_dependency_manifest.py
+@@ -0,0 +1,73 @@
++"""Release dependency-manifest contracts."""
++from __future__ import annotations
++
++import re
++try:
++    import tomllib
++except ModuleNotFoundError:  # Python 3.10
++    import tomli as tomllib
++from pathlib import Path
++
++
++BACKEND = Path(__file__).resolve().parents[1]
++RUNTIME_PACKAGES = {
++    "click",
++    "insightface",
++    "numpy",
++    "onnxruntime-directml",
++    "opencv-python",
++    "pillow",
++    "rich",
++    "scikit-learn",
++    "sqlalchemy",
++    "sqlite-vec",
++    "textual",
++    "ultralytics",
++}
++
++
++def _package_name(requirement: str) -> str:
++    return re.split(r"[<>=!~; ]", requirement, maxsplit=1)[0].lower()
++
++
++def test_supported_backend_dependencies_install_from_project_metadata():
++    project = tomllib.loads((BACKEND / "pyproject.toml").read_text(encoding="utf-8"))["project"]
++
++    declared = {_package_name(requirement) for requirement in project["dependencies"]}
++    assert RUNTIME_PACKAGES <= declared
++
++    dev = {_package_name(requirement) for requirement in project["optional-dependencies"]["dev"]}
++    assert {"pyinstaller", "pytest"} <= dev
++
++
++def test_lock_file_pins_every_declared_runtime_package():
++    project = tomllib.loads((BACKEND / "pyproject.toml").read_text(encoding="utf-8"))["project"]
++    declared = {_package_name(requirement) for requirement in project["dependencies"]}
++    lock_lines = [
++        line.strip()
++        for line in (BACKEND / "requirements.lock").read_text(encoding="utf-8").splitlines()
++        if line.strip() and not line.startswith("#")
++    ]
++
++    package_lines = [line for line in lock_lines if not line.startswith("--")]
++
++    assert lock_lines
++    assert "--extra-index-url https://download.pytorch.org/whl/xpu" in lock_lines
++    assert all(re.match(r"^[A-Za-z0-9_.-]+==[^=\s]+(?:\s*;.+)?$", line) for line in package_lines)
++    assert declared <= {_package_name(requirement) for requirement in package_lines}
++
++
++def test_opencv_pin_remains_compatible_with_the_numpy_runtime():
++    project = tomllib.loads((BACKEND / "pyproject.toml").read_text(encoding="utf-8"))["project"]
++
++    assert "numpy==1.26.4" in project["dependencies"]
++    assert "opencv-python==4.11.0.86" in project["dependencies"]
++
++
++def test_release_build_does_not_mutate_the_selected_python_environment():
++    build_script = (BACKEND.parent / "build.ps1").read_text(encoding="utf-8")
++
++    assert "-m pip install" not in build_script
++    assert '$env:YOLO_AUTOINSTALL = "False"' in build_script
++    assert 'Join-Path "C:\\fv"' in build_script
++    assert "GetTempPath" not in build_script
+diff --git a/backend/tests/test_http_resources.py b/backend/tests/test_http_resources.py
+index 9a802a2..74c7efa 100644
+--- a/backend/tests/test_http_resources.py
++++ b/backend/tests/test_http_resources.py
+@@ -95,61 +95,59 @@ def test_dashboard_reports_current_counts_with_camel_case_fields(resource_server
+         "movedToday",
+     }
+     assert payload | {"dbSizeBytes": "", "recentLogsSummary": []} == {
+         "totalPhotos": 2,
+         "activePersons": 1,
+         "stagingItemsCount": 1,
+         "corruptPhotos": 1,
+         "dbSizeBytes": "",
+         "recentLogsSummary": [],
+         "movedToday": 1,
+     }
+     assert isinstance(payload["dbSizeBytes"], str)
+     assert payload["recentLogsSummary"]
+ 
+ 
+ def test_config_patch_returns_settings_and_rejects_invalid_fields(resource_server):
+     status, payload = request(
+         resource_server,
+         "PATCH",
+         "/config",
+-        {"settings": {"review_margin": "0.08"}},
++        {"settings": {"scan_depth": "3"}},
+     )
+-    assert (status, payload) == (200, {"settings": {"review_margin": "0.08"}})
++    assert (status, payload) == (200, {"settings": {"scan_depth": "3"}})
+ 
+     status, payload = request(resource_server, "GET", "/config")
+     assert status == 200
+-    assert payload["settings"]["review_margin"] == "0.08"
++    assert payload["settings"]["scan_depth"] == "3"
+ 
+     status, payload = request(resource_server, "PATCH", "/config", {"settings": []})
+     assert status == 400
+     assert payload == {"code": "validation_error", "message": "settings must be an object"}
+ 
+     status, payload = request(
+         resource_server,
+         "PATCH",
+-        "/config",
+-        {"settings": {"not_a_setting": "x"}},
++        "/config", {"settings": {"review_margin": "0.08"}},
+     )
+     assert status == 400
+-    assert set(payload) == {"code", "message"}
+-    assert payload["code"] == "validation_error"
++    assert payload == {"code": "validation_error", "message": "Unsupported setting: review_margin"}
+ 
+ 
+ def test_folder_patch_validates_paths_and_round_trips_camel_case(resource_server, tmp_path):
+     watched = tmp_path / "watched"
+     excluded = tmp_path / "excluded"
+     status, payload = request(
+         resource_server,
+         "PATCH",
+         "/folders",
+         {"watchedFolders": [str(watched)], "excludeFolders": [str(excluded)]},
+     )
+     assert (status, payload) == (200, {"success": True, "message": "Folders updated successfully."})
+ 
+     status, payload = request(resource_server, "GET", "/folders")
+     assert (status, payload) == (
+         200,
+         {
+             "watchedFolders": [str(watched.resolve())],
+             "excludeFolders": [str(excluded.resolve())],
+         },
+diff --git a/backend/tests/test_schema_migration.py b/backend/tests/test_schema_migration.py
+index adf963a..5211940 100644
+--- a/backend/tests/test_schema_migration.py
++++ b/backend/tests/test_schema_migration.py
+@@ -1,40 +1,42 @@
++import json
+ from pathlib import Path
+ 
+ from sqlalchemy import create_engine, inspect, text
+ 
+ from facevault.db.database import init_db
+ from facevault.db.migrations import apply_migrations, backup_database
+ from facevault.db.models import EventLog, Photo, SchemaVersion
+ 
+ 
+ def make_v2_database(tmp_path: Path, photo_path: str, file_hash: str):
+     engine = create_engine(f"sqlite:///{tmp_path / 'facevault.sqlite'}")
+     with engine.begin() as conn:
+         conn.execute(text("CREATE TABLE photos (photo_id INTEGER PRIMARY KEY, file_path TEXT NOT NULL, file_hash TEXT NOT NULL UNIQUE, imported_at DATETIME NOT NULL, taken_at DATETIME, width INTEGER, height INTEGER, import_batch_id TEXT, status TEXT)"))
+         conn.execute(text("CREATE TABLE persons (person_id INTEGER PRIMARY KEY, display_name TEXT)"))
+         conn.execute(text("CREATE TABLE event_log (event_id INTEGER PRIMARY KEY, ts DATETIME NOT NULL, event_type TEXT NOT NULL, actor TEXT, target_type TEXT NOT NULL, target_id INTEGER NOT NULL, before_state TEXT, after_state TEXT, trigger_reason TEXT NOT NULL, batch_id TEXT)"))
+         conn.execute(text("CREATE TABLE embeddings (embedding_id INTEGER PRIMARY KEY, vector BLOB NOT NULL, dim INTEGER NOT NULL, model_version_id INTEGER)"))
+         conn.execute(text("CREATE TABLE staging_items (staging_id INTEGER PRIMARY KEY, resolution TEXT, review_state TEXT, created_at DATETIME, photo_id INTEGER, representative_face_id INTEGER, subcluster_id INTEGER, preview_path TEXT, source_state TEXT, tags_json TEXT)"))
+         conn.execute(text("CREATE TABLE schema_versions (version INTEGER PRIMARY KEY, applied_at DATETIME NOT NULL)"))
+         conn.execute(text("INSERT INTO schema_versions(version, applied_at) VALUES (1, CURRENT_TIMESTAMP), (2, CURRENT_TIMESTAMP)"))
+         conn.execute(text("INSERT INTO photos(photo_id, file_path, file_hash, imported_at, status) VALUES (1, :path, :hash, CURRENT_TIMESTAMP, 'active')"), {"path": photo_path, "hash": file_hash})
++        conn.execute(text("INSERT INTO persons(person_id, display_name) VALUES (1, 'Legacy Person')"))
+     return engine
+ 
+ 
+ def test_migration_preserves_existing_rows(tmp_path: Path):
+     db_path = tmp_path / "facevault.sqlite"
+     engine = create_engine(f"sqlite:///{db_path}")
+     with engine.begin() as conn:
+         conn.execute(text("CREATE TABLE photos (photo_id INTEGER PRIMARY KEY, file_path TEXT NOT NULL, file_hash TEXT NOT NULL UNIQUE, imported_at DATETIME NOT NULL, status TEXT)"))
+         conn.execute(text("CREATE TABLE event_log (event_id INTEGER PRIMARY KEY, ts DATETIME NOT NULL, event_type TEXT NOT NULL, actor TEXT, target_type TEXT NOT NULL, target_id INTEGER NOT NULL, before_state TEXT, after_state TEXT, trigger_reason TEXT NOT NULL, batch_id TEXT)"))
+         conn.execute(text("INSERT INTO photos(photo_id, file_path, file_hash, imported_at, status) VALUES (1, 'a.jpg', 'hash-a', CURRENT_TIMESTAMP, 'active')"))
+ 
+     init_db(db_path)
+ 
+     from facevault.db.database import get_session
+     session = get_session()
+     try:
+         assert session.query(Photo).count() == 1
+         assert session.query(SchemaVersion).filter_by(version=1).count() == 1
+         assert session.query(EventLog).filter_by(event_type="schema_migration").count() == 2
+     finally:
+@@ -49,28 +51,50 @@ def test_migration_is_idempotent(tmp_path: Path):
+     apply_migrations(engine)
+     apply_migrations(engine)
+ 
+     with engine.connect() as conn:
+         assert conn.execute(text("SELECT COUNT(*) FROM schema_versions WHERE version = 1")).scalar_one() == 1
+ 
+ 
+ def test_schema_v3_adds_photo_locations_without_losing_photos(tmp_path: Path):
+     engine = make_v2_database(tmp_path, photo_path="legacy.jpg", file_hash="hash-a")
+ 
+     apply_migrations(engine)
+     apply_migrations(engine)
+ 
+     with engine.connect() as conn:
+         assert conn.execute(text("SELECT COUNT(*) FROM photos")).scalar_one() == 1
+         assert conn.execute(text("SELECT COUNT(*) FROM schema_versions WHERE version = 3")).scalar_one() == 1
+         assert conn.execute(text("SELECT COUNT(*) FROM event_log WHERE event_type = 'schema_migration' AND after_state = '{\"schema_version\": 3}'")).scalar_one() == 1
+         assert "photo_locations" in inspect(conn).get_table_names()
+ 
+ 
++def test_schema_v4_moves_legacy_person_columns_into_the_versioned_upgrade(tmp_path: Path):
++    engine = make_v2_database(tmp_path, photo_path="legacy.jpg", file_hash="hash-a")
++    with engine.begin() as conn:
++        conn.execute(text("ALTER TABLE persons ADD COLUMN embedding_mean TEXT"))
++        conn.execute(text("UPDATE persons SET embedding_mean = :mean WHERE person_id = 1"), {"mean": "[0.25, 0.75]"})
++
++    apply_migrations(engine)
++    apply_migrations(engine)
++
++    with engine.connect() as conn:
++        columns = {column["name"] for column in inspect(conn).get_columns("persons")}
++        assert {
++            "embedding_centroids",
++            "custom_threshold",
++            "dynamic_threshold",
++            "dynamic_cluster_thresholds",
++            "average_similarity",
++        } <= columns
++        assert conn.execute(text("SELECT COUNT(*) FROM schema_versions WHERE version = 4")).scalar_one() == 1
++        assert json.loads(conn.execute(text("SELECT embedding_centroids FROM persons WHERE person_id = 1")).scalar_one()) == [[0.25, 0.75]]
++
++
+ def test_backup_database_copies_existing_file(tmp_path: Path):
+     db_path = tmp_path / "facevault.sqlite"
+     db_path.write_bytes(b"sqlite-fixture")
+ 
+     backup = backup_database(db_path)
+ 
+     assert backup.exists()
+     assert backup.read_bytes() == db_path.read_bytes()
+diff --git a/backend/tests/test_staging_media_service.py b/backend/tests/test_staging_media_service.py
+index 5d1ad96..00100a5 100644
+--- a/backend/tests/test_staging_media_service.py
++++ b/backend/tests/test_staging_media_service.py
+@@ -102,30 +102,46 @@ def test_preview_uses_first_video_frame(service, case):
+ 
+     assert preview is not None and preview.is_file()
+ 
+ 
+ def test_hash_relink_rejects_output_symlink_that_escapes_managed_directory(tmp_path):
+     output = tmp_path / "managed-output"
+     output.mkdir()
+     external = tmp_path / "external.jpg"
+     Image.new("RGB", (8, 8), "green").save(external)
+     escaped = output / "escaped.jpg"
+     try:
+         escaped.symlink_to(external)
+     except OSError:
+         pytest.skip("Windows symlink creation is unavailable")
+ 
+     found = find_managed_hash(output, tmp_path / "previews", hashlib.sha256(external.read_bytes()).hexdigest())
+ 
+     assert found is None
+ 
+ 
++def test_hash_relink_rehashes_a_file_replaced_at_the_same_path(tmp_path):
++    output = tmp_path / "managed-output"
++    output.mkdir()
++    preview = tmp_path / "previews"
++    candidate = output / "photo.bin"
++    candidate.write_bytes(b"before")
++    before_hash = hashlib.sha256(candidate.read_bytes()).hexdigest()
++
++    assert find_managed_hash(output, preview, before_hash) == candidate.resolve()
++
++    candidate.write_bytes(b"after")
++    after_hash = hashlib.sha256(candidate.read_bytes()).hexdigest()
++
++    assert find_managed_hash(output, preview, after_hash) == candidate.resolve()
++
++
+ def test_replacement_boundaries_and_confirmed_attachment(service, case, replacement):
+     service.embedding_distance = lambda *_: 0.30
+     assert service.check_replacement(case, replacement).accepted
+     service.embedding_distance = lambda *_: 0.40
+     assert service.check_replacement(case, replacement).confirmation_required
+ 
+     attached = service.attach_replacement(case, replacement, confirmed=True)
+ 
+     assert attached.state == "replacement_attached"
+     assert json.loads(case.payload_json)["replacement_path"] == str(replacement.resolve())
+diff --git a/build.ps1 b/build.ps1
+index aadfc92..adb2413 100644
+--- a/build.ps1
++++ b/build.ps1
+@@ -1,29 +1,65 @@
+-# build.ps1
+-# PowerShell script to build the FaceVault frontend in Release mode.
++param(
++    [string]$PythonExe = $env:FACEVAULT_PYTHON_PATH
++)
++
++$ErrorActionPreference = "Stop"
+ 
+ Write-Host "=============================================" -ForegroundColor Cyan
+ Write-Host " Building FaceVault Frontend (Release Mode)  " -ForegroundColor Cyan
+ Write-Host "=============================================" -ForegroundColor Cyan
+ 
+ $ProjectDir = Join-Path $PSScriptRoot "frontend"
+ $ProjectFile = Join-Path $ProjectDir "FaceVault.csproj"
++$BackendDir = Join-Path $PSScriptRoot "backend"
++
++if ([string]::IsNullOrWhiteSpace($PythonExe)) {
++    throw "Set FACEVAULT_PYTHON_PATH or pass -PythonExe with the Python 3.10 release environment."
++}
++if (-not (Test-Path -LiteralPath $PythonExe)) {
++    throw "Python executable not found: $PythonExe"
++}
+ 
+ Write-Host "Cleaning up previous build directories..." -ForegroundColor Yellow
+ Remove-Item -Path (Join-Path $ProjectDir "bin") -Recurse -Force -ErrorAction SilentlyContinue
+ Remove-Item -Path (Join-Path $ProjectDir "obj") -Recurse -Force -ErrorAction SilentlyContinue
+ 
++Write-Host "Using the selected pre-provisioned backend runtime..." -ForegroundColor Yellow
++
++$PackageRoot = Join-Path "C:\fv" ([guid]::NewGuid().ToString("N").Substring(0, 8))
++$env:YOLO_AUTOINSTALL = "False"
++$PyInstallerArgs = @(
++    "-m", "PyInstaller", "--noconfirm", "--clean", "--onedir",
++    "--name", "facevault-backend", "--paths", $BackendDir,
++    "--distpath", (Join-Path $PackageRoot "dist"),
++    "--workpath", (Join-Path $PackageRoot "work"),
++    "--specpath", (Join-Path $PackageRoot "spec"),
++    "--collect-all", "insightface", "--collect-all", "onnxruntime",
++    "--collect-all", "sqlite_vec", "--collect-all", "ultralytics",
++    (Join-Path $BackendDir "facevault\main.py")
++)
++
++Write-Host "Packaging backend runtime..." -ForegroundColor Yellow
++& $PythonExe @PyInstallerArgs
++if ($LASTEXITCODE -ne 0) { throw "Backend packaging failed with exit code $LASTEXITCODE" }
++
+ Write-Host "Restoring packages..." -ForegroundColor Yellow
+ dotnet restore $ProjectFile
+ 
+ Write-Host "Compiling FaceVault Release binary (win-x64)..." -ForegroundColor Yellow
+ dotnet build $ProjectFile -c Release -r win-x64 -p:Platform=x64
+ 
+ if ($LASTEXITCODE -eq 0) {
+     Write-Host "=============================================" -ForegroundColor Green
+     Write-Host " FaceVault Frontend Build Succeeded!         " -ForegroundColor Green
+     Write-Host "=============================================" -ForegroundColor Green
+     $OutputDir = Join-Path $ProjectDir "bin\x64\Release\net8.0-windows10.0.19041.0\win-x64"
++    $PackagedBackend = Join-Path $PackageRoot "dist\facevault-backend"
++    $BackendOutput = Join-Path $OutputDir "backend"
++    Copy-Item -LiteralPath $PackagedBackend -Destination $BackendOutput -Recurse -Force
++    if (-not (Test-Path -LiteralPath (Join-Path $BackendOutput "facevault-backend.exe"))) {
++        throw "Packaged backend executable was not copied to the release output."
++    }
+     Write-Host "Executables are located in: $OutputDir" -ForegroundColor Gray
+ } else {
+     Write-Error "Build Failed with exit code $LASTEXITCODE"
+ }
+diff --git a/docs/superpowers/plans/2026-09-13-desktop-release-repair.md b/docs/superpowers/plans/2026-09-13-desktop-release-repair.md
+new file mode 100644
+index 0000000..bc5be22
+--- /dev/null
++++ b/docs/superpowers/plans/2026-09-13-desktop-release-repair.md
+@@ -0,0 +1,280 @@
++# FaceVault Desktop Release Repair Implementation Plan
++
++> **For agentic workers:** REQUIRED SUB-SKILL: Use `superpowers:executing-plans` to implement this plan task by task. Steps use checkbox (`- [ ]`) syntax for tracking.
++
++**Goal:** Make the desktop release start one supported local backend from a self-contained build, expose only settings and tools that work, and remove the obsolete watcher path.
++
++**Architecture:** The WinUI executable starts a bundled PyInstaller backend when present and uses an explicit interpreter only for developer runs. The backend remains the existing authenticated loopback HTTP process. Unsupported automatic watching, script launching, and unconnected tuning controls are deleted rather than rebuilt; versioned migrations become the single schema-upgrade path.
++
++**Tech Stack:** Python 3.10+, pip, PyInstaller, existing Click/SQLAlchemy/recognition stack, PowerShell, .NET 8/WinUI, pytest, xUnit.
++
++**Spec:** `docs/superpowers/specs/2026-08-24-codebase-remediation-design.md` and `docs/superpowers/specs/2026-09-04-local-http-transport-design.md`
++
++## Global Constraints
++
++- Keep one authenticated loopback HTTP backend; do not add a Windows service, watcher, second RPC transport, or a second package manager.
++- The release launcher may not reference `C:\\Users\\Admin`, Conda, a source-tree-relative backend, or a developer-only Python path.
++- The release contains the backend executable and its runtime dependencies; the source checkout still supports an explicit `FACEVAULT_PYTHON_PATH` developer override.
++- Settings shown by WinUI must be accepted by `PATCH /config` and must alter real backend behavior; delete controls that fail either test.
++- Do not remove scan, manual staging resolution, persons, library management, or the local HTTP API.
++- Tests use temporary paths/databases only. Do not access the real photo library.
++- Run upstream GitNexus impact before every production-symbol edit. If unavailable, record the failed call and use a scoped Git/source review; run `detect_changes()` before each commit.
++
++---
++
++### Task 1: Declare and lock the backend runtime
++
++**Files:**
++- Modify: `backend/pyproject.toml`
++- Create: `backend/requirements.lock`
++- Create: `backend/tests/test_dependency_manifest.py`
++
++**Interfaces:**
++- `[project].dependencies` lists every direct non-stdlib import used by the supported HTTP backend.
++- `[project.optional-dependencies].dev` contains pytest and PyInstaller.
++- `requirements.lock` is a `pip`-installable exact Windows resolution without editable/local paths.
++
++- [ ] **Step 1: Write the failing dependency contract.**
++
++```python
++def test_supported_runtime_imports_are_declared():
++    project = tomllib.loads((BACKEND / "pyproject.toml").read_text(encoding="utf-8"))["project"]
++    declared = {item.split(";", 1)[0].split("=", 1)[0].split("<", 1)[0].lower()
++                for item in project["dependencies"]}
++    assert {"click", "sqlalchemy", "numpy", "pillow", "opencv-python",
++            "onnxruntime-directml", "insightface", "ultralytics", "sqlite-vec"} <= declared
++```
++
++Add assertions that the dev extra declares `pytest` and `pyinstaller`, and every non-comment line in `requirements.lock` uses an exact `package==version` pin (environment markers allowed).
++
++- [ ] **Step 2: Run the test and confirm red.**
++
++Run: `python -m pytest backend/tests/test_dependency_manifest.py -q --basetemp D:\\tmp\\facevault-deps`
++
++Expected: failure because dependencies, dev extra, and lock file are absent.
++
++- [ ] **Step 3: Add only the supported dependencies.**
++
++Use versions proven by `C:\\Users\\Admin\\miniconda3\\envs\\gpu_env\\python.exe`: Click 8.4.2, SQLAlchemy 2.0.51, NumPy 1.26.4, Pillow 12.3.0, OpenCV 5.0.0.93, ONNX Runtime DirectML 1.23.0, InsightFace 1.0.1, Ultralytics 8.4.93, Rich 15.0.0, Textual 8.2.8, scikit-learn 1.7.2, and sqlite-vec. Do not retain `watchdog`, `pywin32`, gRPC, or protobuf because their corresponding runtime paths are removed.
++
++- [ ] **Step 4: Create the exact lock in an empty temporary environment.**
++
++```powershell
++$envDir = Join-Path $env:TEMP 'facevault-lock'
++py -3.10 -m venv $envDir
++& "$envDir\Scripts\python.exe" -m pip install --upgrade pip
++& "$envDir\Scripts\python.exe" -m pip install ".[dev]"
++& "$envDir\Scripts\python.exe" -m pip freeze --exclude-editable |
++    Sort-Object | Set-Content -Encoding utf8 backend/requirements.lock
++```
++
++Review the generated lock: it must not contain local paths, editable requirements, or unrelated packages.
++
++- [ ] **Step 5: Verify green.**
++
++Create a second empty venv, install `-r backend/requirements.lock`, run `pip check`, then rerun the focused manifest test.
++
++### Task 2: Bundle and resolve one backend launcher
++
++**Files:**
++- Modify: `build.ps1`
++- Modify: `frontend/Services/BackendStartupCoordinator.cs`
++- Modify: `frontend/App.xaml.cs`
++- Create: `frontend.tests/Services/BackendRuntimeResolutionTests.cs`
++- Modify: `frontend.tests/FaceVault.Tests.csproj`
++
++**Interfaces:**
++- `BackendRuntimeResolution.Resolve(appBaseDirectory, pythonOverride)` returns either the packaged `backend/facevault-backend.exe` with no Python interpreter, or a source backend directory plus explicit Python executable.
++- Release output contains `backend/facevault-backend.exe` and all PyInstaller support files.
++- `CreateProcessStartInfo` starts `facevault-backend.exe run-http` in packaged mode and `python -m facevault.main run-http` in source mode, always setting the token and parent PID.
++
++- [ ] **Step 1: Write failing resolver tests.**
++
++```csharp
++[Fact]
++public void Resolve_PrefersPackagedBackendExecutable()
++{
++    var app = CreateAppDirectoryWith("backend", "facevault-backend.exe");
++    var runtime = BackendRuntimeResolution.Resolve(app, pythonOverride: null);
++    runtime.Executable.Should().EndWith(Path.Combine("backend", "facevault-backend.exe"));
++    runtime.IsPackaged.Should().BeTrue();
++}
++
++[Fact]
++public void Resolve_UsesExplicitPythonOnlyForSourceCheckout()
++{
++    var root = CreateSourceCheckout();
++    var runtime = BackendRuntimeResolution.Resolve(Path.Combine(root, "frontend", "bin"), @"D:\\Python\\python.exe");
++    runtime.Executable.Should().Be(@"D:\\Python\\python.exe");
++    runtime.WorkingDirectory.Should().Be(Path.Combine(root, "backend"));
++    runtime.IsPackaged.Should().BeFalse();
++}
++```
++
++Add a source-contract assertion that `BackendStartupCoordinator.cs` contains neither `miniconda` nor `C:\\Users\\Admin`.
++
++- [ ] **Step 2: Run the focused xUnit test and confirm red.**
++
++Run: `dotnet test frontend.tests/FaceVault.Tests.csproj --filter FullyQualifiedName~BackendRuntimeResolutionTests --no-restore`
++
++Expected: compilation failure because `BackendRuntimeResolution` does not exist.
++
++- [ ] **Step 3: Implement filesystem-only resolution.**
++
++Create a small immutable record and resolver. Check `AppContext.BaseDirectory/backend/facevault-backend.exe` first. If absent, search ancestor directories for `backend/pyproject.toml`; accept only `FACEVAULT_PYTHON_PATH` or `python.exe` for that source mode. Throw `FileNotFoundException` with an actionable message when neither layout exists. Do not query Conda, the registry, or a hard-coded administrator path.
++
++- [ ] **Step 4: Build the packaged backend.**
++
++Extend `build.ps1` to install `backend/requirements.lock` into the selected build interpreter, run:
++
++```powershell
++python -m PyInstaller --noconfirm --clean --onedir --name facevault-backend `
++  --paths backend --collect-all insightface --collect-all onnxruntime `
++  --collect-all sqlite_vec backend/facevault/main.py
++```
++
++Then copy `dist/facevault-backend` into the frontend release output as `backend`. Fail the build if `backend/facevault-backend.exe` is not present. No venv copy is permitted because Windows virtual environments are not relocatable runtimes.
++
++- [ ] **Step 5: Verify green.**
++
++Run the focused xUnit tests, `dotnet build frontend/FaceVault.csproj -c Release -r win-x64`, and execute the packaged backend with a temporary launch token until its readiness JSON reports a loopback port.
++
++### Task 3: Make the Settings page truthful
++
++**Files:**
++- Modify: `frontend/Views/SettingsPage.xaml`
++- Modify: `frontend/Views/SettingsPage.xaml.cs`
++- Create: `frontend.tests/Views/SettingsPageContractTests.cs`
++- Modify: `backend/tests/test_config.py`
++
++**Interfaces:**
++- The settings request contains exactly `output_dir` and `scan_depth` unless a remaining control has a verified backend consumer.
++- The page contains no refinement trigger, person merge threshold, `k_factor`, review margin, GPU execution, or unused max-history controls.
++
++- [ ] **Step 1: Add failing contracts.**
++
++```csharp
++[Fact]
++public void SettingsSave_DoesNotSendUnsupportedOrUnusedKeys()
++{
++    var code = ReadFrontend("Views/SettingsPage.xaml.cs");
++    code.Should().NotContain("refine_trigger_count");
++    code.Should().NotContain("person_merge_threshold");
++    code.Should().NotContain("k_factor");
++    code.Should().NotContain("review_margin");
++    code.Should().NotContain("gpu_execution");
++    code.Should().NotContain("max_history");
++}
++```
++
++Add a Python test that `validate_setting` accepts `output_dir` and `scan_depth`, while each deleted UI key raises `ValueError`.
++
++- [ ] **Step 2: Run red.**
++
++Run the new xUnit test and `python -m pytest backend/tests/test_config.py -q --basetemp D:\\tmp\\facevault-config`.
++
++- [ ] **Step 3: Delete the nonfunctional controls and code.**
++
++Remove their XAML fields, default-loading logic, slider handlers, and request entries. Keep the existing backend validation; do not add config properties for settings without a runtime consumer.
++
++- [ ] **Step 4: Verify green.**
++
++Run the focused xUnit and Python tests, then `dotnet build frontend/FaceVault.csproj -c Release -r win-x64`.
++
++### Task 4: Remove watcher and developer-tool product paths
++
++**Files:**
++- Modify: `backend/facevault/main.py`
++- Delete: `backend/facevault/service/windows_service.py`
++- Delete: `backend/facevault/service/watcher.py`
++- Modify: `frontend/Views/DataPage.xaml`
++- Modify: `frontend/Views/DataPage.xaml.cs`
++- Create: `backend/tests/test_cli_commands.py`
++- Create: `frontend.tests/Views/DataPageContractTests.cs`
++
++**Interfaces:**
++- The public CLI exposes `run-http` only; it does not advertise service installation, start, stop, or watcher commands.
++- Data Page remains a read-only person-threshold page and cannot enumerate source-tree scripts or open `cmd.exe`.
++
++- [ ] **Step 1: Add failing absence tests.**
++
++```python
++def test_cli_does_not_advertise_removed_watcher_commands():
++    result = CliRunner().invoke(cli, ["--help"])
++    assert result.exit_code == 0
++    assert "service" not in result.output
++    assert "install-service" not in result.output
++```
++
++```csharp
++[Fact]
++public void DataPage_HasNoDeveloperScriptLauncher()
++{
++    var code = ReadFrontend("Views/DataPage.xaml.cs");
++    code.Should().NotContain("cmd.exe");
++    code.Should().NotContain("FindScriptsDirectory");
++    ReadFrontend("Views/DataPage.xaml").Should().NotContain("RunScriptButton");
++}
++```
++
++- [ ] **Step 2: Run red.**
++
++Run the new pytest and xUnit tests separately; both must fail because the obsolete paths still exist.
++
++- [ ] **Step 3: Delete, do not replace.**
++
++Remove the four Click service commands and their imports, delete the service/watcher modules, and remove the script picker/button and its code-behind. Do not introduce a service flag, a hidden watcher, or a replacement developer console.
++
++- [ ] **Step 4: Verify green.**
++
++Run the focused tests, `python -m facevault.main --help` from `backend`, Python compilation, and the frontend build.
++
++### Task 5: Make migrations versioned and invalidate hash results safely
++
++**Files:**
++- Modify: `backend/facevault/core/staging_media_service.py`
++- Modify: `backend/facevault/db/database.py`
++- Modify: `backend/facevault/db/migrations/versioned.py`
++- Modify: `backend/tests/test_staging_media_service.py`
++- Modify: `backend/tests/test_schema_migration.py`
++
++**Interfaces:**
++- `find_managed_hash` hashes the current file content; a path reused with different bytes cannot return a stale match.
++- `CURRENT_SCHEMA_VERSION` becomes 4; version 4 creates the legacy `persons` and `person_samples` columns once, including `embedding_mean` conversion with either `person_id` or legacy `id` primary keys.
++- `init_db` contains no unversioned `ALTER TABLE` migration block.
++
++- [ ] **Step 1: Add failing cache regression.**
++
++```python
++def test_find_managed_hash_rehashes_a_path_when_its_contents_change(tmp_path):
++    managed = tmp_path / "managed"; managed.mkdir()
++    preview = managed / "preview"; preview.mkdir()
++    photo = managed / "a.jpg"; photo.write_bytes(b"before")
++    assert find_managed_hash(managed, preview, sha256_file(photo)) == photo
++    photo.write_bytes(b"after")
++    assert find_managed_hash(managed, preview, sha256_file(photo)) == photo
++```
++
++Add a legacy SQLite fixture lacking the five `persons` columns and three `person_samples` columns. Assert `apply_migrations` creates all columns, records version 4 exactly once, and converts `embedding_mean` without assuming the primary-key spelling.
++
++- [ ] **Step 2: Run red.**
++
++Run: `python -m pytest backend/tests/test_staging_media_service.py backend/tests/test_schema_migration.py -q --basetemp D:\\tmp\\facevault-migrations`
++
++Expected: the path-reuse test fails because of `_MANAGED_HASH_CACHE`; the schema test fails before version 4 exists.
++
++- [ ] **Step 3: Implement the smallest safe repair.**
++
++Delete `_MANAGED_HASH_CACHE` and hash each candidate while scanning. Move the current `persons` and `person_samples` `ALTER TABLE` logic from `init_db` into the guarded version-4 migration, using inspected column names and parametrized SQL for data conversion. Remove the duplicated startup migration blocks.
++
++- [ ] **Step 4: Verify green.**
++
++Run the focused tests, then `python -m pytest backend/tests/test_migration.py backend/tests/test_location_migration.py -q --basetemp D:\\tmp\\facevault-migrations`.
++
++### Task 6: Release verification and commits
++
++**Files:** only files changed by Tasks 1–5.
++
++- [ ] **Step 1: Review each task boundary.** Run `git diff --check`, `git diff --stat`, and GitNexus `detect_changes(scope:"all")` before each commit. If the GitNexus transport remains unavailable, record its error and review the staged file list plus the affected source entry points.
++- [ ] **Step 2: Commit in four coherent units.** Use `build: bundle declared backend runtime`, `fix: remove unsupported desktop controls`, `chore: remove obsolete watcher tooling`, and `fix: version schema repairs`.
++- [ ] **Step 3: Run final evidence.** Run `dotnet test frontend.tests/FaceVault.Tests.csproj --no-restore`, the non-production Python suite, `python -m compileall -q backend/facevault`, and `build.ps1`. Report the exact passed/failed counts and any hardware-model skips; do not call the release ready if scan acceptance still lacks InsightFace/model assets.
+diff --git a/frontend.tests/FaceVault.Tests.csproj b/frontend.tests/FaceVault.Tests.csproj
+index 10a994e..4d33a68 100644
+--- a/frontend.tests/FaceVault.Tests.csproj
++++ b/frontend.tests/FaceVault.Tests.csproj
+@@ -9,37 +9,38 @@
+   <ItemGroup>
+     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.9.0" />
+     <PackageReference Include="xunit" Version="2.6.6" />
+     <PackageReference Include="xunit.runner.visualstudio" Version="2.5.7">
+       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+       <PrivateAssets>all</PrivateAssets>
+     </PackageReference>
+     <PackageReference Include="FluentAssertions" Version="6.12.0" />
+     <PackageReference Include="NSubstitute" Version="5.1.0" />
+     <PackageReference Include="MediatR" Version="12.2.0" />
+     <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="8.0.1" />
+   </ItemGroup>
+ 
+   <ItemGroup>
+     <Compile Include="..\frontend\Services\IBackendClient.cs" Link="Services\IBackendClient.cs" />
+     <Compile Include="..\frontend\Services\HttpBackendClient.cs" Link="Services\HttpBackendClient.cs" />
+     <Compile Include="..\frontend\Services\BackendContracts.cs" Link="Services\BackendContracts.cs" />
+     <Compile Include="..\frontend\Services\UserActionCommands.cs" Link="Services\UserActionCommands.cs" />
+     <Compile Include="..\frontend\Services\BackendRestartPolicy.cs" Link="Services\BackendRestartPolicy.cs" />
+     <Compile Include="..\frontend\Services\BackendStartupCoordinator.cs" Link="Services\BackendStartupCoordinator.cs" />
++    <Compile Include="..\frontend\Services\BackendRuntimeResolution.cs" Link="Services\BackendRuntimeResolution.cs" />
+     <Compile Include="..\frontend\Services\BackendLifecyclePolicy.cs" Link="Services\BackendLifecyclePolicy.cs" />
+     <Compile Include="..\frontend\Services\StagingPreview.cs" Link="Services\StagingPreview.cs" />
+     <Compile Include="..\frontend\Services\LocalMediaUriPolicy.cs" Link="Services\LocalMediaUriPolicy.cs" />
+     <Compile Include="..\frontend\Services\StagingResolutionPolicy.cs" Link="Services\StagingResolutionPolicy.cs" />
+     <Compile Include="..\frontend\Services\ScanDepthPolicy.cs" Link="Services\ScanDepthPolicy.cs" />
+     <Compile Include="..\frontend\Services\ScanProgressPresenter.cs" Link="Services\ScanProgressPresenter.cs" />
+     <Compile Include="..\frontend\Services\AppDataChangeNotifier.cs" Link="Services\AppDataChangeNotifier.cs" />
+     <Compile Include="..\frontend\Services\ScanSessionSnapshot.cs" Link="Services\ScanSessionSnapshot.cs" />
+     <Compile Include="..\frontend\Services\IScanSessionCoordinator.cs" Link="Services\IScanSessionCoordinator.cs" />
+     <Compile Include="..\frontend\Services\ScanSessionCoordinator.cs" Link="Services\ScanSessionCoordinator.cs" />
+     <Compile Include="..\frontend\Services\ScanSessionRegistration.cs" Link="Services\ScanSessionRegistration.cs" />
+     <Compile Include="..\frontend\Services\ScanPageStateMapper.cs" Link="Services\ScanPageStateMapper.cs" />
+     <Compile Include="..\frontend\Services\ScanPageDispatchPolicy.cs" Link="Services\ScanPageDispatchPolicy.cs" />
+     <Compile Include="..\frontend\Services\IScanNotificationScheduler.cs" Link="Services\IScanNotificationScheduler.cs" />
+     <Compile Include="..\frontend\Services\SystemScanNotificationScheduler.cs" Link="Services\SystemScanNotificationScheduler.cs" />
+   </ItemGroup>
+ </Project>
+diff --git a/frontend.tests/Services/BackendRuntimeResolutionTests.cs b/frontend.tests/Services/BackendRuntimeResolutionTests.cs
+new file mode 100644
+index 0000000..6f182f5
+--- /dev/null
++++ b/frontend.tests/Services/BackendRuntimeResolutionTests.cs
+@@ -0,0 +1,64 @@
++using System;
++using System.IO;
++using FaceVault.Services;
++using FluentAssertions;
++using Xunit;
++
++namespace FaceVault.Tests.Services;
++
++public sealed class BackendRuntimeResolutionTests
++{
++    [Fact]
++    public void Resolve_PrefersPackagedBackendExecutable()
++    {
++        var root = CreateDirectory();
++        try
++        {
++            var appBase = Path.Combine(root, "app");
++            var backend = Path.Combine(appBase, "backend");
++            Directory.CreateDirectory(backend);
++            File.WriteAllText(Path.Combine(backend, "facevault-backend.exe"), string.Empty);
++
++            var runtime = BackendRuntimeResolution.Resolve(appBase, pythonOverride: null);
++
++            runtime.IsPackaged.Should().BeTrue();
++            runtime.Executable.Should().Be(Path.Combine(backend, "facevault-backend.exe"));
++            runtime.WorkingDirectory.Should().Be(backend);
++        }
++        finally
++        {
++            Directory.Delete(root, recursive: true);
++        }
++    }
++
++    [Fact]
++    public void Resolve_UsesExplicitPythonForSourceCheckout()
++    {
++        var root = CreateDirectory();
++        try
++        {
++            var appBase = Path.Combine(root, "frontend", "bin");
++            var backend = Path.Combine(root, "backend");
++            Directory.CreateDirectory(appBase);
++            Directory.CreateDirectory(backend);
++            File.WriteAllText(Path.Combine(backend, "pyproject.toml"), "[project]");
++
++            var runtime = BackendRuntimeResolution.Resolve(appBase, @"D:\Python\python.exe");
++
++            runtime.IsPackaged.Should().BeFalse();
++            runtime.Executable.Should().Be(@"D:\Python\python.exe");
++            runtime.WorkingDirectory.Should().Be(backend);
++        }
++        finally
++        {
++            Directory.Delete(root, recursive: true);
++        }
++    }
++
++    private static string CreateDirectory()
++    {
++        var path = Path.Combine(Path.GetTempPath(), "facevault-tests", Guid.NewGuid().ToString("N"));
++        Directory.CreateDirectory(path);
++        return path;
++    }
++}
+diff --git a/frontend/MainWindow.xaml b/frontend/MainWindow.xaml
+index 7e71d9b..fcf4910 100644
+--- a/frontend/MainWindow.xaml
++++ b/frontend/MainWindow.xaml
+@@ -15,41 +15,41 @@
+                     
+                     <!-- Selected State -->
+                     <SolidColorBrush x:Key="NavigationViewItemBackgroundSelected" Color="#1E1B4B" />
+                     <SolidColorBrush x:Key="NavigationViewItemBackgroundSelectedPointerOver" Color="#1E1B4B" />
+                     <SolidColorBrush x:Key="NavigationViewItemBackgroundSelectedPressed" Color="#1E1B4B" />
+                     <SolidColorBrush x:Key="NavigationViewItemForegroundSelected" Color="#A78BFA" />
+                     <SolidColorBrush x:Key="NavigationViewItemForegroundSelectedPointerOver" Color="#A78BFA" />
+                     <SolidColorBrush x:Key="NavigationViewItemForegroundSelectedPressed" Color="#A78BFA" />
+                     
+                     <!-- Idle/Hover state of non-selected items -->
+                     <SolidColorBrush x:Key="NavigationViewItemForeground" Color="#94A3B8" />
+                     <SolidColorBrush x:Key="NavigationViewItemBackgroundPointerOver" Color="#1E1E30" />
+                     <SolidColorBrush x:Key="NavigationViewItemForegroundPointerOver" Color="#C4B5FD" />
+                 </ResourceDictionary>
+             </NavigationView.Resources>
+             <NavigationView.MenuItems>
+                 <NavigationViewItem Content="Dashboard" Tag="Dashboard" Icon="Home" />
+                 <NavigationViewItem Content="Staging Area" Tag="Staging" Icon="People" />
+                 <NavigationViewItem Content="Identity Manager" Tag="Persons" Icon="Contact" />
+                 <NavigationViewItem Content="Folder Scanner" Tag="Scan" Icon="Find" />
+-                <NavigationViewItem Content="Folders" Tag="Folders" Icon="Folder" />
++                <NavigationViewItem Content="Scan Sources" Tag="Folders" Icon="Folder" />
+                 <NavigationViewItem Content="Event Logs" Tag="History" Icon="Document" />
+                 <NavigationViewItem Content="System Audit Logs" Tag="AuditLog" Icon="List" />
+                 <NavigationViewItem Content="GPU Hardware &amp; Benchmark" Tag="GpuTest">
+                     <NavigationViewItem.Icon>
+                         <FontIcon Glyph="&#xE902;"/>
+                     </NavigationViewItem.Icon>
+                 </NavigationViewItem>
+                 <NavigationViewItem Content="Data Analytics" Tag="Data">
+                     <NavigationViewItem.Icon>
+                         <FontIcon Glyph="&#xE9F9;"/>
+                     </NavigationViewItem.Icon>
+                 </NavigationViewItem>
+                 <NavigationViewItem Content="Settings" Tag="Settings" Icon="Setting" />
+             </NavigationView.MenuItems>
+             <NavigationView.PaneFooter>
+                 <Border Background="#1E1E30" BorderThickness="0,1,0,0" BorderBrush="#2D2D44" Padding="12,8">
+                     <StackPanel Spacing="4">
+                         <TextBlock Text="GPU" Foreground="{ThemeResource TextSecondaryBrush}" FontSize="10"/>
+                         <TextBlock x:Name="GpuNameText" Text="—" Foreground="{ThemeResource TextPrimaryBrush}" FontSize="11" TextTrimming="CharacterEllipsis"/>
+                         <ProgressBar x:Name="GpuLoadBar" Height="4" IsIndeterminate="False" Background="#1A1A2E" Foreground="#A78BFA"/>
+diff --git a/frontend/Services/BackendRuntimeResolution.cs b/frontend/Services/BackendRuntimeResolution.cs
+new file mode 100644
+index 0000000..943af88
+--- /dev/null
++++ b/frontend/Services/BackendRuntimeResolution.cs
+@@ -0,0 +1,34 @@
++using System;
++using System.IO;
++
++namespace FaceVault.Services;
++
++public sealed record BackendRuntime(string Executable, string WorkingDirectory, bool IsPackaged);
++
++public static class BackendRuntimeResolution
++{
++    public static BackendRuntime Resolve(string appBaseDirectory, string? pythonOverride)
++    {
++        var baseDirectory = Path.GetFullPath(appBaseDirectory);
++        var packagedBackend = Path.Combine(baseDirectory, "backend");
++        var packagedExecutable = Path.Combine(packagedBackend, "facevault-backend.exe");
++        if (File.Exists(packagedExecutable))
++            return new BackendRuntime(packagedExecutable, packagedBackend, IsPackaged: true);
++
++        var sourceBackend = FindSourceBackend(baseDirectory)
++            ?? throw new FileNotFoundException("FaceVault backend was not found beside the app or in this source checkout.");
++        var python = string.IsNullOrWhiteSpace(pythonOverride) ? "python.exe" : pythonOverride;
++        return new BackendRuntime(python, sourceBackend, IsPackaged: false);
++    }
++
++    private static string? FindSourceBackend(string startDirectory)
++    {
++        for (var directory = new DirectoryInfo(startDirectory); directory != null; directory = directory.Parent)
++        {
++            var backend = Path.Combine(directory.FullName, "backend");
++            if (File.Exists(Path.Combine(backend, "pyproject.toml")))
++                return backend;
++        }
++        return null;
++    }
++}
+diff --git a/frontend/Services/BackendStartupCoordinator.cs b/frontend/Services/BackendStartupCoordinator.cs
+index 80ab560..9c070a7 100644
+--- a/frontend/Services/BackendStartupCoordinator.cs
++++ b/frontend/Services/BackendStartupCoordinator.cs
+@@ -96,66 +96,50 @@ public sealed class BackendStartupCoordinator
+                 parsedPort <= 0 || parsedPort > 65535)
+             {
+                 return false;
+             }
+ 
+             port = parsedPort;
+             return true;
+         }
+         catch
+         {
+             return false;
+         }
+     }
+ 
+     public static ProcessStartInfo CreateProcessStartInfo(
+         string token,
+         int parentPid,
+         string? workingDir = null,
+         string? customPythonPath = null)
+     {
+-        var pythonExe = customPythonPath;
+-        if (string.IsNullOrWhiteSpace(pythonExe))
+-        {
+-            pythonExe = Environment.GetEnvironmentVariable("FACEVAULT_PYTHON_PATH");
+-        }
+-        if (string.IsNullOrWhiteSpace(pythonExe))
+-        {
+-            const string devCondaPath = @"C:\Users\Admin\miniconda3\envs\gpu_env\python.exe";
+-            if (File.Exists(devCondaPath))
+-                pythonExe = devCondaPath;
+-            else
+-                pythonExe = "python";
+-        }
+-
+-        var resolvedWorkingDir = workingDir;
+-        if (string.IsNullOrWhiteSpace(resolvedWorkingDir))
+-        {
+-            resolvedWorkingDir = Path.GetFullPath(
+-                Path.Combine(AppDomain.CurrentDomain.BaseDirectory, @"..\..\..\..\..\..\backend"));
+-        }
++        var pythonOverride = customPythonPath ?? Environment.GetEnvironmentVariable("FACEVAULT_PYTHON_PATH");
++        var runtime = BackendRuntimeResolution.Resolve(
++            workingDir ?? AppContext.BaseDirectory,
++            pythonOverride);
+ 
+         var startInfo = new ProcessStartInfo
+         {
+-            FileName = pythonExe,
+-            Arguments = "-m facevault.main run-http",
+-            WorkingDirectory = resolvedWorkingDir,
++            FileName = runtime.Executable,
++            Arguments = runtime.IsPackaged ? "run-http" : "-m facevault.main run-http",
++            WorkingDirectory = runtime.WorkingDirectory,
+             CreateNoWindow = true,
+             UseShellExecute = false,
+             RedirectStandardOutput = true,
+             RedirectStandardError = true,
+         };
+ 
+         startInfo.EnvironmentVariables["FACEVAULT_LAUNCH_TOKEN"] = token;
+         startInfo.EnvironmentVariables["FACEVAULT_PARENT_PID"] = parentPid.ToString();
+         return startInfo;
+     }
+ 
+     public static async Task<int> ReadReadinessPortAsync(TextReader reader, CancellationToken cancellationToken = default)
+     {
+         while (true)
+         {
+             cancellationToken.ThrowIfCancellationRequested();
+             var line = await reader.ReadLineAsync(cancellationToken);
+             if (line == null)
+             {
+                 throw new InvalidOperationException("Backend process closed stdout without reporting readiness.");
+diff --git a/frontend/Views/DataPage.xaml b/frontend/Views/DataPage.xaml
+index 20022ae..5fda6bc 100644
+--- a/frontend/Views/DataPage.xaml
++++ b/frontend/Views/DataPage.xaml
+@@ -1,78 +1,65 @@
+ <!-- FaceVault/Views/DataPage.xaml -->
+ <Page
+     x:Class="FaceVault.Views.DataPage"
+     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+     mc:Ignorable="d">
+ 
+     <Grid Margin="24">
+         <Grid.RowDefinitions>
+             <RowDefinition Height="Auto"/>
+             <RowDefinition Height="Auto"/>
+             <RowDefinition Height="*"/>
+             <RowDefinition Height="Auto"/>
+         </Grid.RowDefinitions>
+ 
+         <!-- Header -->
+         <TextBlock Grid.Row="0" Text="Data Analytics &amp; Thresholds" Style="{ThemeResource TitleTextBlockStyle}" Foreground="{ThemeResource AccentLightPurpleBrush}" Margin="0,0,0,24"/>
+ 
+-        <!-- Analytics and Scripts Trigger -->
++        <!-- Analytics -->
+         <Grid Grid.Row="1" ColumnSpacing="16" Margin="0,0,0,20">
+-            <Grid.ColumnDefinitions>
+-                <ColumnDefinition Width="*"/>
+-                <ColumnDefinition Width="Auto"/>
+-            </Grid.ColumnDefinitions>
+-
+             <!-- EER Display Card -->
+-            <Border Grid.Column="0" Background="{ThemeResource PanelBackgroundBrush}" BorderBrush="{ThemeResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="16">
++            <Border Background="{ThemeResource PanelBackgroundBrush}" BorderBrush="{ThemeResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="16">
+                 <Grid ColumnSpacing="12">
+                     <Grid.ColumnDefinitions>
+                         <ColumnDefinition Width="*"/>
+                         <ColumnDefinition Width="*"/>
+                         <ColumnDefinition Width="*"/>
+                     </Grid.ColumnDefinitions>
+                     <StackPanel Grid.Column="0" Spacing="4">
+                         <TextBlock Text="Optimal EER Threshold" Foreground="{ThemeResource TextSecondaryBrush}" Style="{ThemeResource CaptionTextBlockStyle}"/>
+                         <TextBlock x:Name="EerValueText" Text="Not measured" Style="{ThemeResource SubtitleTextBlockStyle}" Foreground="{ThemeResource AccentLightPurpleBrush}" FontWeight="Bold"/>
+                     </StackPanel>
+                     <StackPanel Grid.Column="1" Spacing="4">
+                         <TextBlock Text="Target FAR" Foreground="{ThemeResource TextSecondaryBrush}" Style="{ThemeResource CaptionTextBlockStyle}"/>
+                         <TextBlock x:Name="FarValueText" Text="Not measured" Style="{ThemeResource SubtitleTextBlockStyle}" Foreground="#10B981" FontWeight="Bold"/>
+                     </StackPanel>
+                     <StackPanel Grid.Column="2" Spacing="4">
+                         <TextBlock Text="Target FRR" Foreground="{ThemeResource TextSecondaryBrush}" Style="{ThemeResource CaptionTextBlockStyle}"/>
+                         <TextBlock x:Name="FrrValueText" Text="Not measured" Style="{ThemeResource SubtitleTextBlockStyle}" Foreground="#EF4444" FontWeight="Bold"/>
+                     </StackPanel>
+                 </Grid>
+             </Border>
+ 
+-            <!-- Scripts Card -->
+-            <Border Grid.Column="1" Background="{ThemeResource PanelBackgroundBrush}" BorderBrush="{ThemeResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="16" Width="280">
+-                <StackPanel Spacing="8">
+-                    <TextBlock Text="Scripts" Style="{ThemeResource BodyTextBlockStyle}" Foreground="{ThemeResource AccentLightPurpleBrush}" FontWeight="SemiBold"/>
+-                    <ComboBox x:Name="ScriptsComboBox" PlaceholderText="Select a script" HorizontalAlignment="Stretch" Background="#1A1A2E" Foreground="White" BorderBrush="{ThemeResource BorderBrush}"/>
+-                    <Button x:Name="RunScriptButton" Content="🚀 Run Script" Click="RunScriptButton_Click" Background="{ThemeResource AccentPurpleBrush}" Foreground="White" BorderBrush="Transparent" HorizontalAlignment="Stretch"/>
+-                </StackPanel>
+-            </Border>
+         </Grid>
+ 
+         <!-- Person-Level Custom Threshold Grid -->
+         <Border Grid.Row="2" Background="{ThemeResource PanelBackgroundBrush}" BorderBrush="{ThemeResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="16">
+             <Grid RowSpacing="12">
+                 <Grid.RowDefinitions>
+                     <RowDefinition Height="Auto"/>
+                     <RowDefinition Height="*"/>
+                 </Grid.RowDefinitions>
+ 
+                 <TextBlock Grid.Row="0" Text="Identity Threshold Tuner" Style="{ThemeResource SubtitleTextBlockStyle}" Foreground="{ThemeResource AccentLightPurpleBrush}" FontWeight="SemiBold"/>
+ 
+                 <ListView Grid.Row="1" x:Name="PersonsThresholdListView" Background="Transparent" SelectionMode="None">
+                     <ListView.HeaderTemplate>
+                         <DataTemplate>
+                             <Grid Padding="12,4" Background="#181824" CornerRadius="4" Margin="0,0,0,8">
+                                 <Grid.ColumnDefinitions>
+                                     <ColumnDefinition Width="60"/>
+                                     <ColumnDefinition Width="200"/>
+                                     <ColumnDefinition Width="120"/>
+diff --git a/frontend/Views/DataPage.xaml.cs b/frontend/Views/DataPage.xaml.cs
+index 2a98da6..cf994bc 100644
+--- a/frontend/Views/DataPage.xaml.cs
++++ b/frontend/Views/DataPage.xaml.cs
+@@ -1,175 +1,94 @@
+ // FaceVault/Views/DataPage.xaml.cs
+ using System;
+-using System.Collections.Generic;
+ using System.Collections.ObjectModel;
+ using System.Threading.Tasks;
+ using Microsoft.UI.Xaml;
+ using Microsoft.UI.Xaml.Controls;
+ using FaceVault.Services;
+ 
+ namespace FaceVault.Views
+ {
+     public class PersonThresholdItem
+     {
+         public int Id { get; set; }
+         public string Name { get; set; } = "";
+         public double AverageSimilarity { get; set; }
+         public double DynamicThreshold { get; set; }
+         public string CustomThresholdText { get; set; } = "";
+         
+         public string AverageSimilarityText => AverageSimilarity.ToString("F4");
+         public string DynamicThresholdText => DynamicThreshold.ToString("F4");
+     }
+ 
+     public partial class DataPage : Page
+     {
+         private readonly IBackendClient _backendClient;
+         private readonly ObservableCollection<PersonThresholdItem> _persons = new();
+ 
+         public DataPage()
+         {
+             this.InitializeComponent();
+             _backendClient = App.BackendClient;
+             PersonsThresholdListView.ItemsSource = _persons;
+ 
+             this.Loaded += DataPage_Loaded;
+         }
+ 
+         private async void DataPage_Loaded(object sender, RoutedEventArgs e)
+         {
+-            PopulateScripts();
+             await LoadAnalyticsAsync();
+             await LoadPersonsAsync();
+         }
+ 
+-        private string FindScriptsDirectory()
+-        {
+-            var dir = new System.IO.DirectoryInfo(System.AppDomain.CurrentDomain.BaseDirectory);
+-            while (dir != null)
+-            {
+-                var target = System.IO.Path.Combine(dir.FullName, "scripts");
+-                if (System.IO.Directory.Exists(target))
+-                {
+-                    return target;
+-                }
+-                dir = dir.Parent;
+-            }
+-            return System.IO.Path.GetFullPath(System.IO.Path.Combine(System.AppDomain.CurrentDomain.BaseDirectory, @"..\..\..\..\..\scripts"));
+-        }
+-
+-        private void PopulateScripts()
+-        {
+-            try
+-            {
+-                var scriptsDir = FindScriptsDirectory();
+-                if (System.IO.Directory.Exists(scriptsDir))
+-                {
+-                    var files = System.IO.Directory.GetFiles(scriptsDir, "*.py");
+-                    var scriptNames = new List<string>();
+-                    foreach (var file in files)
+-                    {
+-                        scriptNames.Add(System.IO.Path.GetFileName(file));
+-                    }
+-                    ScriptsComboBox.ItemsSource = scriptNames;
+-                    if (scriptNames.Count > 0)
+-                    {
+-                        ScriptsComboBox.SelectedIndex = 0;
+-                    }
+-                }
+-                else
+-                {
+-                    StatusText.Text = $"Scripts folder not found at: {scriptsDir}";
+-                }
+-            }
+-            catch (Exception ex)
+-            {
+-                StatusText.Text = $"Error reading scripts folder: {ex.Message}";
+-            }
+-        }
+-
+         private Task LoadAnalyticsAsync()
+         {
+             EerValueText.Text = "Not measured";
+             FarValueText.Text = "Not measured";
+             FrrValueText.Text = "Not measured";
+             return Task.CompletedTask;
+         }
+ 
+         private async Task LoadPersonsAsync()
+         {
+             try
+             {
+                 _persons.Clear();
+                 var pList = await _backendClient.GetPersonsAsync();
+                 foreach (var p in pList.Items)
+                 {
+                     _persons.Add(new PersonThresholdItem
+                     {
+                         Id = p.Id,
+                         Name = p.Name,
+                         AverageSimilarity = p.AverageSimilarity,
+                         DynamicThreshold = p.DynamicThreshold ?? 0,
+                         CustomThresholdText = p.CustomThreshold is null or < 0 ? "" : p.CustomThreshold.Value.ToString("F4")
+                     });
+                 }
+             }
+             catch (Exception ex)
+             {
+                 StatusText.Text = $"Error loading persons: {ex.Message}";
+             }
+         }
+ 
+-        private void RunScriptButton_Click(object sender, RoutedEventArgs e)
+-        {
+-            var selectedScript = ScriptsComboBox.SelectedItem as string;
+-            if (string.IsNullOrEmpty(selectedScript))
+-            {
+-                StatusText.Text = "Please select a script to run.";
+-                return;
+-            }
+-
+-            try
+-            {
+-                var pythonExe = @"C:\Users\Admin\miniconda3\envs\gpu_env\python.exe";
+-                var scriptsDir = FindScriptsDirectory();
+-                var scriptPath = System.IO.Path.Combine(scriptsDir, selectedScript);
+-
+-                StatusText.Text = $"Running {selectedScript}...";
+-
+-                var startInfo = new System.Diagnostics.ProcessStartInfo
+-                {
+-                    FileName = "cmd.exe",
+-                    Arguments = $"/k \"\"{pythonExe}\" \"{scriptPath}\"\"",
+-                    WorkingDirectory = scriptsDir,
+-                    UseShellExecute = true
+-                };
+-
+-                System.Diagnostics.Process.Start(startInfo);
+-                StatusText.Text = $"Started {selectedScript} in new console window.";
+-            }
+-            catch (Exception ex)
+-            {
+-                StatusText.Text = $"Error running script: {ex.Message}";
+-            }
+-        }
+-
+         private async void SetThresholdButton_Click(object sender, RoutedEventArgs e)
+         {
+             var btn = sender as Button;
+             var item = btn?.DataContext as PersonThresholdItem;
+             if (item == null) return;
+ 
+             try
+             {
+                 StatusText.Text = $"Updating threshold for {item.Name}...";
+                 float thresh = -1.0f;
+                 if (!string.IsNullOrEmpty(item.CustomThresholdText) && float.TryParse(item.CustomThresholdText, out float parsed))
+                 {
+                     thresh = parsed;
+                 }
+ 
+                 var response = await _backendClient.UpdatePersonThresholdAsync(item.Id, thresh);
+                 if (response.Success)
+                 {
+                     StatusText.Text = $"Successfully set threshold for {item.Name} to {(thresh < 0 ? "Auto" : thresh.ToString("F4"))}.";
+                     await LoadPersonsAsync();
+diff --git a/frontend/Views/FoldersPage.xaml b/frontend/Views/FoldersPage.xaml
+index 2abe4ef..dbbb2bb 100644
+--- a/frontend/Views/FoldersPage.xaml
++++ b/frontend/Views/FoldersPage.xaml
+@@ -1,71 +1,71 @@
+ <!-- FaceVault/Views/FoldersPage.xaml -->
+ <Page
+     x:Class="FaceVault.Views.FoldersPage"
+     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+     mc:Ignorable="d">
+ 
+     <Grid Margin="24">
+         <Grid.RowDefinitions>
+             <RowDefinition Height="Auto"/>
+             <RowDefinition Height="*"/>
+             <RowDefinition Height="Auto"/>
+         </Grid.RowDefinitions>
+ 
+         <!-- Header -->
+-        <TextBlock Grid.Row="0" Text="Folder Management" Style="{ThemeResource TitleTextBlockStyle}" Foreground="{ThemeResource AccentLightPurpleBrush}" Margin="0,0,0,24"/>
++        <TextBlock Grid.Row="0" Text="Scan Sources" Style="{ThemeResource TitleTextBlockStyle}" Foreground="{ThemeResource AccentLightPurpleBrush}" Margin="0,0,0,24"/>
+ 
+-        <!-- Columns for Watched vs Excluded folders -->
++        <!-- Columns for source vs excluded folders -->
+         <Grid Grid.Row="1" ColumnSpacing="24">
+             <Grid.ColumnDefinitions>
+                 <ColumnDefinition Width="*"/>
+                 <ColumnDefinition Width="*"/>
+             </Grid.ColumnDefinitions>
+ 
+-            <!-- Watched Folders Column -->
++            <!-- Source Folders Column -->
+             <Border Grid.Column="0" Background="{ThemeResource PanelBackgroundBrush}" BorderBrush="{ThemeResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="16">
+                 <Grid RowSpacing="12">
+                     <Grid.RowDefinitions>
+                         <RowDefinition Height="Auto"/>
+                         <RowDefinition Height="Auto"/>
+                         <RowDefinition Height="*"/>
+                         <RowDefinition Height="Auto"/>
+                     </Grid.RowDefinitions>
+                     
+-                    <TextBlock Grid.Row="0" Text="📂 Watched Folders" Style="{ThemeResource SubtitleTextBlockStyle}" Foreground="{ThemeResource AccentLightPurpleBrush}" FontWeight="SemiBold"/>
+-                    <TextBlock Grid.Row="1" Text="Folders that are actively monitored and scanned for photos." Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextSecondaryBrush}"/>
++                    <TextBlock Grid.Row="0" Text="📂 Source Folders" Style="{ThemeResource SubtitleTextBlockStyle}" Foreground="{ThemeResource AccentLightPurpleBrush}" FontWeight="SemiBold"/>
++                    <TextBlock Grid.Row="1" Text="Folders used as inputs when Repair Scan checks staging paths." Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextSecondaryBrush}"/>
+                     
+                     <ListView Grid.Row="2" x:Name="WatchedListView" Background="#0C0C12" BorderBrush="{ThemeResource BorderBrush}" BorderThickness="1" CornerRadius="4" Margin="0,4">
+                         <ListView.ItemTemplate>
+                             <DataTemplate>
+                                 <Grid Padding="8,4">
+                                     <TextBlock Text="{Binding}" Foreground="{ThemeResource TextPrimaryBrush}" VerticalAlignment="Center"/>
+                                 </Grid>
+                             </DataTemplate>
+                         </ListView.ItemTemplate>
+                     </ListView>
+ 
+                     <StackPanel Grid.Row="3" Orientation="Horizontal" Spacing="8">
+-                        <Button x:Name="AddWatchedButton" Content="+ Add Folder" Click="AddWatchedButton_Click" Background="{ThemeResource AccentPurpleBrush}" Foreground="White" BorderBrush="Transparent"/>
++                        <Button x:Name="AddWatchedButton" Content="+ Add Source" Click="AddWatchedButton_Click" Background="{ThemeResource AccentPurpleBrush}" Foreground="White" BorderBrush="Transparent"/>
+                         <Button x:Name="RemoveWatchedButton" Content="Remove Selected" Click="RemoveWatchedButton_Click" Background="#EF4444" Foreground="White" BorderBrush="Transparent"/>
+                     </StackPanel>
+                 </Grid>
+             </Border>
+ 
+             <!-- Excluded Folders Column -->
+             <Border Grid.Column="1" Background="{ThemeResource PanelBackgroundBrush}" BorderBrush="{ThemeResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="16">
+                 <Grid RowSpacing="12">
+                     <Grid.RowDefinitions>
+                         <RowDefinition Height="Auto"/>
+                         <RowDefinition Height="Auto"/>
+                         <RowDefinition Height="*"/>
+                         <RowDefinition Height="Auto"/>
+                     </Grid.RowDefinitions>
+ 
+                     <TextBlock Grid.Row="0" Text="🚫 Excluded Folders" Style="{ThemeResource SubtitleTextBlockStyle}" Foreground="{ThemeResource AccentLightPurpleBrush}" FontWeight="SemiBold"/>
+                     <TextBlock Grid.Row="1" Text="Sub-directories skipped during photo scans." Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextSecondaryBrush}"/>
+ 
+                     <ListView Grid.Row="2" x:Name="ExcludedListView" Background="#0C0C12" BorderBrush="{ThemeResource BorderBrush}" BorderThickness="1" CornerRadius="4" Margin="0,4">
+                         <ListView.ItemTemplate>
+diff --git a/frontend/Views/FoldersPage.xaml.cs b/frontend/Views/FoldersPage.xaml.cs
+index 71ed2c6..f74b3e3 100644
+--- a/frontend/Views/FoldersPage.xaml.cs
++++ b/frontend/Views/FoldersPage.xaml.cs
+@@ -34,41 +34,41 @@ namespace FaceVault.Views
+ 
+         private async Task LoadFoldersAsync()
+         {
+             try
+             {
+                 StatusText.Text = "Loading folders configuration...";
+                 var response = await _backendClient.GetFoldersAsync();
+                 
+                 _watchedFolders.Clear();
+                 foreach (var folder in response.WatchedFolders)
+                 {
+                     _watchedFolders.Add(folder);
+                 }
+ 
+                 _excludedFolders.Clear();
+                 foreach (var folder in response.ExcludeFolders)
+                 {
+                     _excludedFolders.Add(folder);
+                 }
+ 
+-                StatusText.Text = $"Loaded {response.WatchedFolders.Count} watched and {response.ExcludeFolders.Count} excluded directories.";
++                StatusText.Text = $"Loaded {response.WatchedFolders.Count} source and {response.ExcludeFolders.Count} excluded directories.";
+             }
+             catch (Exception ex)
+             {
+                 StatusText.Text = $"Error loading folders: {ex.Message}";
+             }
+         }
+ 
+         private async void AddWatchedButton_Click(object sender, RoutedEventArgs e)
+         {
+             var path = await PickFolderAsync();
+             if (!string.IsNullOrEmpty(path) && !_watchedFolders.Contains(path))
+             {
+                 _watchedFolders.Add(path);
+                 await SaveFoldersAsync();
+             }
+         }
+ 
+         private async void RemoveWatchedButton_Click(object sender, RoutedEventArgs e)
+         {
+             var selected = WatchedListView.SelectedItem as string;
+diff --git a/frontend/Views/SettingsPage.xaml b/frontend/Views/SettingsPage.xaml
+index 65e2aaf..d4f6a7f 100644
+--- a/frontend/Views/SettingsPage.xaml
++++ b/frontend/Views/SettingsPage.xaml
+@@ -27,81 +27,30 @@
+                         <TextBlock Text="Output Directory" Style="{ThemeResource SubtitleTextBlockStyle}" Foreground="{ThemeResource AccentLightPurpleBrush}" FontWeight="SemiBold"/>
+                         <TextBlock Text="The base directory where sorted photos are organized." Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextSecondaryBrush}"/>
+                         <TextBox x:Name="OutputDirTextBox" Background="#1A1A2E" Foreground="White" BorderBrush="{ThemeResource BorderBrush}"/>
+                     </StackPanel>
+                 </Border>
+ 
+                 <Border Background="{ThemeResource PanelBackgroundBrush}" BorderBrush="{ThemeResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="16">
+                     <StackPanel Spacing="8">
+                         <TextBlock Text="Scan Depth" Style="{ThemeResource SubtitleTextBlockStyle}" Foreground="{ThemeResource AccentLightPurpleBrush}" FontWeight="SemiBold"/>
+                         <TextBlock Text="How many subfolder levels are included when scanning a selected folder. Choose Unlimited to scan the whole tree." Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextSecondaryBrush}" TextWrapping="Wrap"/>
+                         <ComboBox x:Name="ScanDepthComboBox" IsEditable="True" Width="240" HorizontalAlignment="Left">
+                             <x:String>This folder only (0)</x:String>
+                             <x:String>1 subfolder level</x:String>
+                             <x:String>2 subfolder levels</x:String>
+                             <x:String>3 subfolder levels</x:String>
+                             <x:String>Unlimited</x:String>
+                         </ComboBox>
+                     </StackPanel>
+                 </Border>
+ 
+-                <!-- Recognition Thresholds - k Factor -->
+-                <Border Background="{ThemeResource PanelBackgroundBrush}" BorderBrush="{ThemeResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="16">
+-                    <StackPanel Spacing="4">
+-                        <Grid>
+-                            <TextBlock Text="k Factor" Style="{ThemeResource BodyTextBlockStyle}" Foreground="{ThemeResource TextPrimaryBrush}"/>
+-                            <TextBlock x:Name="KFactorValueText" HorizontalAlignment="Right" Foreground="{ThemeResource AccentLightPurpleBrush}" FontWeight="Bold"/>
+-                        </Grid>
+-                        <TextBlock Text="Multiplier for intra-cluster standard deviation (stricter matching)." Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextSecondaryBrush}"/>
+-                        <Slider x:Name="KFactorSlider" Minimum="0.5" Maximum="5.0" StepFrequency="0.1" Value="1.5" ValueChanged="Slider_ValueChanged"/>
+-                    </StackPanel>
+-                </Border>
+-
+-                <!-- Recognition Thresholds - Review Margin -->
+-                <Border Background="{ThemeResource PanelBackgroundBrush}" BorderBrush="{ThemeResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="16">
+-                    <StackPanel Spacing="4">
+-                        <Grid>
+-                            <TextBlock Text="Review Margin" Style="{ThemeResource BodyTextBlockStyle}" Foreground="{ThemeResource TextPrimaryBrush}"/>
+-                            <TextBlock x:Name="ReviewMarginValueText" HorizontalAlignment="Right" Foreground="{ThemeResource AccentLightPurpleBrush}" FontWeight="Bold"/>
+-                        </Grid>
+-                        <TextBlock Text="Distance margin within which faces are flagged for manual review." Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextSecondaryBrush}"/>
+-                        <Slider x:Name="ReviewMarginSlider" Minimum="0.0" Maximum="0.5" StepFrequency="0.01" Value="0.08" ValueChanged="Slider_ValueChanged"/>
+-                    </StackPanel>
+-                </Border>
+-
+-                <!-- GPU Execution -->
+-                <Border Background="{ThemeResource PanelBackgroundBrush}" BorderBrush="{ThemeResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="16">
+-                    <Grid>
+-                        <StackPanel Spacing="4" Margin="0,0,100,0">
+-                            <TextBlock Text="Hardware Acceleration" Style="{ThemeResource SubtitleTextBlockStyle}" Foreground="{ThemeResource AccentLightPurpleBrush}" FontWeight="SemiBold"/>
+-                            <TextBlock Text="Enables DirectML/GPU backend instead of CPU for inference." Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextSecondaryBrush}"/>
+-                        </StackPanel>
+-                        <ToggleSwitch x:Name="GpuExecutionToggle" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+-                    </Grid>
+-                </Border>
+-
+-                <!-- Other Settings -->
+-                <Border Background="{ThemeResource PanelBackgroundBrush}" BorderBrush="{ThemeResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="16">
+-                    <StackPanel Spacing="8">
+-                        <TextBlock Text="Max Undo History" Style="{ThemeResource SubtitleTextBlockStyle}" Foreground="{ThemeResource AccentLightPurpleBrush}" FontWeight="SemiBold"/>
+-                        <TextBox x:Name="MaxHistoryTextBox" Width="150" HorizontalAlignment="Left" Background="#1A1A2E" Foreground="White" BorderBrush="{ThemeResource BorderBrush}"/>
+-                    </StackPanel>
+-                </Border>
+-
+-                <Border Background="{ThemeResource PanelBackgroundBrush}" BorderBrush="{ThemeResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="16">
+-                    <StackPanel Spacing="8">
+-                        <TextBlock Text="Refinement and Merge Controls" Style="{ThemeResource SubtitleTextBlockStyle}" Foreground="{ThemeResource AccentLightPurpleBrush}" FontWeight="SemiBold"/>
+-                        <TextBox x:Name="RefineTriggerCountTextBox" PlaceholderText="Refinement trigger count" Width="220" HorizontalAlignment="Left" Background="#1A1A2E" Foreground="White" BorderBrush="{ThemeResource BorderBrush}"/>
+-                        <TextBox x:Name="PersonMergeThresholdTextBox" PlaceholderText="Person merge threshold" Width="220" HorizontalAlignment="Left" Background="#1A1A2E" Foreground="White" BorderBrush="{ThemeResource BorderBrush}"/>
+-                    </StackPanel>
+-                </Border>
+-
+             </StackPanel>
+         </ScrollViewer>
+ 
+         <!-- Save/Status Bar -->
+         <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="16" Margin="0,16,0,0">
+             <Button x:Name="SaveButton" Content="Save Settings" Click="SaveButton_Click" Background="{ThemeResource AccentPurpleBrush}" Foreground="White" BorderBrush="Transparent" Padding="24,8"/>
+             <TextBlock x:Name="StatusText" VerticalAlignment="Center" Foreground="#10B981" FontWeight="SemiBold"/>
+         </StackPanel>
+     </Grid>
+ </Page>
+diff --git a/frontend/Views/SettingsPage.xaml.cs b/frontend/Views/SettingsPage.xaml.cs
+index 0aa8d31..100a8c6 100644
+--- a/frontend/Views/SettingsPage.xaml.cs
++++ b/frontend/Views/SettingsPage.xaml.cs
+@@ -1,151 +1,82 @@
+ // FaceVault/Views/SettingsPage.xaml.cs
+ using System;
+ using System.Collections.Generic;
+-using System.Globalization;
+ using System.Threading.Tasks;
+ using Microsoft.UI.Xaml;
+ using Microsoft.UI.Xaml.Controls;
+ using FaceVault.Services;
+ 
+ namespace FaceVault.Views
+ {
+     public partial class SettingsPage : Page
+     {
+         private readonly IBackendClient _backendClient;
+         private readonly UserActionCommandBus _commandBus;
+-        private bool _isInitialized = false;
+ 
+         public SettingsPage()
+         {
+             this.InitializeComponent();
+             _backendClient = App.BackendClient;
+             _commandBus = new UserActionCommandBus(_backendClient);
+             this.Loaded += SettingsPage_Loaded;
+         }
+ 
+         private async void SettingsPage_Loaded(object sender, RoutedEventArgs e)
+         {
+             await LoadSettingsAsync();
+-            _isInitialized = true;
+-            UpdateSliderTexts();
+         }
+ 
+         private async Task LoadSettingsAsync()
+         {
+             try
+             {
+                 StatusText.Text = "Loading settings...";
+                 StatusText.Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(255, 245, 158, 11));
+ 
+                 var config = await _backendClient.GetConfigAsync();
+                 var settings = config.Settings;
+ 
+                 if (settings.TryGetValue("output_dir", out string? outputDir) && outputDir != null)
+                 {
+                     OutputDirTextBox.Text = outputDir;
+                 }
+ 
+-                if (settings.TryGetValue("max_history", out string? maxHistory) && maxHistory != null)
+-                {
+-                    MaxHistoryTextBox.Text = maxHistory;
+-                }
+-
+                 ScanDepthComboBox.Text = ScanDepthPolicy.ToDisplayValue(
+                     settings.TryGetValue("scan_depth", out string? scanDepth) && scanDepth != null ? scanDepth : "all");
+ 
+-                RefineTriggerCountTextBox.Text = settings.TryGetValue("refine_trigger_count", out string? refineCount) && refineCount != null ? refineCount : "200";
+-                PersonMergeThresholdTextBox.Text = settings.TryGetValue("person_merge_threshold", out string? mergeThreshold) && mergeThreshold != null ? mergeThreshold : "0.32";
+-
+-                if (settings.TryGetValue("k_factor", out string? kFactorStr) && kFactorStr != null && double.TryParse(kFactorStr, NumberStyles.Any, CultureInfo.InvariantCulture, out double kFactor))
+-                {
+-                    KFactorSlider.Value = kFactor;
+-                }
+-                else
+-                {
+-                    KFactorSlider.Value = 1.5;
+-                }
+-
+-                if (settings.TryGetValue("review_margin", out string? marginStr) && marginStr != null && double.TryParse(marginStr, NumberStyles.Any, CultureInfo.InvariantCulture, out double margin))
+-                {
+-                    ReviewMarginSlider.Value = margin;
+-                }
+-                else
+-                {
+-                    ReviewMarginSlider.Value = 0.08;
+-                }
+-
+-                if (settings.TryGetValue("gpu_execution", out string? gpuExecutionStr) && gpuExecutionStr != null)
+-                {
+-                    GpuExecutionToggle.IsOn = (gpuExecutionStr == "true");
+-                }
+-                else if (settings.TryGetValue("gpu_backend", out string? gpuBackend) && gpuBackend != null)
+-                {
+-                    GpuExecutionToggle.IsOn = (gpuBackend != "cpu");
+-                }
+-                else
+-                {
+-                    GpuExecutionToggle.IsOn = true;
+-                }
+-
+                 StatusText.Text = "Settings loaded.";
+                 StatusText.Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(255, 16, 185, 129));
+             }
+             catch (Exception ex)
+             {
+                 StatusText.Text = $"Error loading settings: {ex.Message}";
+                 StatusText.Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(255, 239, 68, 68));
+             }
+         }
+ 
+-        private void Slider_ValueChanged(object sender, Microsoft.UI.Xaml.Controls.Primitives.RangeBaseValueChangedEventArgs e)
+-        {
+-            if (_isInitialized)
+-            {
+-                UpdateSliderTexts();
+-            }
+-        }
+-
+-        private void UpdateSliderTexts()
+-        {
+-            if (KFactorValueText != null)
+-            {
+-                KFactorValueText.Text = KFactorSlider.Value.ToString("F1", CultureInfo.InvariantCulture);
+-            }
+-            if (ReviewMarginValueText != null)
+-            {
+-                ReviewMarginValueText.Text = ReviewMarginSlider.Value.ToString("F2", CultureInfo.InvariantCulture);
+-            }
+-        }
+-
+         private async void SaveButton_Click(object sender, RoutedEventArgs e)
+         {
+             try
+             {
+                 StatusText.Text = "Saving settings...";
+                 StatusText.Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(255, 245, 158, 11));
+ 
+                 var settings = new Dictionary<string, string>
+                 {
+                     { "output_dir", OutputDirTextBox.Text?.Trim() ?? "" },
+-                    { "max_history", MaxHistoryTextBox.Text?.Trim() ?? "5000" },
+                     { "scan_depth", ScanDepthPolicy.ToStoredValue(ScanDepthComboBox.Text) },
+-                    { "refine_trigger_count", RefineTriggerCountTextBox.Text?.Trim() ?? "200" },
+-                    { "person_merge_threshold", PersonMergeThresholdTextBox.Text?.Trim() ?? "0.32" },
+-                    { "k_factor", KFactorSlider.Value.ToString("F2", CultureInfo.InvariantCulture) },
+-                    { "review_margin", ReviewMarginSlider.Value.ToString("F2", CultureInfo.InvariantCulture) },
+-                    { "gpu_execution", GpuExecutionToggle.IsOn ? "true" : "false" }
+                 };
+ 
+                 var response = await _commandBus.ExecuteAsync(new UpdateConfigCommand(settings));
+ 
+                 StatusText.Text = "Settings saved successfully.";
+                 StatusText.Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(255, 16, 185, 129));
+             }
+             catch (Exception ex)
+             {
+                 StatusText.Text = $"Error saving settings: {ex.Message}";
+                 StatusText.Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(255, 239, 68, 68));
+             }
+         }
+     }
+ }
+diff --git a/frontend/Views/StagingPage.xaml.cs b/frontend/Views/StagingPage.xaml.cs
+index 5c446e0..386b5da 100644
+--- a/frontend/Views/StagingPage.xaml.cs
++++ b/frontend/Views/StagingPage.xaml.cs
+@@ -102,41 +102,41 @@ namespace FaceVault.Views
+         private async void RepairRescanButton_Click(object sender, RoutedEventArgs e)
+         {
+             var originalContent = RepairRescanButton.Content;
+             RepairRescanButton.IsEnabled = false;
+             try
+             {
+                 var folders = await _backendClient.GetFoldersAsync();
+                 var config = await _backendClient.GetConfigAsync();
+                 config.Settings.TryGetValue("output_dir", out var outputDirectory);
+                 var outputPath = string.IsNullOrWhiteSpace(outputDirectory) ? "" : Path.GetFullPath(outputDirectory);
+                 var sources = folders.WatchedFolders
+                     .Where(path => !string.IsNullOrWhiteSpace(path) && Directory.Exists(path))
+                     .Where(path => string.IsNullOrWhiteSpace(outputPath) || !string.Equals(Path.GetFullPath(path), outputPath, StringComparison.OrdinalIgnoreCase))
+                     .Distinct(StringComparer.OrdinalIgnoreCase)
+                     .ToList();
+                 if (sources.Count == 0)
+                 {
+                     await new ContentDialog
+                     {
+                         Title = "No source folders to scan",
+-                        Content = "Add an existing source folder in Folders before repairing staging paths.",
++                        Content = "Add an existing source folder in Scan Sources before repairing staging paths.",
+                         CloseButtonText = "Close",
+                         XamlRoot = XamlRoot,
+                     }.ShowAsync();
+                     return;
+                 }
+ 
+                 var op = await _backendClient.StartScanAsync(new ScanStartRequest(sources));
+                 OperationDto? finalProgress = null;
+                 while (true)
+                 {
+                     var progress = await _backendClient.GetOperationAsync(op.Id);
+                     finalProgress = progress;
+                     RepairRescanButton.Content = $"Repairing: {progress.Processed}/{progress.Total}";
+                     if (progress.Finished || progress.Cancelled)
+                         break;
+                     await Task.Delay(750);
+                 }
+                 await LoadItemsAsync();
+                 var errors = finalProgress?.Errors ?? 0;
+                 await new ContentDialog

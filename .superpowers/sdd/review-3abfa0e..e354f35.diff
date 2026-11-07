@@ -1,0 +1,302 @@
+# Review package: 3abfa0e..e354f35
+
+## Commits
+e354f35 fix: preserve scan state across navigation
+
+## Files changed
+ frontend.tests/FaceVault.Tests.csproj              |   1 +
+ .../Services/ScanPageStateMapperTests.cs           |  38 +++++++
+ frontend/Services/ScanPageStateMapper.cs           |  38 +++++++
+ frontend/Views/ScanPage.xaml.cs                    | 123 +++++++--------------
+ 4 files changed, 120 insertions(+), 80 deletions(-)
+
+## Diff
+diff --git a/frontend.tests/FaceVault.Tests.csproj b/frontend.tests/FaceVault.Tests.csproj
+index 09ad32c..4050278 100644
+--- a/frontend.tests/FaceVault.Tests.csproj
++++ b/frontend.tests/FaceVault.Tests.csproj
+@@ -30,14 +30,15 @@
+     <Compile Include="..\frontend\Services\BackendLifecyclePolicy.cs" Link="Services\BackendLifecyclePolicy.cs" />
+     <Compile Include="..\frontend\Services\StagingPreview.cs" Link="Services\StagingPreview.cs" />
+     <Compile Include="..\frontend\Services\StagingResolutionPolicy.cs" Link="Services\StagingResolutionPolicy.cs" />
+     <Compile Include="..\frontend\Services\ScanDepthPolicy.cs" Link="Services\ScanDepthPolicy.cs" />
+     <Compile Include="..\frontend\Services\ScanProgressPresenter.cs" Link="Services\ScanProgressPresenter.cs" />
+     <Compile Include="..\frontend\Services\AppDataChangeNotifier.cs" Link="Services\AppDataChangeNotifier.cs" />
+     <Compile Include="..\frontend\Services\ScanSessionSnapshot.cs" Link="Services\ScanSessionSnapshot.cs" />
+     <Compile Include="..\frontend\Services\IScanSessionCoordinator.cs" Link="Services\IScanSessionCoordinator.cs" />
+     <Compile Include="..\frontend\Services\ScanSessionCoordinator.cs" Link="Services\ScanSessionCoordinator.cs" />
+     <Compile Include="..\frontend\Services\ScanSessionRegistration.cs" Link="Services\ScanSessionRegistration.cs" />
++    <Compile Include="..\frontend\Services\ScanPageStateMapper.cs" Link="Services\ScanPageStateMapper.cs" />
+     <Compile Include="..\frontend\Protos\Photomgmt.cs" Link="Protos\Photomgmt.cs" />
+     <Compile Include="..\frontend\Protos\PhotomgmtGrpc.cs" Link="Protos\PhotomgmtGrpc.cs" />
+   </ItemGroup>
+ </Project>
+diff --git a/frontend.tests/Services/ScanPageStateMapperTests.cs b/frontend.tests/Services/ScanPageStateMapperTests.cs
+new file mode 100644
+index 0000000..3cf99a6
+--- /dev/null
++++ b/frontend.tests/Services/ScanPageStateMapperTests.cs
+@@ -0,0 +1,38 @@
++using FaceVault.Proto;
++using FaceVault.Services;
++using FluentAssertions;
++using Xunit;
++
++namespace FaceVault.Tests.Services;
++
++public class ScanPageStateMapperTests
++{
++    [Fact]
++    public void Map_RunningSnapshot_EnablesCancelAndRestoresProgress()
++    {
++        var snapshot = new ScanSessionSnapshot(
++            true, false, @"C:\photos", "Scanning...",
++            new ProgressUpdate { Total = 10, Processed = 4, CurrentFile = "four.jpg" },
++            "line one");
++
++        var view = ScanPageStateMapper.Map(snapshot);
++
++        view.Path.Should().Be(@"C:\photos");
++        view.StartEnabled.Should().BeFalse();
++        view.CancelEnabled.Should().BeTrue();
++        view.ProgressMaximum.Should().Be(10);
++        view.ProgressValue.Should().Be(4);
++        view.PercentText.Should().Be("40%");
++        view.CurrentFileText.Should().Be("Current File: four.jpg");
++        view.LogText.Should().Be("line one");
++    }
++
++    [Fact]
++    public void Map_CancellingSnapshot_DisablesBothCommands()
++    {
++        var snapshot = new ScanSessionSnapshot(true, true, @"C:\photos", "Cancelling...", null, "");
++        var view = ScanPageStateMapper.Map(snapshot);
++        view.StartEnabled.Should().BeFalse();
++        view.CancelEnabled.Should().BeFalse();
++    }
++}
+diff --git a/frontend/Services/ScanPageStateMapper.cs b/frontend/Services/ScanPageStateMapper.cs
+new file mode 100644
+index 0000000..8eb3e95
+--- /dev/null
++++ b/frontend/Services/ScanPageStateMapper.cs
+@@ -0,0 +1,38 @@
++using FaceVault.Proto;
++
++namespace FaceVault.Services;
++
++public sealed record ScanPageViewState(
++    string Path,
++    string Status,
++    bool StartEnabled,
++    bool CancelEnabled,
++    double ProgressMaximum,
++    double ProgressValue,
++    string PercentText,
++    string CurrentFileText,
++    string SummaryText,
++    string LogText);
++
++public static class ScanPageStateMapper
++{
++    public static ScanPageViewState Map(ScanSessionSnapshot snapshot)
++    {
++        ArgumentNullException.ThrowIfNull(snapshot);
++        var progress = snapshot.LatestProgress;
++        var maximum = progress?.Total ?? 0;
++        var value = progress?.Processed ?? 0;
++        var percent = maximum > 0 ? (int)((double)value / maximum * 100) : 0;
++        return new ScanPageViewState(
++            snapshot.Path,
++            snapshot.Status,
++            !snapshot.IsRunning,
++            snapshot.IsRunning && !snapshot.IsCancelling,
++            maximum,
++            value,
++            $"{percent}%",
++            progress is null ? string.Empty : $"Current File: {progress.CurrentFile}",
++            progress is null ? ScanProgressPresenter.FormatSummary(new ProgressUpdate()) : ScanProgressPresenter.FormatSummary(progress),
++            snapshot.LogText);
++    }
++}
+diff --git a/frontend/Views/ScanPage.xaml.cs b/frontend/Views/ScanPage.xaml.cs
+index de48454..3149c29 100644
+--- a/frontend/Views/ScanPage.xaml.cs
++++ b/frontend/Views/ScanPage.xaml.cs
+@@ -1,133 +1,96 @@
+ // FaceVault/Views/ScanPage.xaml.cs
+ using System;
+-using System.Collections.Generic;
+ using System.Threading.Tasks;
+ using Microsoft.UI.Xaml;
+ using Microsoft.UI.Xaml.Controls;
+ using FaceVault.Services;
+-using FaceVault.Proto;
+ 
+ namespace FaceVault.Views
+ {
+     public partial class ScanPage : Page
+     {
+-        private readonly IGrpcService _grpcService;
+-        private readonly ScanProgressPresenter _progressPresenter = new();
+-        private bool _isScanRunning;
++        private IScanSessionCoordinator Session => App.ScanSession;
+ 
+         public ScanPage()
+         {
+             this.InitializeComponent();
+-            _grpcService = new GrpcService();
++            Loaded += ScanPage_Loaded;
++            Unloaded += ScanPage_Unloaded;
++        }
++
++        private void ScanPage_Loaded(object sender, RoutedEventArgs e)
++        {
++            Session.StateChanged += Session_StateChanged;
++            Render(Session.Current);
++        }
++
++        private void ScanPage_Unloaded(object sender, RoutedEventArgs e)
++        {
++            Session.StateChanged -= Session_StateChanged;
++        }
++
++        private void Session_StateChanged(object? sender, ScanSessionSnapshot snapshot)
++        {
++            _ = DispatcherQueue.TryEnqueue(() => Render(snapshot));
++        }
++
++        private void Render(ScanSessionSnapshot snapshot)
++        {
++            var view = ScanPageStateMapper.Map(snapshot);
++            ScanPathTextBox.Text = view.Path;
++            StatusLabel.Text = view.Status;
++            StartScanButton.IsEnabled = view.StartEnabled;
++            CancelScanButton.IsEnabled = view.CancelEnabled;
++            ScanProgressBar.Maximum = view.ProgressMaximum;
++            ScanProgressBar.Value = view.ProgressValue;
++            ProgressPercentText.Text = view.PercentText;
++            CurrentFileText.Text = view.CurrentFileText;
++            SummaryText.Text = view.SummaryText;
++            LogConsoleTextBox.Text = view.LogText;
+         }
+ 
+         private async void BrowseButton_Click(object sender, RoutedEventArgs e)
+         {
+             try
+             {
+                 var folderPicker = new Windows.Storage.Pickers.FolderPicker();
+                 var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(App.MainWindow);
+                 WinRT.Interop.InitializeWithWindow.Initialize(folderPicker, hwnd);
+                 folderPicker.FileTypeFilter.Add("*");
+                 folderPicker.SuggestedStartLocation = Windows.Storage.Pickers.PickerLocationId.PicturesLibrary;
+ 
+                 var folder = await folderPicker.PickSingleFolderAsync();
+                 if (folder != null)
+-                {
+                     ScanPathTextBox.Text = folder.Path;
+-                }
+             }
+             catch (Exception ex)
+             {
+-                AppendLog($"Error browsing folder: {ex.Message}", force: true);
++                AppendLog($"Error browsing folder: {ex.Message}");
+             }
+         }
+ 
+-        private async void StartScanButton_Click(object sender, RoutedEventArgs e)
++        private void StartScanButton_Click(object sender, RoutedEventArgs e)
+         {
+             var path = ScanPathTextBox.Text?.Trim();
+             if (string.IsNullOrEmpty(path))
+             {
+-                AppendLog("Error: Scan path cannot be empty.", force: true);
++                AppendLog("Error: Scan path cannot be empty.");
+                 return;
+             }
+ 
+-            StartScanButton.IsEnabled = false;
+-            CancelScanButton.IsEnabled = true;
+-            ScanProgressBar.Value = 0;
+-            ProgressPercentText.Text = "0%";
+-            StatusLabel.Text = "Scanning...";
+-            AppendLog($"Starting scan for path: {path}...", force: true);
+-            _isScanRunning = true;
+-
+-            try
+-            {
+-                var progressStream = _grpcService.IngestPhotosAsync(new List<string> { path });
+-                ProgressUpdate? finalProgress = null;
+-                await foreach (var update in progressStream)
+-                {
+-                    if (update.Finished)
+-                        finalProgress = update;
+-
+-                    ScanProgressBar.Maximum = update.Total;
+-                    ScanProgressBar.Value = update.Processed;
+-                    int percent = update.Total > 0 ? (int)((double)update.Processed / update.Total * 100) : 0;
+-                    ProgressPercentText.Text = update.Total > 0 ? $"{percent}%" : "…";
+-                    CurrentFileText.Text = $"Current File: {update.CurrentFile}";
+-                    SummaryText.Text = ScanProgressPresenter.FormatSummary(update);
+-                    if (!update.Finished)
+-                        StatusLabel.Text = update.StatusMessage.StartsWith("Discovering") ? "Discovering files..." : "Scanning...";
+-                    AppendLog($"[{DateTime.Now:HH:mm:ss}] {update.StatusMessage} - File: {update.CurrentFile}");
+-                    if (update.Finished && update.StatusMessage.StartsWith("Scan cancelled"))
+-                    {
+-                        StatusLabel.Text = "Cancelled";
+-                        return;
+-                    }
+-                }
+-                
+-                var completedWithErrors = finalProgress?.Errors > 0;
+-                StatusLabel.Text = completedWithErrors == true ? "Completed with errors" : "Completed";
+-                AppendLog(completedWithErrors == true ? "Scan finished with errors." : "Scan finished successfully.", force: true);
+-                if (finalProgress?.Finished == true)
+-                    AppDataChangeNotifier.PublishScanCompleted();
+-            }
+-            catch (Exception ex)
+-            {
+-                StatusLabel.Text = "Error";
+-                AppendLog($"Scan error: {ex.Message}", force: true);
+-            }
+-            finally
+-            {
+-                StartScanButton.IsEnabled = true;
+-                CancelScanButton.IsEnabled = false;
+-                _isScanRunning = false;
+-            }
++            _ = Session.StartAsync(path);
+         }
+ 
+         private async void CancelScanButton_Click(object sender, RoutedEventArgs e)
+         {
+-            if (_isScanRunning)
+-            {
+-                CancelScanButton.IsEnabled = false;
+-                StatusLabel.Text = "Cancelling...";
+-                AppendLog("Cancelling scan...", force: true);
+-                try
+-                {
+-                    await _grpcService.StopScanAsync();
+-                }
+-                catch (Exception ex)
+-                {
+-                    StatusLabel.Text = "Error";
+-                    AppendLog($"Could not cancel scan: {ex.Message}", force: true);
+-                }
+-            }
++            await Session.CancelAsync();
+         }
+ 
+-        private void AppendLog(string line, bool force = false)
++        private void AppendLog(string line)
+         {
+-            _progressPresenter.AppendLog(line);
+-            if (_progressPresenter.ShouldRenderLog(DateTime.UtcNow, force))
+-                LogConsoleTextBox.Text = _progressPresenter.LogText;
++            LogConsoleTextBox.Text = string.IsNullOrEmpty(LogConsoleTextBox.Text)
++                ? line
++                : $"{LogConsoleTextBox.Text}{Environment.NewLine}{line}";
+         }
+     }
+ }

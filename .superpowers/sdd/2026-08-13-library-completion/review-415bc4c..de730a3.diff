@@ -1,0 +1,266 @@
+# Review package: 415bc4cdc25b4ab4df234ec110f2ceacabd923eb..de730a3
+
+## Commits
+de730a3 feat: track physical locations for logical media
+
+## Files changed
+ backend/facevault/db/migrations/versioned.py | 37 +++++++++++++++++++++++++++-
+ backend/facevault/db/models.py               | 16 ++++++++++++
+ backend/tests/test_models.py                 | 31 ++++++++++++++++++++++-
+ backend/tests/test_schema_migration.py       | 31 +++++++++++++++++++++--
+ 4 files changed, 111 insertions(+), 4 deletions(-)
+
+## Diff
+diff --git a/backend/facevault/db/migrations/versioned.py b/backend/facevault/db/migrations/versioned.py
+index 9990ca7..686a110 100644
+--- a/backend/facevault/db/migrations/versioned.py
++++ b/backend/facevault/db/migrations/versioned.py
+@@ -1,21 +1,21 @@
+ """Safe schema migrations for the specification-compliant database."""
+ 
+ from __future__ import annotations
+ 
+ import shutil
+ from datetime import datetime
+ from pathlib import Path
+ 
+ from sqlalchemy import Engine, inspect, text
+ 
+-CURRENT_SCHEMA_VERSION = 2
++CURRENT_SCHEMA_VERSION = 3
+ 
+ 
+ def backup_database(path: Path) -> Path:
+     """Create a timestamped backup next to an existing SQLite database."""
+     path = Path(path)
+     if not path.exists():
+         raise FileNotFoundError(path)
+     stamp = datetime.utcnow().strftime("%Y%m%d%H%M%S")
+     backup = path.with_name(f"{path.name}.backup-{stamp}")
+     shutil.copy2(path, backup)
+@@ -128,10 +128,45 @@ def apply_migrations(engine: Engine) -> None:
+                 "CREATE INDEX IF NOT EXISTS ix_photo_identity_assignment_photo "
+                 "ON photo_identity_assignments(photo_id)"
+             ))
+             conn.execute(text(
+                 "CREATE INDEX IF NOT EXISTS ix_photo_identity_assignment_person "
+                 "ON photo_identity_assignments(person_id)"
+             ))
+             conn.execute(text(
+                 "INSERT INTO schema_versions(version, applied_at) VALUES (2, :ts)"
+             ), {"ts": datetime.utcnow()})
++
++        if 3 not in applied:
++            conn.execute(text(
++                "CREATE TABLE IF NOT EXISTS photo_locations ("
++                "location_id INTEGER PRIMARY KEY, photo_id INTEGER NOT NULL, path TEXT NOT NULL, "
++                "role TEXT NOT NULL, person_id INTEGER, content_hash TEXT NOT NULL, "
++                "created_at DATETIME NOT NULL, "
++                "FOREIGN KEY(photo_id) REFERENCES photos(photo_id), "
++                "FOREIGN KEY(person_id) REFERENCES persons(person_id))"
++            ))
++            conn.execute(text(
++                "CREATE UNIQUE INDEX IF NOT EXISTS ux_photo_locations_path "
++                "ON photo_locations(path)"
++            ))
++            conn.execute(text(
++                "CREATE INDEX IF NOT EXISTS ix_photo_locations_photo "
++                "ON photo_locations(photo_id)"
++            ))
++            conn.execute(text(
++                "CREATE UNIQUE INDEX IF NOT EXISTS ux_photo_locations_person "
++                "ON photo_locations(photo_id, person_id)"
++            ))
++            conn.execute(text(
++                "INSERT INTO schema_versions(version, applied_at) VALUES (3, :ts)"
++            ), {"ts": datetime.utcnow()})
++            conn.execute(text(
++                "INSERT INTO event_log(ts, event_type, actor, target_type, target_id, "
++                "before_state, after_state, trigger_reason) "
++                "VALUES (:ts, 'schema_migration', 'system', 'photo', 0, :before, :after, :reason)"
++            ), {
++                "ts": datetime.utcnow(),
++                "before": "{}",
++                "after": '{"schema_version": 3}',
++                "reason": '{"algorithm":"versioned_migration","version":3}',
++            })
+diff --git a/backend/facevault/db/models.py b/backend/facevault/db/models.py
+index 30e67d4..f2b3b27 100644
+--- a/backend/facevault/db/models.py
++++ b/backend/facevault/db/models.py
+@@ -10,20 +10,36 @@ class Photo(Base):
+     photo_id = Column(Integer, primary_key=True)
+     file_path = Column(Text, nullable=False)
+     file_hash = Column(Text, nullable=False, unique=True)
+     taken_at = Column(DateTime)
+     imported_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+     width = Column(Integer)
+     height = Column(Integer)
+     import_batch_id = Column(Text)
+     status = Column(Text) # 'active', 'corrupt', 'unreadable', 'deleted'
+ 
++
++class PhotoLocation(Base):
++    __tablename__ = 'photo_locations'
++    __table_args__ = (
++        Index('ux_photo_locations_path', 'path', unique=True),
++        Index('ix_photo_locations_photo', 'photo_id'),
++        Index('ux_photo_locations_person', 'photo_id', 'person_id', unique=True),
++    )
++    location_id = Column(Integer, primary_key=True)
++    photo_id = Column(Integer, ForeignKey('photos.photo_id'), nullable=False)
++    path = Column(Text, nullable=False)
++    role = Column(Text, nullable=False)
++    person_id = Column(Integer, ForeignKey('persons.person_id'), nullable=True)
++    content_hash = Column(Text, nullable=False)
++    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
++
+ class Embedding(Base):
+     __tablename__ = 'embeddings'
+     embedding_id = Column(Integer, primary_key=True)
+     vector = Column(BLOB, nullable=False)
+     dim = Column(Integer, nullable=False)
+     model_version_id = Column(Integer, ForeignKey('model_versions.model_version_id'), nullable=True)
+ 
+ class Face(Base):
+     __tablename__ = 'faces'
+     face_id = Column(Integer, primary_key=True)
+diff --git a/backend/tests/test_models.py b/backend/tests/test_models.py
+index 9937fb1..79f44fd 100644
+--- a/backend/tests/test_models.py
++++ b/backend/tests/test_models.py
+@@ -1,21 +1,50 @@
+ import pytest
+ from sqlalchemy import create_engine, inspect
+-from facevault.db.models import Base
++from sqlalchemy.orm import sessionmaker
++
++from facevault.db import models
++from facevault.db.models import Base, Person, Photo
+ 
+ @pytest.fixture
+ def db_inspector():
+     engine = create_engine("sqlite:///:memory:")
+     Base.metadata.create_all(engine)
+     inspector = inspect(engine)
+     yield inspector
+     engine.dispose()
+ 
++
++@pytest.fixture
++def session():
++    engine = create_engine("sqlite:///:memory:")
++    Base.metadata.create_all(engine)
++    db_session = sessionmaker(bind=engine)()
++    yield db_session
++    db_session.close()
++    engine.dispose()
++
+ def test_all_tables_exist(db_inspector):
+     tables = db_inspector.get_table_names()
+     expected_tables = {
+         "photos", "faces", "embeddings", "bodies", 
+         "subclusters", "subcluster_members", "persons", 
+         "staging_items", "event_log", "model_versions"
+     }
+     for table in expected_tables:
+         assert table in tables, f"Missing table: {table}"
++
++
++def test_photo_has_one_canonical_and_multiple_person_locations(session, tmp_path):
++    assert hasattr(models, "PhotoLocation")
++    PhotoLocation = models.PhotoLocation
++    session.add_all([Person(person_id=1), Person(person_id=2)])
++    photo = Photo(file_path=str(tmp_path / "Nhung" / "a.jpg"), file_hash="hash-a", status="active")
++    session.add(photo)
++    session.flush()
++    session.add_all([
++        PhotoLocation(photo_id=photo.photo_id, path=photo.file_path, role="canonical", person_id=1, content_hash="hash-a"),
++        PhotoLocation(photo_id=photo.photo_id, path=str(tmp_path / "Ha" / "a.jpg"), role="person_copy", person_id=2, content_hash="hash-a"),
++    ])
++    session.commit()
++
++    assert session.query(PhotoLocation).filter_by(photo_id=photo.photo_id).count() == 2
+diff --git a/backend/tests/test_schema_migration.py b/backend/tests/test_schema_migration.py
+index 9e0ef3c..adf963a 100644
+--- a/backend/tests/test_schema_migration.py
++++ b/backend/tests/test_schema_migration.py
+@@ -1,49 +1,76 @@
+ from pathlib import Path
+ 
+-from sqlalchemy import create_engine, text
++from sqlalchemy import create_engine, inspect, text
+ 
+ from facevault.db.database import init_db
+ from facevault.db.migrations import apply_migrations, backup_database
+ from facevault.db.models import EventLog, Photo, SchemaVersion
+ 
+ 
++def make_v2_database(tmp_path: Path, photo_path: str, file_hash: str):
++    engine = create_engine(f"sqlite:///{tmp_path / 'facevault.sqlite'}")
++    with engine.begin() as conn:
++        conn.execute(text("CREATE TABLE photos (photo_id INTEGER PRIMARY KEY, file_path TEXT NOT NULL, file_hash TEXT NOT NULL UNIQUE, imported_at DATETIME NOT NULL, taken_at DATETIME, width INTEGER, height INTEGER, import_batch_id TEXT, status TEXT)"))
++        conn.execute(text("CREATE TABLE persons (person_id INTEGER PRIMARY KEY, display_name TEXT)"))
++        conn.execute(text("CREATE TABLE event_log (event_id INTEGER PRIMARY KEY, ts DATETIME NOT NULL, event_type TEXT NOT NULL, actor TEXT, target_type TEXT NOT NULL, target_id INTEGER NOT NULL, before_state TEXT, after_state TEXT, trigger_reason TEXT NOT NULL, batch_id TEXT)"))
++        conn.execute(text("CREATE TABLE embeddings (embedding_id INTEGER PRIMARY KEY, vector BLOB NOT NULL, dim INTEGER NOT NULL, model_version_id INTEGER)"))
++        conn.execute(text("CREATE TABLE staging_items (staging_id INTEGER PRIMARY KEY, resolution TEXT, review_state TEXT, created_at DATETIME, photo_id INTEGER, representative_face_id INTEGER, subcluster_id INTEGER, preview_path TEXT, source_state TEXT, tags_json TEXT)"))
++        conn.execute(text("CREATE TABLE schema_versions (version INTEGER PRIMARY KEY, applied_at DATETIME NOT NULL)"))
++        conn.execute(text("INSERT INTO schema_versions(version, applied_at) VALUES (1, CURRENT_TIMESTAMP), (2, CURRENT_TIMESTAMP)"))
++        conn.execute(text("INSERT INTO photos(photo_id, file_path, file_hash, imported_at, status) VALUES (1, :path, :hash, CURRENT_TIMESTAMP, 'active')"), {"path": photo_path, "hash": file_hash})
++    return engine
++
++
+ def test_migration_preserves_existing_rows(tmp_path: Path):
+     db_path = tmp_path / "facevault.sqlite"
+     engine = create_engine(f"sqlite:///{db_path}")
+     with engine.begin() as conn:
+         conn.execute(text("CREATE TABLE photos (photo_id INTEGER PRIMARY KEY, file_path TEXT NOT NULL, file_hash TEXT NOT NULL UNIQUE, imported_at DATETIME NOT NULL, status TEXT)"))
+         conn.execute(text("CREATE TABLE event_log (event_id INTEGER PRIMARY KEY, ts DATETIME NOT NULL, event_type TEXT NOT NULL, actor TEXT, target_type TEXT NOT NULL, target_id INTEGER NOT NULL, before_state TEXT, after_state TEXT, trigger_reason TEXT NOT NULL, batch_id TEXT)"))
+         conn.execute(text("INSERT INTO photos(photo_id, file_path, file_hash, imported_at, status) VALUES (1, 'a.jpg', 'hash-a', CURRENT_TIMESTAMP, 'active')"))
+ 
+     init_db(db_path)
+ 
+     from facevault.db.database import get_session
+     session = get_session()
+     try:
+         assert session.query(Photo).count() == 1
+         assert session.query(SchemaVersion).filter_by(version=1).count() == 1
+-        assert session.query(EventLog).filter_by(event_type="schema_migration").count() == 1
++        assert session.query(EventLog).filter_by(event_type="schema_migration").count() == 2
+     finally:
+         session.close()
+ 
+ 
+ def test_migration_is_idempotent(tmp_path: Path):
+     engine = create_engine(f"sqlite:///{tmp_path / 'facevault.sqlite'}")
+     from facevault.db.models import Base
+     Base.metadata.create_all(engine)
+ 
+     apply_migrations(engine)
+     apply_migrations(engine)
+ 
+     with engine.connect() as conn:
+         assert conn.execute(text("SELECT COUNT(*) FROM schema_versions WHERE version = 1")).scalar_one() == 1
+ 
+ 
++def test_schema_v3_adds_photo_locations_without_losing_photos(tmp_path: Path):
++    engine = make_v2_database(tmp_path, photo_path="legacy.jpg", file_hash="hash-a")
++
++    apply_migrations(engine)
++    apply_migrations(engine)
++
++    with engine.connect() as conn:
++        assert conn.execute(text("SELECT COUNT(*) FROM photos")).scalar_one() == 1
++        assert conn.execute(text("SELECT COUNT(*) FROM schema_versions WHERE version = 3")).scalar_one() == 1
++        assert conn.execute(text("SELECT COUNT(*) FROM event_log WHERE event_type = 'schema_migration' AND after_state = '{\"schema_version\": 3}'")).scalar_one() == 1
++        assert "photo_locations" in inspect(conn).get_table_names()
++
++
+ def test_backup_database_copies_existing_file(tmp_path: Path):
+     db_path = tmp_path / "facevault.sqlite"
+     db_path.write_bytes(b"sqlite-fixture")
+ 
+     backup = backup_database(db_path)
+ 
+     assert backup.exists()
+     assert backup.read_bytes() == db_path.read_bytes()
