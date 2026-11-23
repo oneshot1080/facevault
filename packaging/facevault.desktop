@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=FaceVault
+Comment=Offline Face Recognition Photo Organizer (OpenVINO + Qt6)
+Exec=__FACEVAULT_EXEC__
+Icon=folder-pictures
+Terminal=false
+Categories=Graphics;Photography;Utility;
+Keywords=face;photo;organizer;gallery;openvino;
+StartupNotify=true

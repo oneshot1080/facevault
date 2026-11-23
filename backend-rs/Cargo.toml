@@ -1,0 +1,39 @@
+[package]
+name = "facevault-backend"
+version = "3.0.0"
+edition = "2024"
+description = "High-performance Rust backend for FaceVault on Linux (OpenVINO + SQLite)"
+
+[[bin]]
+name = "facevault-backend"
+path = "src/main.rs"
+
+[dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+clap = { version = "4.5", features = ["derive", "env"] }
+form_urlencoded = "1.2"
+hex = "0.4"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "bmp", "tiff"] }
+libc = "0.2"
+ndarray = "0.17"
+ort = { version = "=2.0.0-rc.12", default-features = false, features = ["std", "ndarray", "load-dynamic", "openvino", "api-24"] }
+rusqlite = { version = "0.35", features = ["bundled"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"
+subtle = "2.6"
+thiserror = "2.0"
+tokio = { version = "1.44", features = ["rt-multi-thread", "net", "sync", "time", "macros", "signal"] }
+uuid = { version = "1.16", features = ["v4"] }
+walkdir = "2.5"
+
+[dev-dependencies]
+tempfile = "3.19"
+
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"

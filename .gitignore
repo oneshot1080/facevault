@@ -1,26 +1,21 @@
+# Hidden folders & local tool state
+.*/
+!.gitignore
+
 # Python runtime and test caches
 __pycache__/
 *.py[cod]
-.pytest_cache/
-.pytest-tmp/
-.pytest_tmp/
-.pytest-*/
 *.egg-info/
 
-# Virtual Environments
-.venv/
-venv/
-.uv-cache/
+# Rust build artifacts
+backend-rs/target/
 
-# .NET build output
-**/[Bb]in/
-**/[Oo]bj/
+# Release packaging output
+dist/
+build/
+*.spec
 
 # Logs & temp
 *.log
 *.tmp
 *.temp
-
-# IDE local state
-.vs/
-.vscode/
