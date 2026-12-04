@@ -19,3 +19,8 @@ build/
 *.log
 *.tmp
 *.temp
+
+# Debug symbols & misc
+*.pdb
+thumb-cache/
+.venv/
